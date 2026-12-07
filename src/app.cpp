@@ -1,0 +1,397 @@
+#include "esx.hpp"
+#include "audio.hpp"
+#include <wx/wx.h>
+#include <wx/dataview.h>
+#include <wx/cmdline.h>
+#include <wx/dcbuffer.h>
+#include <wx/dnd.h>
+#include <wx/ffile.h>
+#include <wx/filename.h>
+#include <wx/notebook.h>
+#include <wx/srchctrl.h>
+#include <wx/stopwatch.h>
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <set>
+
+namespace {
+wxString text(const std::string& s) { return wxString::From8BitData(s.data(),s.size()); }
+wxString number(double value,int decimals=2) {
+    auto s=wxString::Format("%.*f",decimals,value); s.Replace(".",","); return s;
+}
+std::filesystem::path pathOf(const wxString& p) { return std::filesystem::u8path(p.utf8_string()); }
+wxStaticText* label(wxWindow* p,const wxString& value,int size=0,bool bold=false,bool muted=false) {
+    auto* w=new wxStaticText(p,wxID_ANY,value);
+    auto f=w->GetFont(); if(size) f.SetPointSize(size); if(bold) f.SetWeight(wxFONTWEIGHT_BOLD); w->SetFont(f);
+    if(muted) w->SetForegroundColour(wxSystemSettings::GetAppearance().IsDark()?wxColour(162,166,172):wxColour(88,94,103));
+    return w;
+}
+
+class WaveView final : public wxPanel {
+    std::vector<std::vector<std::pair<float,float>>> peaks_;
+    double seconds_=0,position_=0;
+public:
+    explicit WaveView(wxWindow* parent):wxPanel(parent,wxID_ANY,wxDefaultPosition,wxSize(-1,152)) {
+        SetMinSize(wxSize(-1,152)); SetBackgroundStyle(wxBG_STYLE_PAINT);
+        Bind(wxEVT_PAINT,&WaveView::paint,this);
+    }
+    void set(const esx::Document& doc,const esx::Sample& s) {
+        seconds_=s.seconds(); position_=0;
+        auto buckets=std::min<std::size_t>(2048,s.frames);
+        peaks_.assign(s.channels,{});
+        for(int ch=0;ch<s.channels;++ch) {
+            for(std::size_t i=0;i<buckets;++i) {
+                auto a=i*s.frames/buckets,z=(i+1)*s.frames/buckets;
+                float lo=1,hi=-1;
+                for(auto frame=a;frame<z;++frame) {
+                    float v=doc.amplitude(s,frame,ch)/32768.f; lo=std::min(lo,v); hi=std::max(hi,v);
+                }
+                peaks_[ch].emplace_back(lo,hi);
+            }
+        }
+        Refresh();
+    }
+    void clear() { peaks_.clear(); seconds_=0; position_=0; Refresh(); }
+    void position(double value) { position_=value; Refresh(); }
+private:
+    void paint(wxPaintEvent&) {
+        wxAutoBufferedPaintDC dc(this);
+        dc.SetBackground(wxBrush(wxColour(28,34,39))); dc.Clear();
+        auto size=GetClientSize(); int w=size.x,h=size.y;
+        dc.SetPen(wxPen(wxColour(49,57,64)));
+        for(int i=1;i<8;++i) dc.DrawLine(w*i/8,0,w*i/8,h);
+        int lanes=std::max<int>(1,peaks_.size()),laneHeight=(h-24)/lanes;
+        for(int ch=0;ch<lanes;++ch) {
+            int mid=ch*laneHeight+laneHeight/2;
+            dc.SetPen(wxPen(wxColour(63,73,81))); dc.DrawLine(0,mid,w,mid);
+            if(ch<int(peaks_.size())) {
+                dc.SetPen(wxPen(wxColour(109,199,186)));
+                for(int x=12;x<w-12;++x) {
+                    auto a=std::size_t(x-12)*peaks_[ch].size()/std::max(1,w-24);
+                    auto z=std::max(a+1,std::size_t(x-11)*peaks_[ch].size()/std::max(1,w-24));
+                    float lo=0,hi=0;
+                    for(auto i=a;i<std::min(z,peaks_[ch].size());++i) { lo=std::min(lo,peaks_[ch][i].first); hi=std::max(hi,peaks_[ch][i].second); }
+                    dc.DrawLine(x,mid-int(hi*(laneHeight-12)*.48),x,mid-int(lo*(laneHeight-12)*.48)+1);
+                }
+            }
+        }
+        dc.SetTextForeground(wxColour(163,177,187)); dc.SetFont(GetFont().Smaller());
+        dc.DrawText(peaks_.size()==2?"L / R · 0 s":"0 s",12,h-20);
+        auto end=number(seconds_,3)+" s"; auto ts=dc.GetTextExtent(end); dc.DrawText(end,w-ts.x-12,h-20);
+        if(position_>0) { int x=12+int(position_*(w-24)); dc.SetPen(*wxWHITE_PEN); dc.DrawLine(x,0,x,h-23); }
+    }
+};
+
+class Editor;
+class DropTarget : public wxFileDropTarget {
+    Editor* editor_;
+public:
+    explicit DropTarget(Editor* editor):editor_(editor) {}
+    bool OnDropFiles(wxCoord,wxCoord,const wxArrayString& files) override;
+};
+
+class Editor final : public wxFrame {
+    std::unique_ptr<esx::Document> doc_;
+    wxString source_;
+    std::vector<std::size_t> visible_;
+    std::optional<std::size_t> selected_;
+    wxNotebook* tabs_{};
+    wxDataViewListCtrl *list_{},*patterns_{},*songs_{};
+    wxSearchCtrl* search_{};
+    wxChoice* filter_{};
+    wxStaticText *fileLabel_{},*summary_{},*count_{},*sampleTitle_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryText_{};
+    wxTextCtrl *name_{},*start_{},*end_{},*loop_{},*stretch_{},*level_{};
+    wxButton *play_{},*export_{};
+    wxGauge* memory_{};
+    WaveView* wave_{};
+    wxTimer timer_;
+    wxStopWatch clock_;
+    AudioPlayer audio_;
+    wxString temp_;
+    bool populating_=false;
+public:
+    Editor():wxFrame(nullptr,wxID_ANY,"Open Electribe",wxDefaultPosition,wxSize(1380,900)),timer_(this) {
+        SetMinSize(wxSize(1080,780));
+        auto* menu=new wxMenuBar;
+        auto* file=new wxMenu;
+        file->Append(wxID_OPEN,"Apri…\tCtrl+O");
+        file->Append(wxID_SAVEAS,"Esporta campione WAV…\tCtrl+Shift+E");
+        file->AppendSeparator(); file->Append(wxID_EXIT,"Chiudi\tCtrl+W");
+        menu->Append(file,"File");
+        auto* help=new wxMenu; help->Append(wxID_ABOUT,"Informazioni su Open Electribe"); menu->Append(help,"Aiuto");
+        SetMenuBar(menu);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){openDialog();},wxID_OPEN);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){exportWav();},wxID_SAVEAS);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){Close();},wxID_EXIT);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){wxMessageBox("Open Electribe 0.1\nC++ e wxWidgets\n\nLettura di librerie ESX-1, ascolto ed esportazione WAV.\nModifica e salvataggio ESX saranno aggiunti nei prossimi passi.","Open Electribe",wxOK|wxICON_INFORMATION,this);},wxID_ABOUT);
+        Bind(wxEVT_TIMER,&Editor::tick,this);
+        Bind(wxEVT_CLOSE_WINDOW,[this](wxCloseEvent&){stop(); cleanup(); Destroy();});
+
+        auto* root=new wxPanel(this); auto* box=new wxBoxSizer(wxVERTICAL); root->SetSizer(box);
+        auto* header=new wxPanel(root); auto* hs=new wxBoxSizer(wxHORIZONTAL); auto* titles=new wxBoxSizer(wxVERTICAL);
+        titles->Add(label(header,"Open Electribe",22,true),0,wxBOTTOM,3);
+        titles->Add(label(header,"Librerie e campioni per Korg ESX-1",0,false,true)); hs->Add(titles,1,wxALIGN_CENTER_VERTICAL);
+        auto* document=new wxBoxSizer(wxVERTICAL);
+        fileLabel_=label(header,"Nessuna libreria aperta",13,true); document->Add(fileLabel_,0,wxALIGN_RIGHT|wxBOTTOM,4);
+        document->Add(label(header,"0.1 · LETTURA LIBRERIE",9,false,true),0,wxALIGN_RIGHT); hs->Add(document,0,wxALIGN_CENTER_VERTICAL);
+        header->SetSizer(hs); box->Add(header,0,wxEXPAND|wxALL,20);
+        auto* toolbar=new wxPanel(root); auto* tools=new wxBoxSizer(wxHORIZONTAL);
+        auto* open=new wxButton(toolbar,wxID_ANY,"Apri…"); open->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){openDialog();}); tools->Add(open,0,wxRIGHT,8);
+        auto* save=new wxButton(toolbar,wxID_ANY,"Salva ESX"); save->Disable(); save->SetToolTip("Il salvataggio ESX sarà aggiunto dopo i test di compatibilità."); tools->Add(save,0,wxRIGHT,8);
+        tools->AddStretchSpacer(); summary_=label(toolbar,"Apri o trascina una libreria .esx",0,false,true); tools->Add(summary_,0,wxALIGN_CENTER_VERTICAL);
+        toolbar->SetSizer(tools); box->Add(toolbar,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20);
+        tabs_=new wxNotebook(root,wxID_ANY); makeSamples(); makePatterns(); makeSongs();
+        box->Add(tabs_,1,wxEXPAND|wxLEFT|wxRIGHT,20);
+        auto* footer=new wxPanel(root); auto* fs=new wxBoxSizer(wxHORIZONTAL);
+        fs->Add(label(footer,"Memoria campioni",10),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,10);
+        memory_=new wxGauge(footer,wxID_ANY,100,wxDefaultPosition,wxSize(140,10)); fs->Add(memory_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,10);
+        memoryText_=label(footer,"—",10,false,true); fs->Add(memoryText_,0,wxALIGN_CENTER_VERTICAL);
+        fs->AddStretchSpacer(); fs->Add(label(footer,"C++ · wxWidgets · sola lettura",10,false,true),0,wxALIGN_CENTER_VERTICAL);
+        footer->SetSizer(fs); box->Add(footer,0,wxEXPAND|wxALL,20);
+        CreateStatusBar(); SetStatusText("Apri un file .esx per esplorare i campioni. Puoi anche trascinarlo nella finestra.");
+        SetDropTarget(new DropTarget(this)); Centre();
+    }
+    bool load(const wxString& path) {
+        try {
+            auto next=std::make_unique<esx::Document>(esx::Document::load(pathOf(path)));
+            stop(); cleanup();
+            doc_=std::move(next); source_=path; selected_.reset();
+            search_->ChangeValue(""); filter_->SetSelection(0);
+            auto filename=wxFileName(path).GetFullName(); fileLabel_->SetLabel(filename); SetTitle("Open Electribe — "+filename);
+            std::size_t mono=0,stereo=0;
+            for(const auto& s:doc_->samples()) (s.channels==1?mono:stereo)++;
+            summary_->SetLabel(wxString::Format("%zu campioni · %zu mono · %zu stereo",doc_->samples().size(),mono,stereo));
+            summary_->GetParent()->Layout(); fileLabel_->GetParent()->Layout();
+            memory_->SetValue(int(std::round(doc_->audioBytes()*100./esx::maxAudioBytes)));
+            memoryText_->SetLabel(number(doc_->audioBytes()/88200.,1)+" / 285,3 s mono equivalenti");
+            memoryText_->GetParent()->Layout();
+            fillPatterns(); fillSongs(); populate();
+            SetStatusText(wxString::Format("Libreria caricata · %zu campioni · Audio completo, senza gli effetti del pattern.",doc_->samples().size()));
+            if(!doc_->warnings().empty()) {
+                wxString message;
+                for(const auto& w:doc_->warnings()) message+=text(w)+"\n";
+                wxMessageBox(message,"Avvisi sulla libreria",wxOK|wxICON_WARNING,this);
+            }
+            Layout(); return true;
+        } catch(const std::exception& e) {
+            wxMessageBox(wxString::FromUTF8(e.what()),"Impossibile aprire la libreria",wxOK|wxICON_ERROR,this); return false;
+        }
+    }
+private:
+    void makeSamples() {
+        auto* page=new wxPanel(tabs_); auto* outer=new wxBoxSizer(wxVERTICAL); auto* title=new wxBoxSizer(wxHORIZONTAL);
+        title->Add(label(page,"Campioni",17,true),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
+        title->Add(label(page,"Esplora i suoni della tua libreria",0,false,true),1,wxALIGN_CENTER_VERTICAL);
+        auto* import=new wxButton(page,wxID_ANY,"Importa WAV…"); import->Disable(); title->Add(import,0,wxLEFT,8);
+        export_=new wxButton(page,wxID_ANY,"Esporta WAV…"); export_->Disable(); export_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){exportWav();}); title->Add(export_,0,wxLEFT,8);
+        outer->Add(title,0,wxEXPAND|wxALL,16);
+        auto* main=new wxBoxSizer(wxHORIZONTAL); auto* browser=new wxPanel(page); auto* bs=new wxBoxSizer(wxVERTICAL); auto* filters=new wxBoxSizer(wxHORIZONTAL);
+        search_=new wxSearchCtrl(browser,wxID_ANY); search_->SetDescriptiveText("Cerca nome o slot campione"); search_->ShowCancelButton(true);
+        search_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){populate();});
+        search_->Bind(wxEVT_SEARCH_CANCEL,[this](wxCommandEvent&){search_->SetValue("");});
+        filters->Add(search_,1,wxRIGHT,10);
+        wxArrayString choices; for(const auto* s:{"Tutti i campioni","Mono","Stereo","Senza assegnazioni"}) choices.Add(wxString::FromUTF8(s));
+        filter_=new wxChoice(browser,wxID_ANY,wxDefaultPosition,wxSize(180,-1),choices); filter_->SetSelection(0);
+        filter_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){populate();}); filters->Add(filter_);
+        bs->Add(filters,0,wxEXPAND|wxBOTTOM,12);
+        list_=new wxDataViewListCtrl(browser,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_ROW_LINES|wxBORDER_THEME);
+        for(const auto& col:std::vector<std::pair<wxString,int>>{{"Slot",55},{"Nome",220},{"Tipo",75},{"Durata",82},{"Pattern",70}})
+            list_->AppendTextColumn(col.first,wxDATAVIEW_CELL_INERT,col.second);
+        list_->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED,[this](wxDataViewEvent&){
+            int row=list_->GetSelectedRow(); if(!populating_ && row>=0 && std::size_t(row)<visible_.size()) select(visible_[row]);
+        });
+        bs->Add(list_,1,wxEXPAND); count_=label(browser,"Nessun campione",10,false,true); bs->Add(count_,0,wxTOP,9); browser->SetSizer(bs);
+        main->Add(browser,1,wxEXPAND|wxRIGHT,18);
+        auto* inspector=new wxPanel(page,wxID_ANY,wxDefaultPosition,wxSize(370,-1)); inspector->SetMinSize(wxSize(370,-1)); auto* ins=new wxBoxSizer(wxVERTICAL);
+        sampleTitle_=label(inspector,"Seleziona un campione",15,true); ins->Add(sampleTitle_,0,wxBOTTOM,6);
+        sampleMeta_=label(inspector,"Apri una libreria per iniziare",10,false,true); ins->Add(sampleMeta_,0,wxBOTTOM,14);
+        wave_=new WaveView(inspector); ins->Add(wave_,0,wxEXPAND|wxBOTTOM,10);
+        auto* playback=new wxBoxSizer(wxHORIZONTAL); play_=new wxButton(inspector,wxID_ANY,"▶  Ascolta",wxDefaultPosition,wxSize(115,-1)); play_->Disable();
+        play_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){play();}); playback->Add(play_); playback->AddStretchSpacer();
+        playTime_=label(inspector,"—",10,false,true); playback->Add(playTime_,0,wxALIGN_CENTER_VERTICAL); ins->Add(playback,0,wxEXPAND|wxBOTTOM,18);
+        auto* properties=new wxStaticBoxSizer(wxVERTICAL,inspector,"Proprietà del campione"); auto* parent=properties->GetStaticBox(); auto* grid=new wxFlexGridSizer(2,10,14); grid->AddGrowableCol(1);
+        auto field=[&](const wxString& title) {
+            grid->Add(label(parent,title,11),0,wxALIGN_CENTER_VERTICAL);
+            auto* control=new wxTextCtrl(parent,wxID_ANY,"—",wxDefaultPosition,wxDefaultSize,wxTE_READONLY);
+            grid->Add(control,1,wxEXPAND); return control;
+        };
+        name_=field("Nome"); start_=field("Inizio"); end_=field("Fine"); loop_=field("Inizio loop"); stretch_=field("Stretch step"); level_=field("Play level");
+        properties->Add(grid,1,wxEXPAND|wxALL,12); ins->Add(properties,0,wxEXPAND|wxBOTTOM,14);
+        usage_=label(inspector,"Assegnazioni nei pattern",11,true); ins->Add(usage_,0,wxBOTTOM,5);
+        usageDetail_=label(inspector,"—",10,false,true); usageDetail_->SetMinSize(wxSize(350,48)); ins->Add(usageDetail_,0,wxEXPAND);
+        inspector->SetSizer(ins); main->Add(inspector,0,wxEXPAND); outer->Add(main,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+        page->SetSizer(outer); tabs_->AddPage(page,"Campioni");
+    }
+    void makePatterns() {
+        auto* page=new wxPanel(tabs_); auto* s=new wxBoxSizer(wxVERTICAL);
+        s->Add(label(page,"Pattern",18,true),0,wxALL,20);
+        s->Add(label(page,"Nomi, tempo e assegnazioni letti dalla libreria · 256 slot",0,false,true),0,wxLEFT|wxBOTTOM,20);
+        patterns_=new wxDataViewListCtrl(page,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_ROW_LINES|wxBORDER_THEME);
+        for(const auto& col:std::vector<std::pair<wxString,int>>{{"Slot",80},{"Nome",240},{"Tempo",120},{"Battute",90},{"Campioni assegnati",330}})
+            patterns_->AppendTextColumn(col.first,wxDATAVIEW_CELL_INERT,col.second);
+        s->Add(patterns_,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20); page->SetSizer(s); tabs_->AddPage(page,"Pattern");
+    }
+    void makeSongs() {
+        auto* page=new wxPanel(tabs_); auto* s=new wxBoxSizer(wxVERTICAL);
+        s->Add(label(page,"Song",18,true),0,wxALL,20);
+        s->Add(label(page,"Panoramica dei 64 slot song · modifica non ancora disponibile",0,false,true),0,wxLEFT|wxBOTTOM,20);
+        songs_=new wxDataViewListCtrl(page,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_ROW_LINES|wxBORDER_THEME);
+        for(const auto& col:std::vector<std::pair<wxString,int>>{{"Slot",70},{"Nome",240},{"Tempo",120},{"Posizioni",120},{"Eventi",100}})
+            songs_->AppendTextColumn(col.first,wxDATAVIEW_CELL_INERT,col.second);
+        s->Add(songs_,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20); page->SetSizer(s); tabs_->AddPage(page,"Song");
+    }
+    void fillPatterns() {
+        patterns_->DeleteAllItems();
+        for(const auto& p:doc_->patterns()) {
+            wxVector<wxVariant> row;
+            row.push_back(text(p.slot())); row.push_back(text(p.name)); row.push_back(number(p.tempo,1)+" BPM"); row.push_back(wxString::Format("%d",p.bars));
+            wxString names;
+            for(auto n:p.samples) {
+                auto i=std::find_if(doc_->samples().begin(),doc_->samples().end(),[n](const auto& s){return s.number==n;});
+                if(!names.empty()) names+=" · "; names+=i!=doc_->samples().end()?text(i->slot()):wxString::Format("%d (vuoto)",n);
+            }
+            row.push_back(names.empty()?"—":names); patterns_->AppendItem(row);
+        }
+    }
+    void fillSongs() {
+        songs_->DeleteAllItems();
+        for(const auto& s:doc_->songs()) {
+            wxVector<wxVariant> row;
+            row.push_back(wxString::Format("%02d",s.number+1)); row.push_back(text(s.name)); row.push_back(number(s.tempo,1)+" BPM");
+            row.push_back(wxString::Format("%d",s.length)); row.push_back(wxString::Format("%d",s.events)); songs_->AppendItem(row);
+        }
+    }
+    void populate() {
+        if(!list_) return;
+        auto previous=selected_;
+        populating_=true; list_->DeleteAllItems(); visible_.clear();
+        if(doc_) {
+            auto query=search_->GetValue().Lower(); int mode=filter_->GetSelection();
+            for(std::size_t i=0;i<doc_->samples().size();++i) {
+                const auto& s=doc_->samples()[i];
+                if(!query.empty() && !text(s.name).Lower().Contains(query) && !text(s.slot()).Lower().Contains(query)) continue;
+                if((mode==1 && s.channels!=1)||(mode==2 && s.channels!=2)||(mode==3 && !s.patterns.empty())) continue;
+                visible_.push_back(i); wxVector<wxVariant> row;
+                row.push_back(text(s.slot())); row.push_back(text(s.name)); row.push_back(s.channels==1?"Mono":"Stereo");
+                row.push_back(number(s.seconds(),3)+" s"); row.push_back(wxString::Format("%zu",s.patterns.size())); list_->AppendItem(row);
+            }
+        }
+        count_->SetLabel(wxString::Format("%zu campioni visualizzati su %zu",visible_.size(),doc_?doc_->samples().size():0));
+        if(!visible_.empty()) {
+            auto found=previous?std::find(visible_.begin(),visible_.end(),*previous):visible_.end();
+            int row=found!=visible_.end()?int(found-visible_.begin()):0;
+            list_->SelectRow(row); populating_=false; select(visible_[row]);
+        } else {
+            populating_=false; stop(); selected_.reset(); wave_->clear(); play_->Disable(); export_->Disable();
+            sampleTitle_->SetLabel("Nessun campione selezionato"); sampleMeta_->SetLabel("Prova un altro filtro o apri una libreria");
+            for(auto* field:{name_,start_,end_,loop_,stretch_,level_}) field->ChangeValue("—");
+            playTime_->SetLabel("—"); usage_->SetLabel("Assegnazioni nei pattern"); usageDetail_->SetLabel("—");
+            sampleTitle_->GetParent()->Layout();
+        }
+    }
+    void select(std::size_t i) {
+        stop(); cleanup(); selected_=i; const auto& s=doc_->samples()[i];
+        sampleTitle_->SetLabel(text(s.slot())+" · "+text(s.name));
+        sampleMeta_->SetLabel((s.channels==1?"Mono":"Stereo")+wxString(" · ")+wxString::Format("%u Hz · 16 bit",s.rate));
+        name_->ChangeValue(text(s.name)); start_->ChangeValue(wxString::Format("%u",s.start)); end_->ChangeValue(wxString::Format("%u",s.end));
+        loop_->ChangeValue(s.loop && *s.loop<s.end?wxString::Format("%u",*s.loop):"Off");
+        stretch_->ChangeValue(s.stretch==255?"Off":s.stretch<128?wxString::Format("%d",s.stretch+1):"Da verificare");
+        level_->ChangeValue(s.level==1?"+12 dB":s.level==0?"0 dB":"Da verificare");
+        wave_->set(*doc_,s); play_->Enable(); export_->Enable();
+        playTime_->SetLabel("0,000 / "+number(s.seconds(),3)+" s");
+        usage_->SetLabel(wxString::Format("Assegnato in %zu pattern",s.patterns.size()));
+        wxString detail;
+        for(std::size_t n=0;n<std::min<std::size_t>(8,s.patterns.size());++n) {
+            if(n) detail+=" · "; detail+=text(doc_->patterns()[s.patterns[n]].slot());
+        }
+        if(s.patterns.size()>8) detail+=" · …";
+        usageDetail_->SetLabel(detail.empty()?"Nessuna assegnazione nei 256 slot":detail); usageDetail_->Wrap(350);
+        sampleTitle_->GetParent()->Layout();
+    }
+    void openDialog() {
+        wxFileDialog dialog(this,"Apri libreria ESX-1",source_.empty()?"":wxFileName(source_).GetPath(),"","Librerie ESX (*.esx)|*.esx|Tutti i file|*",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+        if(dialog.ShowModal()==wxID_OK) load(dialog.GetPath());
+    }
+    void cleanup() {
+        audio_.stop();
+        if(!temp_.empty()) { wxRemoveFile(temp_); temp_.clear(); }
+    }
+    void stop() {
+        timer_.Stop(); audio_.stop();
+        if(play_) play_->SetLabel("▶  Ascolta");
+        if(wave_) wave_->position(0);
+        if(selected_ && doc_ && playTime_) {
+            playTime_->SetLabel("0,000 / "+number(doc_->samples()[*selected_].seconds(),3)+" s");
+            playTime_->GetParent()->Layout();
+        }
+    }
+    void play() {
+        if(timer_.IsRunning()) { stop(); return; }
+        if(!selected_ || !doc_) return;
+        try {
+            cleanup(); auto bytes=doc_->wav(doc_->samples()[*selected_]);
+            auto stem=wxFileName::CreateTempFileName("electribe-"); temp_=stem+".wav"; wxRemoveFile(stem);
+            wxFFile f(temp_,"wb"); if(!f.IsOpened() || f.Write(bytes.data(),bytes.size())!=bytes.size()) throw std::runtime_error("Impossibile preparare l'audio per l'ascolto."); f.Close();
+            std::string error;
+            if(!audio_.play(pathOf(temp_),error)) throw std::runtime_error(error);
+            clock_.Start(); play_->SetLabel("■  Ferma"); timer_.Start(30);
+        } catch(const std::exception& e) { stop(); cleanup(); wxMessageBox(wxString::FromUTF8(e.what()),"Ascolto",wxOK|wxICON_ERROR,this); }
+    }
+    void tick(wxTimerEvent&) {
+        if(!selected_ || !doc_) { stop(); return; }
+        const auto& s=doc_->samples()[*selected_]; double elapsed=clock_.Time()/1000.;
+        if(elapsed>=s.seconds()) { stop(); return; }
+        wave_->position(elapsed/s.seconds()); playTime_->SetLabel(number(elapsed,3)+" / "+number(s.seconds(),3)+" s");
+        playTime_->GetParent()->Layout();
+    }
+    void exportWav() {
+        if(!selected_ || !doc_) return;
+        const auto& sample=doc_->samples()[*selected_];
+        wxString filename=text(sample.slot())+"-"+text(sample.name)+".wav";
+        for(auto c:wxString("/\\:*?\"<>|")) filename.Replace(wxString(c),"_");
+        wxFileDialog dialog(this,"Esporta il campione completo in WAV","",filename,"Audio WAV (*.wav)|*.wav",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+        if(dialog.ShowModal()!=wxID_OK) return;
+        try {
+            auto out=pathOf(dialog.GetPath()),input=pathOf(source_);
+            auto ext=wxFileName(dialog.GetPath()).GetExt().Lower();
+            if(ext=="esx" || (std::filesystem::exists(out) && std::filesystem::equivalent(out,input)))
+                throw std::runtime_error("Scegli una destinazione WAV diversa dal file ESX.");
+            auto bytes=doc_->wav(sample); wxFFile f(dialog.GetPath(),"wb");
+            if(!f.IsOpened() || f.Write(bytes.data(),bytes.size())!=bytes.size()) throw std::runtime_error("Esportazione WAV non riuscita.");
+            f.Close(); SetStatusText("Campione "+text(sample.slot())+" esportato in WAV: "+dialog.GetPath());
+        } catch(const std::exception& e) { wxMessageBox(wxString::FromUTF8(e.what()),"Esportazione WAV",wxOK|wxICON_ERROR,this); }
+    }
+};
+
+bool DropTarget::OnDropFiles(wxCoord,wxCoord,const wxArrayString& files) {
+    if(files.size()!=1) { wxMessageBox("Trascina una libreria ESX alla volta.","Apri libreria",wxOK|wxICON_INFORMATION,editor_); return false; }
+    return editor_->load(files[0]);
+}
+
+class App final : public wxApp {
+    wxString startup_;
+    Editor* frame_=nullptr;
+public:
+    void OnInitCmdLine(wxCmdLineParser& parser) override {
+        wxApp::OnInitCmdLine(parser);
+        parser.AddParam("libreria.esx",wxCMD_LINE_VAL_STRING,wxCMD_LINE_PARAM_OPTIONAL);
+    }
+    bool OnCmdLineParsed(wxCmdLineParser& parser) override {
+        if(parser.GetParamCount()) startup_=parser.GetParam(0);
+        return wxApp::OnCmdLineParsed(parser);
+    }
+    bool OnInit() override {
+        if(!wxApp::OnInit()) return false;
+        SetAppName("Open Electribe"); frame_=new Editor; frame_->Show(); SetTopWindow(frame_);
+        if(!startup_.empty()) CallAfter([this]{frame_->load(startup_);});
+        return true;
+    }
+#ifdef __WXMAC__
+    void MacOpenFile(const wxString& path) override {
+        if(frame_) frame_->load(path); else startup_=path;
+    }
+#endif
+};
+}
+wxIMPLEMENT_APP(App);
