@@ -114,6 +114,8 @@ class Editor final : public wxFrame {
     AudioPlayer audio_;
     wxString temp_;
     bool populating_=false;
+    bool fileDialogPending_=false;
+    bool closing_=false;
 public:
     Editor():wxFrame(nullptr,wxID_ANY,"Open Electribe",wxDefaultPosition,wxSize(1380,900)),timer_(this) {
         SetMinSize(wxSize(1080,820));
@@ -140,22 +142,31 @@ public:
         menu->Append(edit,"Modifica");
         auto* help=new wxMenu; help->Append(wxID_ABOUT,"Informazioni su Open Electribe"); menu->Append(help,"Aiuto");
         SetMenuBar(menu);
-        Bind(wxEVT_MENU,[this](wxCommandEvent&){openDialog();},wxID_OPEN);
-        Bind(wxEVT_MENU,[this](wxCommandEvent&){saveCopyDialog();},wxID_SAVE);
-        Bind(wxEVT_MENU,[this](wxCommandEvent&){saveCopyDialog();},wxID_SAVEAS);
-        Bind(wxEVT_MENU,[this](wxCommandEvent&){exportWav();},idExportWav);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::OpenEsx);},wxID_OPEN);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::SaveEsx);},wxID_SAVE);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::SaveEsx);},wxID_SAVEAS);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::SaveWav);},idExportWav);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){renameSample();},idRenameSample);
-        Bind(wxEVT_MENU,[this](wxCommandEvent&){importWav();},idImportWav);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::OpenWav);},idImportWav);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){undoEdit(false);},wxID_UNDO);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){undoEdit(true);},wxID_REDO);
-        Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(doc_ && doc_->canUndo());},wxID_UNDO);
-        Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(doc_ && doc_->canRedo());},wxID_REDO);
-        for(int id:std::vector<int>{wxID_SAVE,wxID_SAVEAS,idImportWav}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(bool(doc_));},id);
-        for(int id:{idExportWav,idRenameSample}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(bool(selected_));},id);
+        Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && doc_ && doc_->canUndo());},wxID_UNDO);
+        Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && doc_ && doc_->canRedo());},wxID_REDO);
+        for(int id:std::vector<int>{wxID_SAVE,wxID_SAVEAS,idImportWav}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && bool(doc_));},id);
+        for(int id:{idExportWav,idRenameSample}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && bool(selected_));},id);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){Close();},wxID_EXIT);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){wxMessageBox("Open Electribe 0.3\nC++ e wxWidgets\n\nImportazione WAV PCM 16 bit in slot liberi.\nRinomina, annulla/ripristina e salvataggio di copie ESX.\nIl collaudo hardware è ancora da effettuare.","Open Electribe",wxOK|wxICON_INFORMATION,this);},wxID_ABOUT);
         Bind(wxEVT_TIMER,&Editor::tick,this);
-        Bind(wxEVT_CLOSE_WINDOW,[this](wxCloseEvent& e){if(e.CanVeto() && !confirmAbandon()) { e.Veto(); return; } stop(); cleanup(); Destroy();});
+        Bind(wxEVT_CLOSE_WINDOW,[this](wxCloseEvent& e){
+            if(!e.CanVeto()) { stop(); cleanup(); Destroy(); return; }
+            e.Veto();
+            if(closing_ || fileDialogPending_) return;
+            closing_=true;
+            CallAfter([this]{confirmAbandon([this](bool proceed){
+                closing_=false;
+                if(proceed) { stop(); cleanup(); Destroy(); }
+            });});
+        });
 
         auto* root=new wxPanel(this); auto* box=new wxBoxSizer(wxVERTICAL); root->SetSizer(box);
         auto* header=new wxPanel(root); auto* hs=new wxBoxSizer(wxHORIZONTAL); auto* titles=new wxBoxSizer(wxVERTICAL);
@@ -166,8 +177,8 @@ public:
         document->Add(label(header,"0.3 · EDITOR LIBRERIE",9,false,true),0,wxALIGN_RIGHT); hs->Add(document,0,wxALIGN_CENTER_VERTICAL);
         header->SetSizer(hs); box->Add(header,0,wxEXPAND|wxALL,20);
         auto* toolbar=new wxPanel(root); auto* tools=new wxBoxSizer(wxHORIZONTAL);
-        auto* open=new wxButton(toolbar,wxID_ANY,"Apri…"); open->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){openDialog();}); tools->Add(open,0,wxRIGHT,8);
-        save_=new wxButton(toolbar,wxID_ANY,"Salva copia ESX…"); save_->Disable(); save_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){saveCopyDialog();}); tools->Add(save_,0,wxRIGHT,8);
+        auto* open=new wxButton(toolbar,wxID_ANY,"Apri…"); open->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueFileDialog(FilePurpose::OpenEsx);}); tools->Add(open,0,wxRIGHT,8);
+        save_=new wxButton(toolbar,wxID_ANY,"Salva copia ESX…"); save_->Disable(); save_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueFileDialog(FilePurpose::SaveEsx);}); tools->Add(save_,0,wxRIGHT,8);
         tools->AddStretchSpacer(); summary_=label(toolbar,"Apri o trascina una libreria .esx",0,false,true); tools->Add(summary_,0,wxALIGN_CENTER_VERTICAL);
         toolbar->SetSizer(tools); box->Add(toolbar,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20);
         tabs_=new wxNotebook(root,wxID_ANY); makeSamples(); makePatterns(); makeSongs();
@@ -181,9 +192,15 @@ public:
         CreateStatusBar(); SetStatusText("Apri un file .esx per esplorare i campioni. Puoi anche trascinarlo nella finestra.");
         SetDropTarget(new DropTarget(this)); Centre();
     }
-    bool load(const wxString& path) {
+    void load(const wxString& path) {
+        CallAfter([this,path]{
+            if(fileDialogPending_ || closing_ || IsBeingDeleted()) return;
+            confirmAbandon([this,path](bool proceed){if(proceed) loadNow(path);});
+        });
+    }
+private:
+    bool loadNow(const wxString& path) {
         try {
-            if(!confirmAbandon()) return false;
             auto next=std::make_unique<esx::Document>(esx::Document::load(pathOf(path)));
             stop(); cleanup();
             doc_=std::move(next); source_=path; savedPath_.clear(); selected_.reset();
@@ -216,6 +233,7 @@ private:
         }
     }
     void undoEdit(bool redo) {
+        if(fileDialogPending_ || closing_) return;
         if(!doc_ || (redo?!doc_->canRedo():!doc_->canUndo())) return;
         int number=selected_?doc_->samples()[*selected_].number:-1;
         stop(); cleanup(); selected_.reset();
@@ -224,48 +242,50 @@ private:
         SetStatusText(redo?"Modifica ripristinata.":"Modifica annullata.");
     }
     void importWav() {
-        if(!doc_) return;
-        auto file=chooseFile(this,FilePurpose::OpenWav);
-        if(!file) return;
-        try {
-            auto audio=esx::WavAudio::load(*file);
-            auto filename=wxString::FromUTF8(file->u8string());
-            auto slots=doc_->freeSlots(audio.channels);
-            if(slots.empty()) throw std::runtime_error("Non ci sono slot liberi per questo tipo di campione.");
-            if(audio.pcm.size()*2>esx::maxAudioBytes-doc_->audioBytes()) throw std::runtime_error("Memoria campioni insufficiente per questo WAV.");
-            wxDialog dialog(this,wxID_ANY,"Importa campione WAV",wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE);
-            auto* box=new wxBoxSizer(wxVERTICAL);
-            auto format=(audio.channels==1?wxString("Mono"):wxString("Stereo"))+" · "+wxString::Format("%u Hz",audio.rate)+" · "+number(double(audio.frames())/audio.rate,3)+" s";
-            box->Add(label(&dialog,wxFileName(filename).GetFullName(),13,true),0,wxALL,16);
-            box->Add(label(&dialog,format),0,wxLEFT|wxRIGHT|wxBOTTOM,16);
-            box->Add(label(&dialog,"Memoria richiesta: "+number(audio.pcm.size()*2/1048576.,2)+" MiB · disponibile: "+number((esx::maxAudioBytes-doc_->audioBytes())/1048576.,2)+" MiB",10,false,true),0,wxLEFT|wxRIGHT|wxBOTTOM,16);
-            wxString suggested;
-            for(auto ch:wxFileName(filename).GetName()) { if(suggested.size()==8) break; suggested+=ch>=32 && ch<=126?wxString(ch):wxString("_"); }
-            if(suggested.Strip().empty()) suggested="Sample";
-            auto* grid=new wxFlexGridSizer(2,12,16); grid->AddGrowableCol(1);
-            grid->Add(label(&dialog,"Nome (max. 8 caratteri)"),0,wxALIGN_CENTER_VERTICAL);
-            auto* name=new wxTextCtrl(&dialog,wxID_ANY,suggested); name->SetMaxLength(8); grid->Add(name,1,wxEXPAND);
-            grid->Add(label(&dialog,"Slot libero"),0,wxALIGN_CENTER_VERTICAL);
-            wxArrayString choices; int preferred=0; bool foundUnused=false;
-            for(std::size_t i=0;i<slots.size();++i) {
-                esx::Sample sample; sample.number=slots[i]; sample.channels=audio.channels;
-                auto count=doc_->assignmentCount(slots[i]);
-                choices.Add(text(sample.slot())+wxString::Format(" · assegnato in %d pattern",count));
-                if(!count && !foundUnused) { preferred=i; foundUnused=true; }
-            }
-            auto* slot=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,wxSize(300,-1),choices); slot->SetSelection(preferred); grid->Add(slot,1,wxEXPAND);
-            box->Add(grid,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
-            auto* hint=label(&dialog,"Il campione verrà usato dai pattern già assegnati allo slot scelto.",10,false,true);
-            hint->Wrap(470); box->Add(hint,0,wxLEFT|wxRIGHT|wxBOTTOM,16);
-            box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,16);
-            dialog.SetSizerAndFit(box); dialog.SetMinSize(wxSize(520,-1)); dialog.CentreOnParent();
-            if(dialog.ShowModal()!=wxID_OK) return;
-            stop(); cleanup();
-            int imported=doc_->importWav(std::move(audio),name->GetValue().utf8_string(),slots[slot->GetSelection()]);
-            selected_.reset(); search_->ChangeValue(""); filter_->SetSelection(0);
-            refreshLibrary(imported); updateDocumentState();
-            SetStatusText("WAV importato. Salva una copia ESX per conservare la modifica.");
-        } catch(const std::exception& e) { wxMessageBox(wxString::FromUTF8(e.what()),"Importazione WAV non riuscita",wxOK|wxICON_ERROR,this); }
+        if(!doc_) { fileDialogPending_=false; return; }
+        chooseFile(this,FilePurpose::OpenWav,[this](FileSelection file){
+            fileDialogPending_=false;
+            if(!file) return;
+            try {
+                auto audio=esx::WavAudio::load(*file);
+                auto filename=wxString::FromUTF8(file->u8string());
+                auto slots=doc_->freeSlots(audio.channels);
+                if(slots.empty()) throw std::runtime_error("Non ci sono slot liberi per questo tipo di campione.");
+                if(audio.pcm.size()*2>esx::maxAudioBytes-doc_->audioBytes()) throw std::runtime_error("Memoria campioni insufficiente per questo WAV.");
+                wxDialog dialog(this,wxID_ANY,"Importa campione WAV",wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE);
+                auto* box=new wxBoxSizer(wxVERTICAL);
+                auto format=(audio.channels==1?wxString("Mono"):wxString("Stereo"))+" · "+wxString::Format("%u Hz",audio.rate)+" · "+number(double(audio.frames())/audio.rate,3)+" s";
+                box->Add(label(&dialog,wxFileName(filename).GetFullName(),13,true),0,wxALL,16);
+                box->Add(label(&dialog,format),0,wxLEFT|wxRIGHT|wxBOTTOM,16);
+                box->Add(label(&dialog,"Memoria richiesta: "+number(audio.pcm.size()*2/1048576.,2)+" MiB · disponibile: "+number((esx::maxAudioBytes-doc_->audioBytes())/1048576.,2)+" MiB",10,false,true),0,wxLEFT|wxRIGHT|wxBOTTOM,16);
+                wxString suggested;
+                for(auto ch:wxFileName(filename).GetName()) { if(suggested.size()==8) break; suggested+=ch>=32 && ch<=126?wxString(ch):wxString("_"); }
+                if(suggested.Strip().empty()) suggested="Sample";
+                auto* grid=new wxFlexGridSizer(2,12,16); grid->AddGrowableCol(1);
+                grid->Add(label(&dialog,"Nome (max. 8 caratteri)"),0,wxALIGN_CENTER_VERTICAL);
+                auto* name=new wxTextCtrl(&dialog,wxID_ANY,suggested); name->SetMaxLength(8); grid->Add(name,1,wxEXPAND);
+                grid->Add(label(&dialog,"Slot libero"),0,wxALIGN_CENTER_VERTICAL);
+                wxArrayString choices; int preferred=0; bool foundUnused=false;
+                for(std::size_t i=0;i<slots.size();++i) {
+                    esx::Sample sample; sample.number=slots[i]; sample.channels=audio.channels;
+                    auto count=doc_->assignmentCount(slots[i]);
+                    choices.Add(text(sample.slot())+wxString::Format(" · assegnato in %d pattern",count));
+                    if(!count && !foundUnused) { preferred=i; foundUnused=true; }
+                }
+                auto* slot=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,wxSize(300,-1),choices); slot->SetSelection(preferred); grid->Add(slot,1,wxEXPAND);
+                box->Add(grid,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+                auto* hint=label(&dialog,"Il campione verrà usato dai pattern già assegnati allo slot scelto.",10,false,true);
+                hint->Wrap(470); box->Add(hint,0,wxLEFT|wxRIGHT|wxBOTTOM,16);
+                box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,16);
+                dialog.SetSizerAndFit(box); dialog.SetMinSize(wxSize(520,-1)); dialog.CentreOnParent();
+                if(dialog.ShowModal()!=wxID_OK) return;
+                stop(); cleanup();
+                int imported=doc_->importWav(std::move(audio),name->GetValue().utf8_string(),slots[slot->GetSelection()]);
+                selected_.reset(); search_->ChangeValue(""); filter_->SetSelection(0);
+                refreshLibrary(imported); updateDocumentState();
+                SetStatusText("WAV importato. Salva una copia ESX per conservare la modifica.");
+            } catch(const std::exception& e) { wxMessageBox(wxString::FromUTF8(e.what()),"Importazione WAV non riuscita",wxOK|wxICON_ERROR,this); }
+        });
     }
     void updateDocumentState() {
         if(!doc_) return;
@@ -275,32 +295,39 @@ private:
         SetTitle((dirty?"* ":"")+wxString("Open Electribe — ")+filename);
         fileLabel_->GetParent()->Layout();
     }
-    bool confirmAbandon() {
-        if(!doc_ || !doc_->isModified()) return true;
+    void confirmAbandon(std::function<void(bool)> done) {
+        if(!doc_ || !doc_->isModified()) { done(true); return; }
         wxMessageDialog dialog(this,"La libreria contiene modifiche non salvate.","Salvare prima di continuare?",wxYES_NO|wxCANCEL|wxICON_QUESTION);
         dialog.SetYesNoCancelLabels("Salva una copia…","Scarta modifiche","Annulla");
         int answer=dialog.ShowModal();
-        if(answer==wxID_YES) return saveCopyDialog();
-        return answer==wxID_NO;
+        if(answer==wxID_YES) { saveCopyDialog(std::move(done)); return; }
+        done(answer==wxID_NO);
     }
-    bool saveCopyDialog() {
-        if(!doc_) return false;
+    void saveCopyDialog(std::function<void(bool)> done={}) {
+        if(!done) done=[](bool){};
+        if(!doc_) { fileDialogPending_=false; done(false); return; }
+        fileDialogPending_=true;
         wxFileName original(source_);
         auto suggested=savedPath_.empty()?original.GetName()+"-edit.esx":wxFileName(savedPath_).GetFullName();
         auto directory=savedPath_.empty()?original.GetPath():wxFileName(savedPath_).GetPath();
-        auto destination=chooseFile(this,FilePurpose::SaveEsx,pathOf(directory),suggested.utf8_string());
-        if(!destination) return false;
-        try {
-            auto path=wxString::FromUTF8(destination->u8string());
-            if(wxFileName(path).GetExt().Lower()!="esx") throw std::runtime_error("Usa l'estensione .esx per la copia della libreria.");
-            doc_->saveCopy(pathOf(path),true);
-            savedPath_=path; doc_->markSaved(); updateDocumentState();
-            SetStatusText("Copia ESX salvata e verificata: "+path); return true;
-        } catch(const std::exception& e) {
-            wxMessageBox(wxString::FromUTF8(e.what()),"Salvataggio ESX non riuscito",wxOK|wxICON_ERROR,this); return false;
-        }
+        chooseFile(this,FilePurpose::SaveEsx,[this,done](FileSelection destination){
+            fileDialogPending_=false;
+            if(!destination) { done(false); return; }
+            bool saved=false;
+            try {
+                auto path=wxString::FromUTF8(destination->u8string());
+                if(wxFileName(path).GetExt().Lower()!="esx") throw std::runtime_error("Usa l'estensione .esx per la copia della libreria.");
+                doc_->saveCopy(pathOf(path),true);
+                savedPath_=path; doc_->markSaved(); updateDocumentState();
+                SetStatusText("Copia ESX salvata e verificata: "+path); saved=true;
+            } catch(const std::exception& e) {
+                wxMessageBox(wxString::FromUTF8(e.what()),"Salvataggio ESX non riuscito",wxOK|wxICON_ERROR,this);
+            }
+            done(saved);
+        },pathOf(directory),suggested.utf8_string());
     }
     void renameSample() {
+        if(fileDialogPending_ || closing_) return;
         if(!doc_ || !selected_) return;
         const auto& s=doc_->samples()[*selected_];
         wxTextEntryDialog dialog(this,"Nome del campione: massimo 8 caratteri, senza accenti.","Rinomina campione "+text(s.slot()),text(s.name));
@@ -317,8 +344,8 @@ private:
         auto* page=new wxPanel(tabs_); auto* outer=new wxBoxSizer(wxVERTICAL); auto* title=new wxBoxSizer(wxHORIZONTAL);
         title->Add(label(page,"Campioni",17,true),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
         title->Add(label(page,"Esplora i suoni della tua libreria",0,false,true),1,wxALIGN_CENTER_VERTICAL);
-        import_=new wxButton(page,wxID_ANY,"Importa WAV…"); import_->Disable(); import_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){importWav();}); title->Add(import_,0,wxLEFT,8);
-        export_=new wxButton(page,wxID_ANY,"Esporta WAV…"); export_->Disable(); export_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){exportWav();}); title->Add(export_,0,wxLEFT,8);
+        import_=new wxButton(page,wxID_ANY,"Importa WAV…"); import_->Disable(); import_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueFileDialog(FilePurpose::OpenWav);}); title->Add(import_,0,wxLEFT,8);
+        export_=new wxButton(page,wxID_ANY,"Esporta WAV…"); export_->Disable(); export_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueFileDialog(FilePurpose::SaveWav);}); title->Add(export_,0,wxLEFT,8);
         outer->Add(title,0,wxEXPAND|wxALL,16);
         auto* main=new wxBoxSizer(wxHORIZONTAL); auto* browser=new wxPanel(page); auto* bs=new wxBoxSizer(wxVERTICAL); auto* filters=new wxBoxSizer(wxHORIZONTAL);
         search_=new wxSearchCtrl(browser,wxID_ANY); search_->SetDescriptiveText("Cerca nome o slot campione"); search_->ShowCancelButton(true);
@@ -446,9 +473,31 @@ private:
         usageDetail_->SetLabel(detail.empty()?"Nessuna assegnazione nei 256 slot":detail); usageDetail_->Wrap(350);
         sampleTitle_->GetParent()->Layout();
     }
+    void queueFileDialog(FilePurpose purpose) {
+        if(fileDialogPending_ || closing_) return;
+        fileDialogPending_=true;
+        // Finish the native button/menu accessibility action before presenting
+        // a file panel. Pending work belongs to this wx handler.
+        CallAfter([this,purpose] {
+            if(IsBeingDeleted()) return;
+            try {
+                switch(purpose) {
+                    case FilePurpose::OpenEsx:openDialog();break;
+                    case FilePurpose::OpenWav:importWav();break;
+                    case FilePurpose::SaveEsx:saveCopyDialog();break;
+                    case FilePurpose::SaveWav:exportWav();break;
+                }
+            } catch(...) {
+                fileDialogPending_=false;
+                throw;
+            }
+        });
+    }
     void openDialog() {
-        auto file=chooseFile(this,FilePurpose::OpenEsx,source_.empty()?std::filesystem::path{}:pathOf(wxFileName(source_).GetPath()));
-        if(file) load(wxString::FromUTF8(file->u8string()));
+        chooseFile(this,FilePurpose::OpenEsx,[this](FileSelection file){
+            fileDialogPending_=false;
+            if(file) load(wxString::FromUTF8(file->u8string()));
+        },source_.empty()?std::filesystem::path{}:pathOf(wxFileName(source_).GetPath()));
     }
     void cleanup() {
         audio_.stop();
@@ -483,28 +532,30 @@ private:
         playTime_->GetParent()->Layout();
     }
     void exportWav() {
-        if(!selected_ || !doc_) return;
-        const auto& sample=doc_->samples()[*selected_];
+        if(!selected_ || !doc_) { fileDialogPending_=false; return; }
+        auto sample=doc_->samples()[*selected_];
         wxString filename=text(sample.slot())+"-"+text(sample.name)+".wav";
         for(auto c:wxString("/\\:*?\"<>|")) filename.Replace(wxString(c),"_");
-        auto destination=chooseFile(this,FilePurpose::SaveWav,{},filename.utf8_string());
-        if(!destination) return;
-        try {
-            auto chosen=wxString::FromUTF8(destination->u8string());
-            auto out=*destination,input=pathOf(source_);
-            auto ext=wxFileName(chosen).GetExt().Lower();
-            if(ext=="esx" || (std::filesystem::exists(out) && std::filesystem::equivalent(out,input)))
-                throw std::runtime_error("Scegli una destinazione WAV diversa dal file ESX.");
-            auto bytes=doc_->wav(sample); wxFFile f(chosen,"wb");
-            if(!f.IsOpened() || f.Write(bytes.data(),bytes.size())!=bytes.size()) throw std::runtime_error("Esportazione WAV non riuscita.");
-            f.Close(); SetStatusText("Campione "+text(sample.slot())+" esportato in WAV: "+chosen);
-        } catch(const std::exception& e) { wxMessageBox(wxString::FromUTF8(e.what()),"Esportazione WAV",wxOK|wxICON_ERROR,this); }
+        chooseFile(this,FilePurpose::SaveWav,[this,sample](FileSelection destination){
+            fileDialogPending_=false;
+            if(!destination) return;
+            try {
+                auto chosen=wxString::FromUTF8(destination->u8string());
+                auto out=*destination,input=pathOf(source_);
+                auto ext=wxFileName(chosen).GetExt().Lower();
+                if(ext=="esx" || (std::filesystem::exists(out) && std::filesystem::equivalent(out,input)))
+                    throw std::runtime_error("Scegli una destinazione WAV diversa dal file ESX.");
+                auto bytes=doc_->wav(sample); wxFFile f(chosen,"wb");
+                if(!f.IsOpened() || f.Write(bytes.data(),bytes.size())!=bytes.size()) throw std::runtime_error("Esportazione WAV non riuscita.");
+                f.Close(); SetStatusText("Campione "+text(sample.slot())+" esportato in WAV: "+chosen);
+            } catch(const std::exception& e) { wxMessageBox(wxString::FromUTF8(e.what()),"Esportazione WAV",wxOK|wxICON_ERROR,this); }
+        },{},filename.utf8_string());
     }
 };
 
 bool DropTarget::OnDropFiles(wxCoord,wxCoord,const wxArrayString& files) {
     if(files.size()!=1) { wxMessageBox("Trascina una libreria ESX alla volta.","Apri libreria",wxOK|wxICON_INFORMATION,editor_); return false; }
-    return editor_->load(files[0]);
+    editor_->load(files[0]); return true;
 }
 
 class App final : public wxApp {
