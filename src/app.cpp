@@ -10,12 +10,14 @@
 #include <wx/notebook.h>
 #include <wx/srchctrl.h>
 #include <wx/stopwatch.h>
+#include <wx/textdlg.h>
 #include <algorithm>
 #include <cmath>
 #include <memory>
 #include <set>
 
 namespace {
+enum { idExportWav=wxID_HIGHEST+1, idRenameSample };
 wxString text(const std::string& s) { return wxString::From8BitData(s.data(),s.size()); }
 wxString number(double value,int decimals=2) {
     auto s=wxString::Format("%.*f",decimals,value); s.Replace(".",","); return s;
@@ -94,6 +96,7 @@ public:
 class Editor final : public wxFrame {
     std::unique_ptr<esx::Document> doc_;
     wxString source_;
+    wxString savedPath_;
     std::vector<std::size_t> visible_;
     std::optional<std::size_t> selected_;
     wxNotebook* tabs_{};
@@ -102,7 +105,7 @@ class Editor final : public wxFrame {
     wxChoice* filter_{};
     wxStaticText *fileLabel_{},*summary_{},*count_{},*sampleTitle_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryText_{};
     wxTextCtrl *name_{},*start_{},*end_{},*loop_{},*stretch_{},*level_{};
-    wxButton *play_{},*export_{};
+    wxButton *play_{},*export_{},*rename_{},*save_{};
     wxGauge* memory_{};
     WaveView* wave_{};
     wxTimer timer_;
@@ -112,21 +115,44 @@ class Editor final : public wxFrame {
     bool populating_=false;
 public:
     Editor():wxFrame(nullptr,wxID_ANY,"Open Electribe",wxDefaultPosition,wxSize(1380,900)),timer_(this) {
-        SetMinSize(wxSize(1080,780));
+        SetMinSize(wxSize(1080,820));
         auto* menu=new wxMenuBar;
         auto* file=new wxMenu;
         file->Append(wxID_OPEN,"Apri…\tCtrl+O");
-        file->Append(wxID_SAVEAS,"Esporta campione WAV…\tCtrl+Shift+E");
+        file->Append(wxID_SAVE,"Salva copia ESX…\tCtrl+S");
+        file->Append(wxID_SAVEAS,"Salva copia ESX con nome…\tCtrl+Shift+S");
+        file->Append(idExportWav,"Esporta campione WAV…\tCtrl+Shift+E");
         file->AppendSeparator(); file->Append(wxID_EXIT,"Chiudi\tCtrl+W");
         menu->Append(file,"File");
+        auto* edit=new wxMenu;
+        edit->Append(wxID_UNDO,"Annulla rinomina\tCtrl+Z");
+#ifdef __WXMAC__
+        edit->Append(wxID_REDO,"Ripristina rinomina\tCtrl+Shift+Z");
+#else
+        edit->Append(wxID_REDO,"Ripristina rinomina\tCtrl+Y");
+#endif
+        edit->AppendSeparator(); edit->Append(idRenameSample,"Rinomina campione…\tF2");
+        edit->AppendSeparator();
+        edit->Append(wxID_CUT,"Taglia\tCtrl+X"); edit->Append(wxID_COPY,"Copia\tCtrl+C");
+        edit->Append(wxID_PASTE,"Incolla\tCtrl+V"); edit->Append(wxID_SELECTALL,"Seleziona tutto\tCtrl+A");
+        menu->Append(edit,"Modifica");
         auto* help=new wxMenu; help->Append(wxID_ABOUT,"Informazioni su Open Electribe"); menu->Append(help,"Aiuto");
         SetMenuBar(menu);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){openDialog();},wxID_OPEN);
-        Bind(wxEVT_MENU,[this](wxCommandEvent&){exportWav();},wxID_SAVEAS);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){saveCopyDialog();},wxID_SAVE);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){saveCopyDialog();},wxID_SAVEAS);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){exportWav();},idExportWav);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){renameSample();},idRenameSample);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(doc_ && doc_->undo()) { populate(); updateDocumentState(); SetStatusText("Rinomina annullata."); }},wxID_UNDO);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(doc_ && doc_->redo()) { populate(); updateDocumentState(); SetStatusText("Rinomina ripristinata."); }},wxID_REDO);
+        Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(doc_ && doc_->canUndo());},wxID_UNDO);
+        Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(doc_ && doc_->canRedo());},wxID_REDO);
+        for(int id:{wxID_SAVE,wxID_SAVEAS}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(bool(doc_));},id);
+        for(int id:{idExportWav,idRenameSample}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(bool(selected_));},id);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){Close();},wxID_EXIT);
-        Bind(wxEVT_MENU,[this](wxCommandEvent&){wxMessageBox("Open Electribe 0.1\nC++ e wxWidgets\n\nLettura di librerie ESX-1, ascolto ed esportazione WAV.\nModifica e salvataggio ESX saranno aggiunti nei prossimi passi.","Open Electribe",wxOK|wxICON_INFORMATION,this);},wxID_ABOUT);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){wxMessageBox("Open Electribe 0.2\nC++ e wxWidgets\n\nRinomina campioni, annulla/ripristina e salvataggio di copie ESX.\nAscolto ed esportazione WAV.","Open Electribe",wxOK|wxICON_INFORMATION,this);},wxID_ABOUT);
         Bind(wxEVT_TIMER,&Editor::tick,this);
-        Bind(wxEVT_CLOSE_WINDOW,[this](wxCloseEvent&){stop(); cleanup(); Destroy();});
+        Bind(wxEVT_CLOSE_WINDOW,[this](wxCloseEvent& e){if(e.CanVeto() && !confirmAbandon()) { e.Veto(); return; } stop(); cleanup(); Destroy();});
 
         auto* root=new wxPanel(this); auto* box=new wxBoxSizer(wxVERTICAL); root->SetSizer(box);
         auto* header=new wxPanel(root); auto* hs=new wxBoxSizer(wxHORIZONTAL); auto* titles=new wxBoxSizer(wxVERTICAL);
@@ -134,11 +160,11 @@ public:
         titles->Add(label(header,"Librerie e campioni per Korg ESX-1",0,false,true)); hs->Add(titles,1,wxALIGN_CENTER_VERTICAL);
         auto* document=new wxBoxSizer(wxVERTICAL);
         fileLabel_=label(header,"Nessuna libreria aperta",13,true); document->Add(fileLabel_,0,wxALIGN_RIGHT|wxBOTTOM,4);
-        document->Add(label(header,"0.1 · LETTURA LIBRERIE",9,false,true),0,wxALIGN_RIGHT); hs->Add(document,0,wxALIGN_CENTER_VERTICAL);
+        document->Add(label(header,"0.2 · EDITOR LIBRERIE",9,false,true),0,wxALIGN_RIGHT); hs->Add(document,0,wxALIGN_CENTER_VERTICAL);
         header->SetSizer(hs); box->Add(header,0,wxEXPAND|wxALL,20);
         auto* toolbar=new wxPanel(root); auto* tools=new wxBoxSizer(wxHORIZONTAL);
         auto* open=new wxButton(toolbar,wxID_ANY,"Apri…"); open->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){openDialog();}); tools->Add(open,0,wxRIGHT,8);
-        auto* save=new wxButton(toolbar,wxID_ANY,"Salva ESX"); save->Disable(); save->SetToolTip("Il salvataggio ESX sarà aggiunto dopo i test di compatibilità."); tools->Add(save,0,wxRIGHT,8);
+        save_=new wxButton(toolbar,wxID_ANY,"Salva copia ESX…"); save_->Disable(); save_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){saveCopyDialog();}); tools->Add(save_,0,wxRIGHT,8);
         tools->AddStretchSpacer(); summary_=label(toolbar,"Apri o trascina una libreria .esx",0,false,true); tools->Add(summary_,0,wxALIGN_CENTER_VERTICAL);
         toolbar->SetSizer(tools); box->Add(toolbar,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20);
         tabs_=new wxNotebook(root,wxID_ANY); makeSamples(); makePatterns(); makeSongs();
@@ -147,16 +173,17 @@ public:
         fs->Add(label(footer,"Memoria campioni",10),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,10);
         memory_=new wxGauge(footer,wxID_ANY,100,wxDefaultPosition,wxSize(140,10)); fs->Add(memory_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,10);
         memoryText_=label(footer,"—",10,false,true); fs->Add(memoryText_,0,wxALIGN_CENTER_VERTICAL);
-        fs->AddStretchSpacer(); fs->Add(label(footer,"C++ · wxWidgets · sola lettura",10,false,true),0,wxALIGN_CENTER_VERTICAL);
+        fs->AddStretchSpacer(); fs->Add(label(footer,"C++ · wxWidgets · salvataggio su copia",10,false,true),0,wxALIGN_CENTER_VERTICAL);
         footer->SetSizer(fs); box->Add(footer,0,wxEXPAND|wxALL,20);
         CreateStatusBar(); SetStatusText("Apri un file .esx per esplorare i campioni. Puoi anche trascinarlo nella finestra.");
         SetDropTarget(new DropTarget(this)); Centre();
     }
     bool load(const wxString& path) {
         try {
+            if(!confirmAbandon()) return false;
             auto next=std::make_unique<esx::Document>(esx::Document::load(pathOf(path)));
             stop(); cleanup();
-            doc_=std::move(next); source_=path; selected_.reset();
+            doc_=std::move(next); source_=path; savedPath_.clear(); selected_.reset();
             search_->ChangeValue(""); filter_->SetSelection(0);
             auto filename=wxFileName(path).GetFullName(); fileLabel_->SetLabel(filename); SetTitle("Open Electribe — "+filename);
             std::size_t mono=0,stereo=0;
@@ -167,6 +194,7 @@ public:
             memoryText_->SetLabel(number(doc_->audioBytes()/88200.,1)+" / 285,3 s mono equivalenti");
             memoryText_->GetParent()->Layout();
             fillPatterns(); fillSongs(); populate();
+            save_->Enable(); updateDocumentState();
             SetStatusText(wxString::Format("Libreria caricata · %zu campioni · Audio completo, senza gli effetti del pattern.",doc_->samples().size()));
             if(!doc_->warnings().empty()) {
                 wxString message;
@@ -179,6 +207,54 @@ public:
         }
     }
 private:
+    void updateDocumentState() {
+        if(!doc_) return;
+        auto filename=wxFileName(savedPath_.empty()?source_:savedPath_).GetFullName();
+        bool dirty=doc_->isModified();
+        fileLabel_->SetLabel(filename+(dirty?" · modificato":""));
+        SetTitle((dirty?"* ":"")+wxString("Open Electribe — ")+filename);
+        fileLabel_->GetParent()->Layout();
+    }
+    bool confirmAbandon() {
+        if(!doc_ || !doc_->isModified()) return true;
+        wxMessageDialog dialog(this,"La libreria contiene modifiche non salvate.","Salvare prima di continuare?",wxYES_NO|wxCANCEL|wxICON_QUESTION);
+        dialog.SetYesNoCancelLabels("Salva una copia…","Scarta modifiche","Annulla");
+        int answer=dialog.ShowModal();
+        if(answer==wxID_YES) return saveCopyDialog();
+        return answer==wxID_NO;
+    }
+    bool saveCopyDialog() {
+        if(!doc_) return false;
+        wxFileName original(source_);
+        auto suggested=savedPath_.empty()?original.GetName()+"-edit.esx":wxFileName(savedPath_).GetFullName();
+        auto directory=savedPath_.empty()?original.GetPath():wxFileName(savedPath_).GetPath();
+        // macOS may disable Save for unregistered extensions in a restrictive
+        // NSSavePanel. Accept names here and validate .esx before writing.
+        wxFileDialog dialog(this,"Salva una copia ESX",directory,suggested,"Librerie ESX|*",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+        if(dialog.ShowModal()!=wxID_OK) return false;
+        try {
+            auto path=dialog.GetPath();
+            if(wxFileName(path).GetExt().Lower()!="esx") throw std::runtime_error("Usa l'estensione .esx per la copia della libreria.");
+            doc_->saveCopy(pathOf(path),true);
+            savedPath_=path; doc_->markSaved(); updateDocumentState();
+            SetStatusText("Copia ESX salvata e verificata: "+path); return true;
+        } catch(const std::exception& e) {
+            wxMessageBox(wxString::FromUTF8(e.what()),"Salvataggio ESX non riuscito",wxOK|wxICON_ERROR,this); return false;
+        }
+    }
+    void renameSample() {
+        if(!doc_ || !selected_) return;
+        const auto& s=doc_->samples()[*selected_];
+        wxTextEntryDialog dialog(this,"Nome del campione: massimo 8 caratteri, senza accenti.","Rinomina campione "+text(s.slot()),text(s.name));
+        dialog.SetMaxLength(8);
+        if(dialog.ShowModal()!=wxID_OK) return;
+        if(dialog.GetValue()==text(s.name)) return;
+        try {
+            if(doc_->renameSample(*selected_,dialog.GetValue().utf8_string())) {
+                populate(); updateDocumentState(); SetStatusText("Campione rinominato. Salva una copia ESX per conservare la modifica.");
+            }
+        } catch(const std::exception& e) { wxMessageBox(wxString::FromUTF8(e.what()),"Nome del campione non valido",wxOK|wxICON_ERROR,this); }
+    }
     void makeSamples() {
         auto* page=new wxPanel(tabs_); auto* outer=new wxBoxSizer(wxVERTICAL); auto* title=new wxBoxSizer(wxHORIZONTAL);
         title->Add(label(page,"Campioni",17,true),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
@@ -201,6 +277,7 @@ private:
         list_->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED,[this](wxDataViewEvent&){
             int row=list_->GetSelectedRow(); if(!populating_ && row>=0 && std::size_t(row)<visible_.size()) select(visible_[row]);
         });
+        list_->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED,[this](wxDataViewEvent&){renameSample();});
         bs->Add(list_,1,wxEXPAND); count_=label(browser,"Nessun campione",10,false,true); bs->Add(count_,0,wxTOP,9); browser->SetSizer(bs);
         main->Add(browser,1,wxEXPAND|wxRIGHT,18);
         auto* inspector=new wxPanel(page,wxID_ANY,wxDefaultPosition,wxSize(370,-1)); inspector->SetMinSize(wxSize(370,-1)); auto* ins=new wxBoxSizer(wxVERTICAL);
@@ -218,6 +295,8 @@ private:
         };
         name_=field("Nome"); start_=field("Inizio"); end_=field("Fine"); loop_=field("Inizio loop"); stretch_=field("Stretch step"); level_=field("Play level");
         properties->Add(grid,1,wxEXPAND|wxALL,12); ins->Add(properties,0,wxEXPAND|wxBOTTOM,14);
+        rename_=new wxButton(inspector,wxID_ANY,"Rinomina campione…"); rename_->Disable();
+        rename_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){renameSample();}); ins->Add(rename_,0,wxBOTTOM,12);
         usage_=label(inspector,"Assegnazioni nei pattern",11,true); ins->Add(usage_,0,wxBOTTOM,5);
         usageDetail_=label(inspector,"—",10,false,true); usageDetail_->SetMinSize(wxSize(350,48)); ins->Add(usageDetail_,0,wxEXPAND);
         inspector->SetSizer(ins); main->Add(inspector,0,wxEXPAND); outer->Add(main,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
@@ -283,7 +362,7 @@ private:
             int row=found!=visible_.end()?int(found-visible_.begin()):0;
             list_->SelectRow(row); populating_=false; select(visible_[row]);
         } else {
-            populating_=false; stop(); selected_.reset(); wave_->clear(); play_->Disable(); export_->Disable();
+            populating_=false; stop(); selected_.reset(); wave_->clear(); play_->Disable(); export_->Disable(); rename_->Disable();
             sampleTitle_->SetLabel("Nessun campione selezionato"); sampleMeta_->SetLabel("Prova un altro filtro o apri una libreria");
             for(auto* field:{name_,start_,end_,loop_,stretch_,level_}) field->ChangeValue("—");
             playTime_->SetLabel("—"); usage_->SetLabel("Assegnazioni nei pattern"); usageDetail_->SetLabel("—");
@@ -298,7 +377,7 @@ private:
         loop_->ChangeValue(s.loop && *s.loop<s.end?wxString::Format("%u",*s.loop):"Off");
         stretch_->ChangeValue(s.stretch==255?"Off":s.stretch<128?wxString::Format("%d",s.stretch+1):"Da verificare");
         level_->ChangeValue(s.level==1?"+12 dB":s.level==0?"0 dB":"Da verificare");
-        wave_->set(*doc_,s); play_->Enable(); export_->Enable();
+        wave_->set(*doc_,s); play_->Enable(); export_->Enable(); rename_->Enable();
         playTime_->SetLabel("0,000 / "+number(s.seconds(),3)+" s");
         usage_->SetLabel(wxString::Format("Assegnato in %zu pattern",s.patterns.size()));
         wxString detail;

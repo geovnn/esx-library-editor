@@ -48,6 +48,10 @@ void tag(std::vector<std::uint8_t>& b, const char* text) {
 std::string digits(int v, int width) {
     std::ostringstream s; s << std::setfill('0') << std::setw(width) << v; return s.str();
 }
+std::size_t nameOffset(int sampleNumber) {
+    return sampleNumber < 256 ? 0x1b0100 + std::size_t(sampleNumber)*40
+                             : 0x1b2900 + std::size_t(sampleNumber-256)*44;
+}
 }
 std::string Sample::slot() const { return digits(number < 256 ? number : number-256, 3) + (channels == 2 ? "S" : ""); }
 std::string Pattern::slot() const { return std::string(1, char('A' + number/64)) + "." + digits(number%64+1, 2); }
@@ -62,7 +66,9 @@ Document Document::load(const std::filesystem::path& path) {
     in.seekg(0);
     if (!in.read(reinterpret_cast<char*>(bytes.data()), size))
         throw std::runtime_error("Lettura del file ESX incompleta.");
-    return parse(std::move(bytes));
+    auto document = parse(std::move(bytes));
+    document.origin_ = std::filesystem::canonical(path);
+    return document;
 }
 
 Document Document::parse(std::vector<std::uint8_t> bytes) {
@@ -108,6 +114,9 @@ Document Document::parse(std::vector<std::uint8_t> bytes) {
             d.warnings_.push_back("Punti inizio/fine fuori dall'audio nello slot " + s.slot());
         if (st) ++actualStereo; else ++actualMono;
         d.samples_.push_back(std::move(s));
+        NameBytes name;
+        std::copy_n(d.bytes_.begin()+p, 8, name.begin());
+        d.names_.push_back(name);
     }
     if (actualMono != int(mono) || actualStereo != int(stereo))
         d.warnings_.push_back("Conteggio dei campioni diverso dai contatori nell'intestazione.");
@@ -135,7 +144,43 @@ Document Document::parse(std::vector<std::uint8_t> bytes) {
         s.length=int(d.bytes_[p+11])+1; s.events=r.u16(p+14);
         d.songs_.push_back(std::move(s));
     }
+    d.savedNames_ = d.names_;
     return d;
+}
+
+void Document::applyName(std::size_t index, const NameBytes& value) {
+    names_.at(index) = value;
+    std::vector<std::uint8_t> bytes(value.begin(), value.end());
+    samples_.at(index).name = Reader{bytes}.name(0);
+}
+bool Document::renameSample(std::size_t index, const std::string& input) {
+    if(index >= samples_.size()) throw std::runtime_error("Campione non trovato.");
+    if(input.empty() || input.size()>8 || std::any_of(input.begin(),input.end(),[](unsigned char c){ return c<32 || c>126; }))
+        throw std::runtime_error("Il nome deve contenere da 1 a 8 caratteri stampabili, senza accenti.");
+    auto name = input;
+    while(!name.empty() && name.back()==' ') name.pop_back();
+    if(name.empty()) throw std::runtime_error("Il nome non può contenere soltanto spazi.");
+    // Preserve original NUL/space padding when the displayed name hasn't changed.
+    if(name == samples_[index].name) return false;
+    NameBytes next; next.fill(' '); std::copy(name.begin(),name.end(),next.begin());
+    history_.resize(historyPosition_);
+    history_.push_back({index,names_[index],next});
+    ++historyPosition_; applyName(index,next);
+    return true;
+}
+bool Document::undo() {
+    if(!canUndo()) return false;
+    const auto& change = history_[--historyPosition_]; applyName(change.index,change.before); return true;
+}
+bool Document::redo() {
+    if(!canRedo()) return false;
+    const auto& change = history_[historyPosition_++]; applyName(change.index,change.after); return true;
+}
+std::vector<std::uint8_t> Document::serialize() const {
+    auto result = bytes_;
+    for(std::size_t i=0;i<samples_.size();++i)
+        std::copy(names_[i].begin(),names_[i].end(),result.begin()+nameOffset(samples_[i].number));
+    return result;
 }
 
 std::size_t Document::audioBytes() const {

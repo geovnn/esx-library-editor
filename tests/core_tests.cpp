@@ -2,6 +2,9 @@
 #include <algorithm>
 #include <functional>
 #include <iostream>
+#include <fstream>
+#include <iterator>
+#include <random>
 #include <stdexcept>
 
 namespace {
@@ -52,6 +55,89 @@ std::vector<std::uint8_t> fixture() {
     name(b,0x130000,"SongOne "); be16(b,0x130008,(125<<7)|7);
     return b;
 }
+struct Sandbox {
+    std::filesystem::path path;
+    Sandbox() {
+        std::random_device random;
+        for(int i=0;i<32;++i) {
+            path=std::filesystem::temp_directory_path()/("electribe-test-"+std::to_string(random()));
+            if(std::filesystem::create_directory(path)) return;
+        }
+        throw std::runtime_error("Unable to create test directory");
+    }
+    ~Sandbox() { std::error_code ignored; std::filesystem::remove_all(path,ignored); }
+};
+std::vector<std::uint8_t> read(const std::filesystem::path& path) {
+    std::ifstream in(path,std::ios::binary);
+    if(!in) throw std::runtime_error("Unable to read test file");
+    return {std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>()};
+}
+void editingChecks() {
+    const auto raw=fixture();
+    auto doc=esx::Document::parse(raw);
+    check(doc.serialize()==raw && !doc.isModified(),"An untouched document must serialize byte-for-byte identically");
+    check(!doc.canUndo() && !doc.canRedo() && !doc.undo() && !doc.redo(),"Empty edit history");
+    check(!doc.renameSample(0,"Mono") && !doc.isModified() && !doc.canUndo(),"Renaming to the same name must be a no-op");
+    check(doc.renameSample(0,"KICK-001") && doc.isModified(),"Eight-character rename must mark the document modified");
+    auto edited=doc.serialize(); auto expected=raw;
+    name(expected,0x1b0100,"KICK-001");
+    check(edited==expected && doc.originalBytes()==raw,"Mono rename must change only the eight name bytes, preserving the original snapshot");
+    check(esx::Document::parse(edited).samples()[0].name=="KICK-001","Renamed sample must survive reopening");
+    check(doc.undo() && doc.serialize()==raw && !doc.isModified(),"Undo must restore the exact original bytes and clean state");
+    check(doc.redo() && doc.serialize()==edited && doc.isModified(),"Redo must restore the renamed bytes");
+    doc.markSaved();
+    check(!doc.isModified() && doc.canUndo(),"Saving must retain undo history");
+    check(doc.undo() && doc.isModified(),"Undo past the saved state must mark the document modified");
+    check(doc.redo() && !doc.isModified(),"Redo to the saved state must clear the modified indicator");
+    doc.undo();
+    check(doc.renameSample(0,"Other") && !doc.canRedo() && doc.isModified(),"A new branch at the same history index as a saved state must remain modified");
+    doc.renameSample(0,"KICK-001");
+    check(!doc.isModified(),"Returning to the saved contents through another edit must be clean");
+    const auto before=doc.serialize();
+    for(const std::string& input:std::vector<std::string>{"","123456789","   ","bad\nname","caf\xc3\xa8"}) {
+        rejected([&]{doc.renameSample(0,input);},"Invalid name accepted");
+        check(doc.serialize()==before && !doc.isModified(),"Rejected names must leave bytes and save point untouched");
+    }
+    rejected([&]{doc.renameSample(999,"Bad");},"Invalid sample index accepted");
+    auto stereo=esx::Document::parse(raw);
+    stereo.renameSample(1,"Pad"); expected=raw; name(expected,0x1b2900,"Pad     ");
+    check(stereo.serialize()==expected,"Stereo rename must use the stereo header and preserve both audio channels");
+    auto original=esx::Document::parse(raw);
+    check(stereo.wav(stereo.samples()[1])==original.wav(original.samples()[1]),"Renaming must preserve the exported stereo PCM");
+    auto nulRaw=raw; nulRaw[0x1b0104]=0; nulRaw[0x1b0105]=1; nulRaw[0x1b0106]=255;
+    auto nul=esx::Document::parse(nulRaw);
+    check(!nul.renameSample(0,"Mono   ") && nul.serialize()==nulRaw,"Unchanged names must retain unusual original padding");
+    nul.renameSample(0,"New"); nul.undo();
+    check(nul.serialize()==nulRaw,"Undo must restore original NUL padding and reserved name bytes");
+    Sandbox box;
+    auto source=box.path/"original.esx";
+    esx::Document::parse(raw).saveCopy(source);
+    auto loaded=esx::Document::load(source);
+    loaded.saveCopy(box.path/"roundtrip.esx");
+    check(read(box.path/"roundtrip.esx")==raw,"Actual unmodified save/reopen must preserve every byte");
+    loaded.renameSample(0,"TEST-BD1");
+    loaded.saveCopy(box.path/"edited.esx");
+    check(loaded.isModified(),"Writing a copy must not silently move the caller's save point");
+    check(read(box.path/"edited.esx")==loaded.serialize() && esx::Document::load(box.path/"edited.esx").samples()[0].name=="TEST-BD1","Edited copy must be verified and readable");
+    rejected([&]{loaded.saveCopy(source,true);},"Overwriting the original must be forbidden even when overwrite is requested");
+    check(read(source)==raw,"Original bytes changed during saving");
+    rejected([&]{loaded.saveCopy(box.path/"roundtrip.esx");},"Existing destinations must not be overwritten without explicit consent");
+    check(read(box.path/"roundtrip.esx")==raw,"A refused overwrite changed an existing destination");
+    rejected([&]{loaded.saveCopy(box.path/"missing"/"failure.esx");},"Saving into a missing directory must fail");
+    check(loaded.isModified(),"Failed saves must preserve unsaved changes");
+    loaded.saveCopy(box.path/"roundtrip.esx",true);
+    check(read(box.path/"roundtrip.esx")==loaded.serialize(),"Confirmed overwrite of a separate copy must succeed");
+    std::filesystem::create_hard_link(source,box.path/"hardlink.esx");
+    rejected([&]{loaded.saveCopy(box.path/"hardlink.esx",true);},"Hard-link aliases of the original must be protected");
+    std::error_code symlinkError;
+    std::filesystem::create_symlink(source,box.path/"symlink.esx",symlinkError);
+    if(!symlinkError) rejected([&]{loaded.saveCopy(box.path/"symlink.esx",true);},"Symbolic-link aliases of the original must be protected");
+    check(read(source)==raw,"Alias attempts changed the original file");
+    bool temporaryFound=false;
+    for(const auto& item:std::filesystem::directory_iterator(box.path))
+        if(item.path().filename().string().find(".open-electribe-")==0) temporaryFound=true;
+    check(!temporaryFound,"Temporary save files must be removed after completion");
+}
 }
 int main() {
     try {
@@ -91,6 +177,7 @@ int main() {
         bool rangeError=false;
         try { d.amplitude(m,4,0); } catch(const std::out_of_range&) { rangeError=true; }
         check(rangeError,"Out-of-range audio access accepted");
+        editingChecks();
         std::cout << checks << " checks passed\n";
         return 0;
     } catch(const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

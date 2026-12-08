@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
-project(OpenElectribe VERSION 0.1.0 LANGUAGES CXX)
+project(OpenElectribe VERSION 0.2.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-add_library(esx_core src/esx.cpp)
+add_library(esx_core src/esx.cpp src/file_save.cpp)
 target_include_directories(esx_core PUBLIC src)
 if(MSVC)
   target_compile_options(esx_core PRIVATE /W4 /utf-8)
@@ -58,7 +58,7 @@ if(ESX_BUILD_GUI)
   set_target_properties(OpenElectribe PROPERTIES OUTPUT_NAME "Open Electribe"
     MACOSX_BUNDLE_GUI_IDENTIFIER "local.openelectribe.editor"
     MACOSX_BUNDLE_BUNDLE_NAME "Open Electribe"
-    MACOSX_BUNDLE_SHORT_VERSION_STRING "0.1.0"
-    MACOSX_BUNDLE_BUNDLE_VERSION "1"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "0.2.0"
+    MACOSX_BUNDLE_BUNDLE_VERSION "2"
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Info.plist.in")
 endif()

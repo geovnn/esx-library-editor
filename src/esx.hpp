@@ -46,8 +46,26 @@ public:
     std::size_t audioBytes() const;
     std::int16_t amplitude(const Sample& sample, std::size_t frame, int channel) const;
     std::vector<std::uint8_t> wav(const Sample& sample) const;
+    bool renameSample(std::size_t sampleIndex, const std::string& name);
+    bool canUndo() const { return historyPosition_ != 0; }
+    bool canRedo() const { return historyPosition_ != history_.size(); }
+    bool undo();
+    bool redo();
+    bool isModified() const { return names_ != savedNames_; }
+    void markSaved() { savedNames_ = names_; }
+    std::vector<std::uint8_t> serialize() const;
+    // Writes an atomically replaced, verified copy. Never overwrites the file
+    // used to load this document. The caller marks the save point on success.
+    void saveCopy(const std::filesystem::path& destination, bool overwriteCopy = false) const;
 private:
+    using NameBytes = std::array<std::uint8_t, 8>;
+    struct RenameChange { std::size_t index; NameBytes before, after; };
+    void applyName(std::size_t index, const NameBytes& value);
     std::vector<std::uint8_t> bytes_;
+    std::vector<NameBytes> names_, savedNames_;
+    std::vector<RenameChange> history_;
+    std::size_t historyPosition_ = 0;
+    std::filesystem::path origin_;
     std::vector<Sample> samples_;
     std::vector<Pattern> patterns_;
     std::vector<Song> songs_;
