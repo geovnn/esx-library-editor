@@ -5,7 +5,7 @@
 
 int main(int argc, char** argv) {
     try {
-        if (argc<2) { std::cerr << "Usage: esx-inspect file.esx [--wav SLOT output.wav | --save-copy output.esx | --rename SLOT NAME output.esx]\n"; return 2; }
+        if (argc<2) { std::cerr << "Usage: esx-inspect file.esx [--wav SLOT output.wav | --save-copy output.esx | --rename SLOT NAME output.esx | --import input.wav SLOT NAME output.esx]\n"; return 2; }
         auto path=std::filesystem::u8path(argv[1]);
         auto doc=esx::Document::load(path);
         std::size_t mono=0,stereo=0;
@@ -14,6 +14,20 @@ int main(int argc, char** argv) {
                   << " audio_bytes=" << doc.audioBytes() << " pattern_slots=" << doc.patterns().size()
                   << " song_slots=" << doc.songs().size() << '\n';
         for (const auto& w:doc.warnings()) std::cerr << "warning: " << w << '\n';
+        if(argc==7 && std::string(argv[2])=="--import") {
+            auto audio=esx::WavAudio::load(std::filesystem::u8path(argv[3]));
+            std::string slot=argv[4]; int number=-1;
+            if(slot!="auto") {
+                bool stereo=slot.size()==4 && slot.back()=='S';
+                auto digits=stereo?slot.substr(0,3):slot;
+                if(digits.size()!=3 || digits.find_first_not_of("0123456789")!=std::string::npos) throw std::runtime_error("Slot non valido: usa 000–255, 000S–127S oppure auto.");
+                number=std::stoi(digits)+(stereo?256:0);
+                if((stereo && std::stoi(digits)>127) || (!stereo && number>255) || stereo!=(audio.channels==2)) throw std::runtime_error("Slot non compatibile con il WAV.");
+            }
+            int imported=doc.importWav(std::move(audio),argv[5],number);
+            doc.saveCopy(std::filesystem::u8path(argv[6]));
+            std::cout << "imported_number=" << imported << '\n'; return 0;
+        }
         if(argc==4 && std::string(argv[2])=="--save-copy") {
             doc.saveCopy(std::filesystem::u8path(argv[3]));
             std::cout << "saved_copy=1\n"; return 0;
@@ -39,7 +53,7 @@ int main(int argc, char** argv) {
             }
             throw std::runtime_error("Slot campione non trovato.");
         }
-        if(argc!=2) throw std::runtime_error("Argomenti non validi: usa --wav, --save-copy oppure --rename.");
+        if(argc!=2) throw std::runtime_error("Argomenti non validi: usa --wav, --save-copy, --rename oppure --import.");
         for (const auto& s:doc.samples())
             std::cout << s.slot() << '\t' << s.name << '\t' << s.rate << '\t' << s.frames << '\t'
                       << s.seconds() << '\t' << s.patterns.size() << '\n';

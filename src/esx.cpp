@@ -1,5 +1,6 @@
 #include "esx.hpp"
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -51,6 +52,21 @@ std::string digits(int v, int width) {
 std::size_t nameOffset(int sampleNumber) {
     return sampleNumber < 256 ? 0x1b0100 + std::size_t(sampleNumber)*40
                              : 0x1b2900 + std::size_t(sampleNumber-256)*44;
+}
+std::array<std::uint8_t,8> encodeName(const std::string& input) {
+    if(input.empty() || input.size()>8 || std::any_of(input.begin(),input.end(),[](unsigned char c){ return c<32 || c>126; }))
+        throw std::runtime_error("Il nome deve contenere da 1 a 8 caratteri stampabili, senza accenti.");
+    if(input.find_first_not_of(' ')==std::string::npos) throw std::runtime_error("Il nome non può contenere soltanto spazi.");
+    std::array<std::uint8_t,8> value; value.fill(' '); std::copy(input.begin(),input.end(),value.begin()); return value;
+}
+std::string decodeName(const std::array<std::uint8_t,8>& value) {
+    std::vector<std::uint8_t> bytes(value.begin(),value.end()); return Reader{bytes}.name(0);
+}
+void be32(std::vector<std::uint8_t>& b,std::size_t p,std::uint32_t value) {
+    for(int i=3;i>=0;--i) { b.at(p+i)=value&255; value>>=8; }
+}
+void be16(std::vector<std::uint8_t>& b,std::size_t p,std::uint16_t value) {
+    b.at(p)=value>>8; b.at(p+1)=value&255;
 }
 }
 std::string Sample::slot() const { return digits(number < 256 ? number : number-256, 3) + (channels == 2 ? "S" : ""); }
@@ -116,7 +132,7 @@ Document Document::parse(std::vector<std::uint8_t> bytes) {
         d.samples_.push_back(std::move(s));
         NameBytes name;
         std::copy_n(d.bytes_.begin()+p, 8, name.begin());
-        d.names_.push_back(name);
+        d.names_[i]=name;
     }
     if (actualMono != int(mono) || actualStereo != int(stereo))
         d.warnings_.push_back("Conteggio dei campioni diverso dai contatori nell'intestazione.");
@@ -145,41 +161,163 @@ Document Document::parse(std::vector<std::uint8_t> bytes) {
         d.songs_.push_back(std::move(s));
     }
     d.savedNames_ = d.names_;
+    d.baseSamples_ = d.samples_;
     return d;
 }
 
-void Document::applyName(std::size_t index, const NameBytes& value) {
-    names_.at(index) = value;
-    std::vector<std::uint8_t> bytes(value.begin(), value.end());
-    samples_.at(index).name = Reader{bytes}.name(0);
+void Document::applyName(int number, const NameBytes& value) {
+    names_.at(number)=value;
+    for(auto& sample:samples_) if(sample.number==number) { sample.name=decodeName(value); return; }
+    throw std::runtime_error("Campione non trovato nella cronologia.");
+}
+bool Document::isModified() const {
+    if(names_!=savedNames_ || imports_.size()!=savedImports_.size()) return true;
+    for(const auto& item:imports_) {
+        auto saved=savedImports_.find(item.first);
+        if(saved==savedImports_.end()) return true;
+        if(item.second!=saved->second && (item.second->rate!=saved->second->rate || item.second->channels!=saved->second->channels || item.second->pcm!=saved->second->pcm)) return true;
+    }
+    return false;
 }
 bool Document::renameSample(std::size_t index, const std::string& input) {
     if(index >= samples_.size()) throw std::runtime_error("Campione non trovato.");
-    if(input.empty() || input.size()>8 || std::any_of(input.begin(),input.end(),[](unsigned char c){ return c<32 || c>126; }))
-        throw std::runtime_error("Il nome deve contenere da 1 a 8 caratteri stampabili, senza accenti.");
-    auto name = input;
-    while(!name.empty() && name.back()==' ') name.pop_back();
-    if(name.empty()) throw std::runtime_error("Il nome non può contenere soltanto spazi.");
+    NameBytes next=encodeName(input);
+    auto name=decodeName(next);
     // Preserve original NUL/space padding when the displayed name hasn't changed.
     if(name == samples_[index].name) return false;
-    NameBytes next; next.fill(' '); std::copy(name.begin(),name.end(),next.begin());
+    int number=samples_[index].number;
     history_.resize(historyPosition_);
-    history_.push_back({index,names_[index],next});
-    ++historyPosition_; applyName(index,next);
+    history_.push_back({number,names_.at(number),next,{}});
+    ++historyPosition_; applyName(number,next);
     return true;
 }
 bool Document::undo() {
     if(!canUndo()) return false;
-    const auto& change = history_[--historyPosition_]; applyName(change.index,change.before); return true;
+    applyEdit(history_[historyPosition_-1],false); --historyPosition_; return true;
 }
 bool Document::redo() {
     if(!canRedo()) return false;
-    const auto& change = history_[historyPosition_++]; applyName(change.index,change.after); return true;
+    applyEdit(history_[historyPosition_],true); ++historyPosition_; return true;
+}
+void Document::applyEdit(const Edit& change,bool forward) {
+    if(!change.audio) { applyName(change.number,forward?change.after:change.before); return; }
+    if(forward) { imports_[change.number]=change.audio; names_[change.number]=change.after; }
+    else { imports_.erase(change.number); names_.erase(change.number); }
+    rebuildSamples();
+}
+void Document::rebuildSamples() {
+    samples_=baseSamples_;
+    for(const auto& entry:imports_) {
+        const auto& audio=*entry.second;
+        Sample s; s.number=entry.first; s.channels=audio.channels; s.rate=audio.rate;
+        s.frames=static_cast<std::uint32_t>(audio.frames()); s.end=s.frames-1;
+        if(s.channels==1) s.loop=s.end;
+        for(const auto& p:patterns_)
+            if(std::find(p.samples.begin(),p.samples.end(),s.number)!=p.samples.end()) s.patterns.push_back(p.number);
+        samples_.push_back(std::move(s));
+    }
+    std::sort(samples_.begin(),samples_.end(),[](const auto& a,const auto& b){return a.number<b.number;});
+    for(auto& sample:samples_) sample.name=decodeName(names_.at(sample.number));
+}
+std::vector<int> Document::freeSlots(int channels) const {
+    if(channels!=1 && channels!=2) throw std::runtime_error("Il WAV deve essere mono o stereo.");
+    std::vector<int> slots;
+    for(int n=channels==1?0:256;n<(channels==1?256:384);++n)
+        if(std::none_of(samples_.begin(),samples_.end(),[n](const auto& s){return s.number==n;})) slots.push_back(n);
+    return slots;
+}
+int Document::assignmentCount(int number) const {
+    int count=0;
+    for(const auto& p:patterns_) if(std::find(p.samples.begin(),p.samples.end(),number)!=p.samples.end()) ++count;
+    return count;
+}
+int Document::importWav(WavAudio audio,const std::string& name,int number) {
+    audio.validate();
+    auto value=encodeName(name); auto slots=freeSlots(audio.channels);
+    if(slots.empty()) throw std::runtime_error("Nessuno slot libero per questo tipo di campione.");
+    if(number==-1) {
+        auto unused=std::find_if(slots.begin(),slots.end(),[this](int n){return assignmentCount(n)==0;});
+        number=unused==slots.end()?slots.front():*unused;
+    }
+    if(std::find(slots.begin(),slots.end(),number)==slots.end()) throw std::runtime_error("Scegli uno slot libero compatibile con il WAV mono o stereo.");
+    if(audio.pcm.size()*2>maxAudioBytes-audioBytes()) throw std::runtime_error("Memoria campioni insufficiente per importare questo WAV.");
+    auto imported=std::make_shared<const WavAudio>(std::move(audio));
+    auto next=*this;
+    next.imports_[number]=imported; next.names_[number]=value; next.rebuildSamples();
+    Document::parse(next.serialize()); // Reject unsupported layouts/capacity before changing history.
+    history_.resize(historyPosition_); history_.push_back({number,{},value,imported}); ++historyPosition_;
+    imports_=std::move(next.imports_); names_=std::move(next.names_); samples_=std::move(next.samples_);
+    return number;
 }
 std::vector<std::uint8_t> Document::serialize() const {
     auto result = bytes_;
-    for(std::size_t i=0;i<samples_.size();++i)
-        std::copy(names_[i].begin(),names_[i].end(),result.begin()+nameOffset(samples_[i].number));
+    for(const auto& entry:names_)
+        std::copy(entry.second.begin(),entry.second.end(),result.begin()+nameOffset(entry.first));
+    if(imports_.empty()) return result;
+    Reader r{bytes_};
+    // Repack complete audio blocks in hardware slot order. Preserve existing
+    // PCM, padding, chunk flags, slice data and all non-sample sections.
+    auto originalEnd=r.u32(0x1b0028);
+    if(std::uint64_t(audioBase)+originalEnd+16!=bytes_.size() || r.u32(audioBase+originalEnd)!=0x80007fff
+       || r.u32(audioBase+originalEnd+4)!=originalEnd)
+        throw std::runtime_error("Disposizione audio ESX non supportata per l'importazione. La libreria rimane invariata.");
+    std::vector<std::pair<std::size_t,std::size_t>> intervals;
+    for(const auto& s:baseSamples_) for(int ch=0;ch<s.channels;++ch) {
+        auto a=s.pcmOffset[ch]-16; auto size=16+std::size_t(s.frames)*2+(s.frames%2?2:4);
+        r.require(a,size); intervals.emplace_back(a,a+size);
+    }
+    std::sort(intervals.begin(),intervals.end());
+    std::size_t cursor=audioBase;
+    for(const auto& range:intervals) {
+        if(range.first!=cursor) throw std::runtime_error("Blocchi audio ESX non contigui: importazione non supportata.");
+        cursor=range.second;
+    }
+    if(cursor!=audioBase+originalEnd) throw std::runtime_error("Fine dei blocchi audio ESX non riconosciuta.");
+    result.resize(audioBase);
+    std::uint32_t mono=0,stereo=0;
+    for(const auto& s:samples_) {
+        auto header=nameOffset(s.number); auto added=imports_.find(s.number);
+        if(added!=imports_.end()) {
+            std::fill(result.begin()+header,result.begin()+header+(s.channels==1?40:44),0);
+            const auto& value=names_.at(s.number); std::copy(value.begin(),value.end(),result.begin()+header);
+            int meta=s.channels==1?16:24;
+            be32(result,header+meta,0); be32(result,header+meta+4,s.frames-1);
+            if(s.channels==1) be32(result,header+24,s.frames-1);
+            auto rateOffset=header+(s.channels==1?28:32);
+            be32(result,rateOffset,s.rate);
+            double tune=12*std::log2(s.rate/44100.);
+            auto cents=static_cast<unsigned>(std::round(std::abs(tune)*100));
+            be16(result,rateOffset+4,(tune<0?0x8000:0)|((cents/100)<<8)|(cents%100));
+            result[header+(s.channels==1?36:40)]=255;
+            if(s.channels==1) std::fill(result.begin()+0x1b4200+s.number*2048,result.begin()+0x1b4200+(s.number+1)*2048,0);
+        }
+        for(int ch=0;ch<s.channels;++ch) {
+            auto start=result.size()-audioBase;
+            auto length=16+std::size_t(s.frames)*2;
+            auto padding=s.frames%2?2:4;
+            if(start+length+padding>maxAudioBytes) throw std::runtime_error("Spazio ESX insufficiente per l'audio e le intestazioni del WAV.");
+            if(added==imports_.end()) {
+                auto a=s.pcmOffset[ch]-16;
+                if(r.u32(a)!=0x80007fff || bytes_[a+12]!=(s.number%256) || bytes_[a+13]!=(s.channels==1?0:ch+1))
+                    throw std::runtime_error("Intestazione di un blocco audio ESX non riconosciuta.");
+                result.insert(result.end(),bytes_.begin()+a,bytes_.begin()+a+length+padding);
+            } else {
+                result.resize(result.size()+length+padding,0);
+                be32(result,audioBase+start,0x80007fff);
+                result[audioBase+start+12]=s.number%256; result[audioBase+start+13]=s.channels==1?0:ch+1;
+                be16(result,audioBase+start+14,65535);
+                for(std::size_t frame=0;frame<s.frames;++frame)
+                    be16(result,audioBase+start+16+frame*2,static_cast<std::uint16_t>(added->second->pcm[frame*s.channels+ch]));
+            }
+            auto end=start+length;
+            be32(result,audioBase+start+4,static_cast<std::uint32_t>(start)); be32(result,audioBase+start+8,static_cast<std::uint32_t>(end));
+            be32(result,header+8+ch*8,static_cast<std::uint32_t>(start)); be32(result,header+12+ch*8,static_cast<std::uint32_t>(end));
+        }
+        if(s.channels==1) ++mono; else ++stereo;
+    }
+    auto end=static_cast<std::uint32_t>(result.size()-audioBase);
+    be32(result,0x1b0020,mono); be32(result,0x1b0024,stereo); be32(result,0x1b0028,end);
+    result.insert(result.end(),bytes_.end()-16,bytes_.end()); be32(result,result.size()-12,end);
     return result;
 }
 
@@ -190,6 +328,8 @@ std::size_t Document::audioBytes() const {
 }
 std::int16_t Document::amplitude(const Sample& s, std::size_t frame, int channel) const {
     if (frame>=s.frames || channel<0 || channel>=s.channels) throw std::out_of_range("Frame audio fuori intervallo.");
+    auto added=imports_.find(s.number);
+    if(added!=imports_.end()) return added->second->pcm.at(frame*s.channels+channel);
     Reader r{bytes_}; auto value=r.u16(s.pcmOffset[channel]+frame*2);
     return static_cast<std::int16_t>(value<=32767 ? int(value) : int(value)-65536);
 }

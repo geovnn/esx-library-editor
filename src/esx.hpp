@@ -2,6 +2,9 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <map>
+#include <memory>
+#include "wav.hpp"
 #include <optional>
 #include <string>
 #include <vector>
@@ -51,22 +54,29 @@ public:
     bool canRedo() const { return historyPosition_ != history_.size(); }
     bool undo();
     bool redo();
-    bool isModified() const { return names_ != savedNames_; }
-    void markSaved() { savedNames_ = names_; }
+    bool isModified() const;
+    void markSaved() { savedNames_ = names_; savedImports_ = imports_; }
+    std::vector<int> freeSlots(int channels) const;
+    int assignmentCount(int sampleNumber) const;
+    int importWav(WavAudio audio, const std::string& name, int sampleNumber = -1);
     std::vector<std::uint8_t> serialize() const;
     // Writes an atomically replaced, verified copy. Never overwrites the file
     // used to load this document. The caller marks the save point on success.
     void saveCopy(const std::filesystem::path& destination, bool overwriteCopy = false) const;
 private:
     using NameBytes = std::array<std::uint8_t, 8>;
-    struct RenameChange { std::size_t index; NameBytes before, after; };
-    void applyName(std::size_t index, const NameBytes& value);
+    struct Edit { int number; NameBytes before, after; std::shared_ptr<const WavAudio> audio; };
+    void applyName(int number, const NameBytes& value);
+    void rebuildSamples();
+    void applyEdit(const Edit& change, bool forward);
     std::vector<std::uint8_t> bytes_;
-    std::vector<NameBytes> names_, savedNames_;
-    std::vector<RenameChange> history_;
+    std::map<int,NameBytes> names_, savedNames_;
+    std::map<int,std::shared_ptr<const WavAudio>> imports_, savedImports_;
+    std::vector<Edit> history_;
     std::size_t historyPosition_ = 0;
     std::filesystem::path origin_;
     std::vector<Sample> samples_;
+    std::vector<Sample> baseSamples_;
     std::vector<Pattern> patterns_;
     std::vector<Song> songs_;
     std::vector<std::string> warnings_;
