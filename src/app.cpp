@@ -1,5 +1,6 @@
 #include "esx.hpp"
 #include "audio.hpp"
+#include "file_dialog.hpp"
 #include <wx/wx.h>
 #include <wx/dataview.h>
 #include <wx/cmdline.h>
@@ -224,21 +225,22 @@ private:
     }
     void importWav() {
         if(!doc_) return;
-        wxFileDialog file(this,"Importa un WAV PCM a 16 bit","","","Audio WAV (*.wav)|*.wav|Tutti i file|*",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
-        if(file.ShowModal()!=wxID_OK) return;
+        auto file=chooseFile(this,FilePurpose::OpenWav);
+        if(!file) return;
         try {
-            auto audio=esx::WavAudio::load(pathOf(file.GetPath()));
+            auto audio=esx::WavAudio::load(*file);
+            auto filename=wxString::FromUTF8(file->u8string());
             auto slots=doc_->freeSlots(audio.channels);
             if(slots.empty()) throw std::runtime_error("Non ci sono slot liberi per questo tipo di campione.");
             if(audio.pcm.size()*2>esx::maxAudioBytes-doc_->audioBytes()) throw std::runtime_error("Memoria campioni insufficiente per questo WAV.");
             wxDialog dialog(this,wxID_ANY,"Importa campione WAV",wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE);
             auto* box=new wxBoxSizer(wxVERTICAL);
             auto format=(audio.channels==1?wxString("Mono"):wxString("Stereo"))+" · "+wxString::Format("%u Hz",audio.rate)+" · "+number(double(audio.frames())/audio.rate,3)+" s";
-            box->Add(label(&dialog,wxFileName(file.GetPath()).GetFullName(),13,true),0,wxALL,16);
+            box->Add(label(&dialog,wxFileName(filename).GetFullName(),13,true),0,wxALL,16);
             box->Add(label(&dialog,format),0,wxLEFT|wxRIGHT|wxBOTTOM,16);
             box->Add(label(&dialog,"Memoria richiesta: "+number(audio.pcm.size()*2/1048576.,2)+" MiB · disponibile: "+number((esx::maxAudioBytes-doc_->audioBytes())/1048576.,2)+" MiB",10,false,true),0,wxLEFT|wxRIGHT|wxBOTTOM,16);
             wxString suggested;
-            for(auto ch:wxFileName(file.GetPath()).GetName()) { if(suggested.size()==8) break; suggested+=ch>=32 && ch<=126?wxString(ch):wxString("_"); }
+            for(auto ch:wxFileName(filename).GetName()) { if(suggested.size()==8) break; suggested+=ch>=32 && ch<=126?wxString(ch):wxString("_"); }
             if(suggested.Strip().empty()) suggested="Sample";
             auto* grid=new wxFlexGridSizer(2,12,16); grid->AddGrowableCol(1);
             grid->Add(label(&dialog,"Nome (max. 8 caratteri)"),0,wxALIGN_CENTER_VERTICAL);
@@ -286,12 +288,10 @@ private:
         wxFileName original(source_);
         auto suggested=savedPath_.empty()?original.GetName()+"-edit.esx":wxFileName(savedPath_).GetFullName();
         auto directory=savedPath_.empty()?original.GetPath():wxFileName(savedPath_).GetPath();
-        // macOS may disable Save for unregistered extensions in a restrictive
-        // NSSavePanel. Accept names here and validate .esx before writing.
-        wxFileDialog dialog(this,"Salva una copia ESX",directory,suggested,"Librerie ESX|*",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
-        if(dialog.ShowModal()!=wxID_OK) return false;
+        auto destination=chooseFile(this,FilePurpose::SaveEsx,pathOf(directory),suggested.utf8_string());
+        if(!destination) return false;
         try {
-            auto path=dialog.GetPath();
+            auto path=wxString::FromUTF8(destination->u8string());
             if(wxFileName(path).GetExt().Lower()!="esx") throw std::runtime_error("Usa l'estensione .esx per la copia della libreria.");
             doc_->saveCopy(pathOf(path),true);
             savedPath_=path; doc_->markSaved(); updateDocumentState();
@@ -447,8 +447,8 @@ private:
         sampleTitle_->GetParent()->Layout();
     }
     void openDialog() {
-        wxFileDialog dialog(this,"Apri libreria ESX-1",source_.empty()?"":wxFileName(source_).GetPath(),"","Librerie ESX (*.esx)|*.esx|Tutti i file|*",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
-        if(dialog.ShowModal()==wxID_OK) load(dialog.GetPath());
+        auto file=chooseFile(this,FilePurpose::OpenEsx,source_.empty()?std::filesystem::path{}:pathOf(wxFileName(source_).GetPath()));
+        if(file) load(wxString::FromUTF8(file->u8string()));
     }
     void cleanup() {
         audio_.stop();
@@ -487,16 +487,17 @@ private:
         const auto& sample=doc_->samples()[*selected_];
         wxString filename=text(sample.slot())+"-"+text(sample.name)+".wav";
         for(auto c:wxString("/\\:*?\"<>|")) filename.Replace(wxString(c),"_");
-        wxFileDialog dialog(this,"Esporta il campione completo in WAV","",filename,"Audio WAV (*.wav)|*.wav",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
-        if(dialog.ShowModal()!=wxID_OK) return;
+        auto destination=chooseFile(this,FilePurpose::SaveWav,{},filename.utf8_string());
+        if(!destination) return;
         try {
-            auto out=pathOf(dialog.GetPath()),input=pathOf(source_);
-            auto ext=wxFileName(dialog.GetPath()).GetExt().Lower();
+            auto chosen=wxString::FromUTF8(destination->u8string());
+            auto out=*destination,input=pathOf(source_);
+            auto ext=wxFileName(chosen).GetExt().Lower();
             if(ext=="esx" || (std::filesystem::exists(out) && std::filesystem::equivalent(out,input)))
                 throw std::runtime_error("Scegli una destinazione WAV diversa dal file ESX.");
-            auto bytes=doc_->wav(sample); wxFFile f(dialog.GetPath(),"wb");
+            auto bytes=doc_->wav(sample); wxFFile f(chosen,"wb");
             if(!f.IsOpened() || f.Write(bytes.data(),bytes.size())!=bytes.size()) throw std::runtime_error("Esportazione WAV non riuscita.");
-            f.Close(); SetStatusText("Campione "+text(sample.slot())+" esportato in WAV: "+dialog.GetPath());
+            f.Close(); SetStatusText("Campione "+text(sample.slot())+" esportato in WAV: "+chosen);
         } catch(const std::exception& e) { wxMessageBox(wxString::FromUTF8(e.what()),"Esportazione WAV",wxOK|wxICON_ERROR,this); }
     }
 };

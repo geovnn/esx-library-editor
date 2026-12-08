@@ -18,15 +18,18 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] 0.1: apertura ESX, ascolto ed esportazione WAV.
 - [x] 0.2: rinomina, annulla/ripristina e salvataggio su copia verificata.
 - [x] 0.3: motore di importazione WAV mono/stereo negli slot liberi, capacità e cronologia; verifiche automatiche completate.
-- [ ] 0.3: completare il collaudo dell'interfaccia di importazione, ascolto, annulla/ripristina e salvataggio/rilettura.
+- [x] 0.3: collaudo macOS di apertura, importazione stereo, riproduzione, annulla/ripristina, salvataggio, rilettura ed esportazione WAV.
+- [ ] Verificare manualmente «Vai alla cartella» nel pannello Apri su macOS: durante l'automazione la selezione resta talvolta disabilitata e il collegamento di accessibilità va in timeout. La selezione dall'elenco senza questa scorciatoia funziona; la causa non è ancora determinata.
 - [ ] Sostituzione ed eliminazione dei campioni.
 - [ ] Copia/spostamento con aggiornamento dei riferimenti nei pattern.
 - [ ] Interpretazione dei valori Stretch step ancora sconosciuti.
 - [ ] Build e collaudo Windows/Linux.
 - [ ] Modifica di pattern, parti, effetti, motion sequence, song e impostazioni globali.
 
-## Collaudo UI 0.3 da completare
+## Collaudo UI 0.3
 
-La UI è implementata e la build macOS è compilata. La revisione automatica dell'ambiente ha bloccato l'accesso all'app compilata localmente, richiedendo una conferma esplicita al momento dell'avvio. Riprendere il collaudo dalla finestra dopo questa autorizzazione; non considerarlo già superato.
+Eseguito dopo l'autorizzazione dell'utente all'avvio e al controllo della build locale. I pannelli file macOS usano AppKit direttamente; Windows e Linux conservano wxFileDialog.
+
+Aperta la libreria da 200 campioni, importato un WAV stereo a 48 kHz di 2 secondi nello slot 000S con nome DEMO-ST, avviata la riproduzione e verificati annulla/ripristina e stato modificato. La copia ESX salvata dalla UI è stata riaperta anche con il pulsante Apri: 201 campioni, 200 mono e 1 stereo. Il WAV esportato dalla copia riletta ha parametri e PCM identici al WAV di ingresso. Tutti i 200 campioni originali e i dati non audio sono preservati. La prova «Vai alla cartella» resta separatamente aperta come indicato sopra; il collaudo UI non copre ancora Windows/Linux.
 
 Sono passati 126 controlli automatici del motore. Il confronto indipendente sul file reale verifica tutti i 200 campioni preesistenti, importazione mono/stereo, PCM, padding, pattern, song, sezioni riservate, contatori e marker finali. Il file originale resta invariato.

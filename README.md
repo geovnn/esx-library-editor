@@ -86,7 +86,9 @@ Per la versione 0.2 i 64 controlli del motore coprono anche cronologia e stato m
 
 Il collaudo fisico sulla ESX-1 è rimandato dall'utente. È registrato come attività da fare in [ROADMAP.md](ROADMAP.md), con prove specifiche per rinomina, stereo e importazione. Lo sviluppo prosegue senza considerare superata questa verifica.
 
-Per la versione 0.3 sono passati 126 controlli automatici (64 generali e 62 di importazione). La verifica indipendente importa un WAV mono e uno stereo nella libreria reale e confronta tutti i 200 campioni preesistenti, il PCM e il padding, i dati non audio, i contatori e il marker finale. Riaprendo e salvando il risultato si ottiene un file identico. Il collaudo completo della UI di importazione resta da completare; è distinto dalle verifiche del motore e dal collaudo hardware.
+Per la versione 0.3 sono passati 126 controlli automatici (64 generali e 62 di importazione). La verifica indipendente importa un WAV mono e uno stereo nella libreria reale e confronta tutti i 200 campioni preesistenti, il PCM e il padding, i dati non audio, i contatori e il marker finale. Riaprendo e salvando il risultato si ottiene un file identico.
+
+Collaudato su macOS il flusso dalla UI: apertura della libreria, importazione stereo a 48 kHz, riproduzione, annulla/ripristina, salvataggio su copia, riapertura dal pannello Apri ed esportazione WAV. Il PCM esportato dalla copia riletta coincide con l'ingresso; tutti i 200 campioni originali restano invariati. I pannelli file macOS sono nativi AppKit, mentre Windows/Linux usano wxFileDialog. Durante l'automazione rimane un'anomalia con «Vai alla cartella», registrata in ROADMAP.md per una verifica manuale; la selezione diretta dall'elenco funziona. Queste prove sono distinte dal collaudo hardware.
 
 Il file fornito dall'utente non è incluso nei sorgenti o nell'app distribuita. Le copie di collaudo restano nella directory di lavoro locale.
 
