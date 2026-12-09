@@ -44,17 +44,16 @@ void chooseFile(wxWindow* parent,FilePurpose purpose,FileCallback done,
         // background. Give the native file panel an active, key parent window.
         [NSApp activate];
         [window makeKeyAndOrderFront:nil];
-        // AppKit manages modality for the parent window. wxWindowDisabler
-        // creates a separate Cocoa modal session and must not wrap this sheet.
-        // Return to the application's main loop: AppKit must own the event
-        // routing for this sheet and its nested Go to Folder panel.
-        [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+        // Keep the native panel independent of wx's subsequent modal dialogs.
+        // Avoid retaining a parent sheet across a wx comparison dialog.
+        // The editor's pending flag already guards file commands and closing.
+        [panel beginWithCompletionHandler:^(NSModalResponse response) {
             FileSelection selected;
             if(response==NSModalResponseOK && panel.URL)
                 selected=std::filesystem::u8path(panel.URL.path.UTF8String);
             [panel orderOut:nil];
-            // AppKit can still be dismissing the sheet during this callback.
-            // Start the next wx dialog/action only after it has returned.
+            [window makeKeyAndOrderFront:nil];
+            // Start the next wx action after AppKit's completion has returned.
             if(owner) owner->CallAfter([done,selected]{done(selected);});
         }];
     }

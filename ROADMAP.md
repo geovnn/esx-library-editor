@@ -19,10 +19,10 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] 0.2: rinomina, annulla/ripristina e salvataggio su copia verificata.
 - [x] 0.3: motore di importazione WAV mono/stereo negli slot liberi, capacità e cronologia; verifiche automatiche completate.
 - [x] 0.3: collaudo macOS di apertura, importazione stereo, riproduzione, annulla/ripristina, salvataggio, rilettura ed esportazione WAV.
-- [x] Selettore macOS: pannelli AppKit asincroni, attivazione dell’app e finestra principale resa key; collaudo di «Vai alla cartella» superato anche dopo tre nuovi avvii.
+- [x] Selettore macOS: pannelli AppKit asincroni; nella 0.4 finestre indipendenti con ritorno alla finestra principale. Apertura, selezione WAV, salvataggi successivi e riapertura verificati.
 - [x] 0.4: motore di sostituzione mono/mono e stereo/stereo, stesso slot e riferimenti, nome/livello conservati, reset marker dipendenti, memoria e cronologia; 51 nuovi controlli passati.
 - [x] 0.4: verifica indipendente sul file reale di sostituzione mono e stereo, preservazione degli altri campioni e dei dati non audio, export e risalvataggio.
-- [ ] 0.4: completare il collaudo dalla UI del confronto audio, Annulla, Sostituisci, annulla/ripristina e salvataggio/rilettura. Il codice e la build sono pronti; automazione interrotta da selettore nativo/sessione scaduta e quota di approvazione.
+- [x] 0.4: collaudo macOS dalla UI di confronto, ascolto attuale/nuovo e stop, Annulla, Sostituisci mono/stereo, rifiuto mono/stereo incompatibili, annulla/ripristina, salvataggio, riapertura ed export; verifica binaria indipendente dei file prodotti.
 - [ ] Eliminazione dei campioni.
 - [ ] Copia/spostamento con aggiornamento dei riferimenti nei pattern.
 - [ ] Interpretazione dei valori Stretch step ancora sconosciuti.
@@ -40,3 +40,13 @@ Il selettore macOS usa beginSheetModalForWindow con callback, senza runModal, ci
 Collaudo finale superato sulla stessa build dopo tre avvii: apertura di un nome accentato, percorso iCloud con spazi, riapertura della copia dal comando Apri da tastiera; «Vai alla cartella» con percorso completo o cartella e selezione da tastiera; annullamento di Apri; scelta WAV e annullamento dell’importazione. Verificati anche Salva prima di chiudere (Annulla mantiene la libreria modificata; Salva scrive la copia e chiude), riapertura del risultato ed esportazione WAV. La copia con TEST-SEL ha esattamente otto byte diversi, tutti nel nome dello slot 000; tutto l’audio e gli altri dati sono identici all’originale. Il WAV esportato dalla copia riletta coincide con l’audio originale. Il file iCloud fornito dall’utente è invariato. La segnalazione sul selettore è chiusa; il collaudo hardware e Windows/Linux restano da fare.
 
 Sono passati 126 controlli automatici del motore. Il confronto indipendente sul file reale verifica tutti i 200 campioni preesistenti, importazione mono/stereo, PCM, padding, pattern, song, sezioni riservate, contatori e marker finali. Il file originale resta invariato.
+
+## Collaudo UI 0.4
+
+Completato il 9 dicembre 2026 con la build arm64 e identificatore distinto `local.openelectribe.editor.preview04`, per evitare conflitti con le altre versioni locali.
+
+- Mono: sostituito lo slot 000 BD-1 (32000 Hz, 8488 frame) con un WAV mono a 22050 Hz di 22050 frame. Conservati nome, livello, conteggio di 200 campioni e 134 assegnazioni; verificati annulla/ripristina e titolo modificato. La copia salvata dalla UI è stata riaperta; un secondo salvataggio dalla UI è identico byte per byte. Il verificatore indipendente conferma i 199 altri campioni invariati.
+- Stereo: aperta dalla UI la copia 0.3 da 201 campioni; un WAV mono per 000S è stato rifiutato senza modifiche. Sostituito DEMO-ST con un WAV stereo a 32000 Hz, 40000 frame (1,25 s). Verificati ascolti del confronto e stop senza errori, annulla/ripristina, conteggi e nome, salvataggio, riapertura dal pannello Apri ed export. Il PCM esportato coincide con l’ingresso e i 200 altri campioni sono invariati. Annulla nel confronto mantiene lo stato salvato.
+- I file prodotti superano anche i controlli su marker, slice, padding, indirizzi, dati non audio, contatori e marker finali. L’originale iCloud ha SHA-256 invariato. La prova non attesta ascolto soggettivo, funzionamento sullo strumento o sulle altre piattaforme.
+
+Nel passaggio confronto→salvataggio i pannelli come sheet hanno impedito l’apertura del comando successivo. Nella 0.4 i pannelli AppKit usano `beginWithCompletionHandler`, senza sessioni modali wx, e al termine rendono nuovamente key la finestra principale. Dopo la correzione sono riusciti salvataggi successivi, cambio libreria, selezione WAV, messaggio di incompatibilità, confronto, riapertura ed export nella stessa sessione. Nell’automazione alcuni pannelli hanno richiesto un’azione esplicita Raise prima della selezione; restano da verificare le differenze di comportamento sulle altre versioni macOS.
