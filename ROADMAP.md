@@ -11,6 +11,8 @@ Il collaudo sulla ESX-1 è rimandato su richiesta dell'utente: non è disponibil
 - [ ] Verificare una libreria con un campione stereo reale: canali, durata, intonazione e ascolto.
 - [ ] Verificare gli ESX generati dall’importazione WAV 0.3 e dalla sostituzione 0.4 sullo strumento, inclusi intonazione, loop/stretch/slice e pattern assegnati.
 
+- [ ] Verificare sulla ESX-1 le copie 0.5 con eliminazione mono/stereo, riferimenti a slot vuoti e reimportazione negli slot liberati.
+
 I confronti binari e i test audio eseguiti sul computer non costituiscono un collaudo hardware. Fino alla prova fisica, la compatibilità delle librerie modificate resta verificata soltanto tramite file e software.
 
 ## Sviluppo
@@ -23,7 +25,7 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] 0.4: motore di sostituzione mono/mono e stereo/stereo, stesso slot e riferimenti, nome/livello conservati, reset marker dipendenti, memoria e cronologia; 51 nuovi controlli passati.
 - [x] 0.4: verifica indipendente sul file reale di sostituzione mono e stereo, preservazione degli altri campioni e dei dati non audio, export e risalvataggio.
 - [x] 0.4: collaudo macOS dalla UI di confronto, ascolto attuale/nuovo e stop, Annulla, Sostituisci mono/stereo, rifiuto mono/stereo incompatibili, annulla/ripristina, salvataggio, riapertura ed export; verifica binaria indipendente dei file prodotti.
-- [ ] Eliminazione dei campioni.
+- [x] 0.5: eliminazione singola/multipla mono/stereo con anteprima, conferma delle assegnazioni, slot stabili, annulla/ripristina per batch e salvataggio su copia; 69 nuovi controlli e collaudo UI macOS completati.
 - [ ] Copia/spostamento con aggiornamento dei riferimenti nei pattern.
 - [ ] Interpretazione dei valori Stretch step ancora sconosciuti.
 - [ ] Build e collaudo Windows/Linux.
@@ -50,3 +52,11 @@ Completato il 9 dicembre 2026 con la build arm64 e identificatore distinto `loca
 - I file prodotti superano anche i controlli su marker, slice, padding, indirizzi, dati non audio, contatori e marker finali. L’originale iCloud ha SHA-256 invariato. La prova non attesta ascolto soggettivo, funzionamento sullo strumento o sulle altre piattaforme.
 
 Nel passaggio confronto→salvataggio i pannelli come sheet hanno impedito l’apertura del comando successivo. Nella 0.4 i pannelli AppKit usano `beginWithCompletionHandler`, senza sessioni modali wx, e al termine rendono nuovamente key la finestra principale. Dopo la correzione sono riusciti salvataggi successivi, cambio libreria, selezione WAV, messaggio di incompatibilità, confronto, riapertura ed export nella stessa sessione. Nell’automazione alcuni pannelli hanno richiesto un’azione esplicita Raise prima della selezione; restano da verificare le differenze di comportamento sulle altre versioni macOS.
+
+## Collaudo UI 0.5
+
+Completato il 9 dicembre 2026 con identificatore Preview distinto `local.openelectribe.editor.preview05`. Selezionati gli slot 000 e 001 con Maiusc+freccia: anteprima di 0,100 MiB audio e 102,64 KiB nel file, con 145 pattern unici coinvolti. Il pulsante Elimina resta disabilitato finché non viene confermata la permanenza dei riferimenti a slot vuoti. Annulla mantiene libreria e selezione; applicare passa da 200 a 198 campioni, con slot iniziale 002. Un solo annulla/ripristina recupera o rimuove entrambi i campioni e ripristina lo stato modificato corretto. La copia ESX salvata si riapre dalla UI con 198 campioni, tutti verificati indipendentemente.
+
+Verificati eliminazione singola di 011 senza assegnazioni e relativo Annulla; ricerca BD- con Seleziona visibili limitato ai 19 risultati; selezione di tutti i 198 campioni, eliminazione totale, memoria zero e comandi di campione disabilitati; recupero dell’intera libreria con un solo Annulla. Sulla build finale verificati anche eliminazione stereo di 000S da una copia a 201 campioni, annulla/ripristina e salvataggio su un nuovo file a 200 campioni. Il verificatore indipendente conferma 200 sopravvissuti invariati, 160040 byte recuperati e i metadati dello slot eliminato vuoti.
+
+Sono passati 246 controlli automatici nelle quattro suite e i confronti indipendenti di eliminazione, importazione e sostituzione. L’originale iCloud ha SHA-256 invariato. Nessuna di queste prove sostituisce il collaudo fisico sulla ESX-1, rimandato dall’utente.

@@ -1,4 +1,4 @@
-# Open Electribe · 0.4
+# Open Electribe · 0.5
 
 Editor C++ con interfaccia nativa wxWidgets per librerie Korg ESX-1.
 
@@ -12,14 +12,16 @@ Editor C++ con interfaccia nativa wxWidgets per librerie Korg ESX-1.
 - Panoramica di nomi, tempo, lunghezza e numero di eventi dei 64 slot song.
 - Indicatore della memoria audio, che considera il costo doppio dei campioni stereo.
 - Rinomina dei campioni presenti, con nomi da 1 a 8 caratteri ASCII stampabili, senza accenti e non composti solo da spazi.
-- Annulla/ripristina delle rinomine; indicazione delle modifiche non salvate nel titolo.
+- Annulla/ripristina delle modifiche; indicazione dello stato non salvato nel titolo.
 - Salvataggio ESX su una copia, con verifica di rilettura e sostituzione atomica della destinazione. Il file caricato, comprese le sue copie collegate tramite hard link o symlink, è protetto dalla sovrascrittura.
 - Scelta fra salvare, scartare o annullare prima di chiudere o aprire un'altra libreria con modifiche pendenti.
 - Importazione WAV PCM a 16 bit, mono o stereo, da 8000 a 96000 Hz, in uno slot libero del banco corrispondente. Si conservano frequenza e valori PCM originali, senza ricampionamento.
 - Scelta del nome e dello slot prima dell'importazione, con memoria richiesta/disponibile e numero di assegnazioni del target. Per impostazione iniziale viene preferito uno slot libero senza assegnazioni.
-- Annulla/ripristina anche per importazioni e sostituzioni, insieme alle rinomine; aggiornamento della memoria e dell’indicatore di modifiche pendenti.
+- Annulla/ripristina anche per importazioni, sostituzioni ed eliminazioni, insieme alle rinomine; aggiornamento della memoria e dell’indicatore di modifiche pendenti.
 - Sostituzione dell’audio nello stesso slot: mono con mono, stereo con stereo. Nome, livello e assegnazioni dei pattern sono conservati.
 - Confronto delle due forme d’onda e ascolto del campione attuale e del nuovo WAV prima di applicare la sostituzione; elenco dei pattern coinvolti e memoria prima/dopo.
+
+- Eliminazione singola e multipla con anteprima degli slot, dell’audio liberato, dello spazio nel file e dei pattern coinvolti. Conferma esplicita per i campioni assegnati; un solo Annulla recupera l’intera selezione.
 
 Per rinominare: selezionare un campione e premere «Rinomina campione…», oppure attivare la riga con un doppio clic o usare F2. «Salva copia ESX…» (Cmd/Ctrl+S) apre il dialogo di destinazione; una copia precedente può essere sostituita soltanto dopo la conferma nel dialogo. Il salvataggio conserva la cronologia annulla/ripristina.
 
@@ -27,15 +29,17 @@ Per importare: aprire una libreria ESX, premere «Importa WAV…» (Cmd/Ctrl+I),
 
 Per sostituire: selezionare un campione, premere «Sostituisci WAV…» (Cmd/Ctrl+Shift+I) e scegliere un WAV dello stesso tipo mono/stereo. Il dialogo confronta i due audio e consente di ascoltarli, fermare l’ascolto, annullare o applicare. La memoria disponibile considera lo spazio recuperato dal vecchio audio: non serve uno slot libero. Inizio e fine vengono reimpostati sull’intero WAV, loop/stretch/slice disattivati e i relativi dati slice azzerati. Nome e livello restano invariati. Se frequenza, canali e PCM sono identici non cambia nulla, inclusi i vecchi marker. Una sostituzione si può annullare e ripristinare anche dopo il salvataggio; il file di partenza resta protetto.
 
+Per eliminare: selezionare una o più righe (Cmd/Ctrl+clic o Maiusc+clic) e premere «Elimina campioni…». «Seleziona visibili» include soltanto i risultati del filtro attuale. L’anteprima mostra i campioni e i pattern coinvolti; per slot assegnati è necessario spuntare la conferma prima di poter eliminare. I riferimenti dei pattern restano invariati e puntano agli slot vuoti. Gli altri campioni non vengono rinumerati. Salva copia conserva la cronologia, ma chiudere o riaprire la libreria la azzera. Gli slot liberati sono immediatamente disponibili per importare nuovi WAV.
+
 Il numero nella colonna Pattern indica le assegnazioni dei campioni nei 256 slot, inclusi quelli Init. Non indica quanti pattern li fanno effettivamente suonare: i passi, i mute e gli effetti non vengono ancora simulati.
 
 ## Limiti di questa versione
 
-Il file caricato viene aperto in lettura e mantenuto intatto. Una sola rinomina conserva tutti gli altri byte originali; l’importazione e la sostituzione ricostruiscono i blocchi audio nell’ordine degli slot e aggiorna indirizzi, contatori e fine del file. Il PCM e il padding dei campioni preesistenti, i pattern, le song e le sezioni sconosciute restano invariati. Sono ammessi solo file ESX con blocchi audio contigui e intestazioni riconosciute; un layout diverso viene rifiutato prima di modificare il documento.
+Il file caricato viene aperto in lettura e mantenuto intatto. Una sola rinomina conserva tutti gli altri byte originali; importazione, sostituzione ed eliminazione ricostruiscono i blocchi audio nell’ordine degli slot e aggiornano indirizzi, contatori e fine del file. Il PCM e il padding degli altri campioni, i pattern, le song e le sezioni sconosciute restano invariati. Sono ammessi solo file ESX con blocchi audio contigui e intestazioni riconosciute; un layout diverso viene rifiutato prima di modificare il documento.
 
 L'importazione supporta WAV RIFF PCM classico a 16 bit. Float, PCM a 24/32 bit, WAV extensible, audio compresso, più di due canali e frequenze fuori da 8–96 kHz vengono rifiutati con un messaggio. I metadati WAV di loop/slice non sono trasferiti: viene importato il campione audio completo. Il controllo della capacità include anche intestazioni e padding dei blocchi, oltre alla memoria PCM.
 
-Non sono ancora implementati eliminazione o spostamento dei campioni, modifica manuale dei parametri o dei pattern. I WAV esportati contengono l'audio completo, senza gli effetti del pattern, il ritaglio start/end, il play level o i metadati di loop/slice. L'ascolto segue lo stesso criterio.
+Non sono ancora implementati copia o spostamento dei campioni, modifica manuale dei parametri o dei pattern. I WAV esportati contengono l'audio completo, senza gli effetti del pattern, il ritaglio start/end, il play level o i metadati di loop/slice. L'ascolto segue lo stesso criterio.
 
 I valori Stretch step non ancora interpretati sono indicati come «Da verificare»; il loro valore originale rimane nel documento caricato. Su macOS l'ascolto usa AVAudioPlayer per supportare anche campioni lunghi e arresto immediato.
 
@@ -61,11 +65,11 @@ Il prototipo è stato compilato con wxWidgets 3.3.4, la stessa famiglia di contr
 - `src/file_save.cpp`: scrittura su file temporaneo nella cartella di destinazione, sincronizzazione, rilettura e completamento atomico del salvataggio. Gli errori lasciano il documento modificato e la destinazione precedente intatta.
 - `src/wav.*`: lettura WAV con controlli su RIFF, chunk, formato, frequenza, byte rate, allineamento e dimensioni.
 - `src/app.cpp`: interfaccia wxWidgets e riproduzione tramite il sistema.
-- `src/inspect.cpp`: strumento da terminale per ispezione ed esportazione WAV.
+- `src/inspect.cpp`: strumento da terminale per ispezione, esportazione e modifiche su copia, compresa l’eliminazione.
 - `tests/core_tests.cpp`: fixture sintetica mono/stereo, riferimenti, conversione PCM e casi di input non valido.
 - `tests/check_real_file.py`: controllo indipendente di metadati ed esportazioni WAV su un file reale fornito localmente.
 - `tests/check_edits.py`: confronto byte per byte del salvataggio e della rinomina su un file reale, verifica del PCM e protezione degli originali.
-- `tests/import_tests.cpp`: decodifica WAV, importazione mono/stereo, capacità, riferimenti, cronologia mista e layout ESX non supportati.
+- `tests/import_tests.cpp`: WAV, importazione, sostituzione, eliminazione mono/stereo e multipla, capacità, riferimenti, cronologia mista e layout ESX non supportati.
 - `tests/check_imports.py`: importazione su un file reale e verifica indipendente di tutti i campioni preesistenti, canali, padding, sezioni non audio, contatori e marker finali.
 
 ```sh
@@ -111,6 +115,23 @@ build/esx-inspect file.esx --replace nuovo-stereo.wav 000S copia.esx
 Collaudato su macOS il confronto con ascolto attuale/nuovo e stop, Annulla, Sostituisci, annulla/ripristina, salvataggio su copia e riapertura. Lo slot mono 000 conserva BD-1 e 134 assegnazioni, con il nuovo WAV a 22050 Hz di 1 secondo; lo slot stereo 000S conserva DEMO-ST e passa a 32000 Hz, 1,25 secondi. Un WAV mono nello slot stereo viene rifiutato senza modifiche. I file prodotti dalla UI superano il verificatore binario indipendente: rispettivamente 199 e 200 altri campioni invariati, sezioni non audio preservate, export stereo identico al PCM di ingresso e secondo salvataggio mono identico byte per byte. Durante l’automazione alcuni pannelli hanno richiesto l’attivazione esplicita della finestra prima della selezione; il collaudo non misura la qualità sonora percepita. Il collaudo hardware resta rimandato dall’utente e Windows/Linux restano da verificare.
 
 La build Preview macOS usa l’identificativo `local.openelectribe.editor.preview04` per convivere con i prototipi precedenti. Per riprodurla aggiungere `-DESX_BUNDLE_ID=local.openelectribe.editor.preview04` a CMake. Senza questa opzione resta l’identificativo standard del progetto.
+
+## Validazione 0.5
+
+Passati 246 controlli automatici: 64 generali, 62 su WAV/importazione, 51 su sostituzione e 69 sull’eliminazione. I nuovi controlli coprono selezioni duplicate, conferma delle assegnazioni, errori atomici, recupero di memoria e padding, slot stabili, batch annullabili in una sola operazione, eliminazione di tutti i campioni, ramificazioni della cronologia e riutilizzo degli slot. Reimportare in uno slot eliminato crea un campione nuovo, senza ereditare livello, slice o byte riservati del vecchio suono; Annulla recupera comunque l’esatto stato precedente.
+
+Il controllo indipendente `tests/check_deletions.py` verifica sul file reale batch mono e misti mono/stereo, intestazioni dei campioni rimasti (eccetto gli indirizzi aggiornati), tutti i valori PCM, padding e flag dei blocchi, pattern/song/sezioni riservate, dati slice eliminati, contatori e marker finali. Verifica inoltre la riduzione esatta del file, il salvataggio/rilettura identico, la libreria completamente vuota con successiva reimportazione, gli errori senza output e la protezione del sorgente. Sono passati anche i confronti indipendenti di regressione per importazione e sostituzione.
+
+Collaudo UI macOS completato su selezione singola, multipla e filtrata, anteprima, conferma dei pattern, Annulla, eliminazione, annulla/ripristina, memoria a zero dopo eliminazione totale e recupero con un solo Annulla. La copia con eliminati 000 e 001 si riapre dalla UI con 198 campioni: il verificatore binario indipendente conferma che tutti i 198 sopravvissuti sono invariati. Verificata anche eliminazione stereo di 000S, annulla/ripristina e salvataggio su copia: preservati tutti gli altri 200 campioni. Il sorgente iCloud resta invariato. Il collaudo hardware e Windows/Linux restano da fare.
+
+```sh
+build/esx-inspect file.esx --delete-preview 000,011
+build/esx-inspect file.esx --delete 011 copia.esx
+build/esx-inspect file.esx --delete 000,000S copia.esx --allow-assigned
+python3 tests/check_deletions.py --inspect build/esx-inspect --fixture file.esx
+```
+
+Senza `--allow-assigned`, la CLI rifiuta l’eliminazione di campioni presenti nelle assegnazioni dei pattern. Anteprima e CLI usano slot hardware, non indici della lista filtrata. La build Preview 0.5 usa `-DESX_BUNDLE_ID=local.openelectribe.editor.preview05` per convivere con le versioni precedenti.
 
 ## Riferimenti
 

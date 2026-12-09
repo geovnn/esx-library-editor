@@ -218,5 +218,92 @@ void replacementTests() {
     check(capacity.serialize()==capacityBefore && capacity.canUndo(),"Capacity rejection must preserve replacement history");
 }
 
+void deletionTests(){
+    const esx::WavAudio mono{32000,1,{-32768,17,32767}},stereo{48000,2,{-30000,30000,-1,1,0,0,2345,-3456,32767,-32768}};
+    auto raw=makeEsx({{0,mono},{1,mono},{7,mono},{256,stereo}});
+    be16(raw,0x200+58,256);be16(raw,0x200+92,1); // Repeated part references in one pattern.
+    raw[0x1b0100+34]=1;raw[0x1b0100+37]=1; // +12 dB and a slice marker.
+    auto parsed=esx::Document::parse(raw);
+    for(const auto& s:parsed.samples())for(int ch=0;ch<s.channels;++ch)
+        raw[s.pcmOffset[ch]+s.frames*2]=0xa0+s.number%16+ch; // Preserve nonzero padding.
+    auto original=esx::Document::parse(raw),d=original;
+    auto preview=d.previewDeletion({256,1,1});
+    check(preview.numbers==std::vector<int>({1,256}),"Deletion preview must deduplicate stable hardware slots");
+    check(preview.patterns==std::vector<int>{0},"Deletion preview must count each affected pattern once");
+    check(preview.audioBytes==26 && preview.storageBytes==80,"Deletion memory includes both stereo planes and exact chunk padding");
+    check(d.serialize()==raw && !d.isModified() && !d.canUndo(),"Preview must be read-only");
+    check(!d.deleteSamples({}) && d.previewDeletion({}).numbers.empty(),"Empty deletion must be a no-op");
+    reject([&]{d.previewDeletion({0,999});},"Invalid slot accepted by preview");
+    reject([&]{d.deleteSamples({0,999},true);},"Partially valid batch accepted");
+    reject([&]{d.deleteSamples({0,1});},"Assigned sample deleted without explicit consent");
+    check(d.serialize()==raw && !d.isModified() && !d.canUndo(),"Rejected batches must leave every sample and history intact");
+    check(d.deleteSamples({0}),"Unassigned original sample deletion failed");
+    auto one=d.serialize();auto r=esx::Document::parse(one);
+    check(r.samples().size()==3 && d.audioBytes()==original.audioBytes()-6,"Single deletion memory and count");
+    check(r.samples()[0].number==1 && r.samples()[1].number==7 && r.samples()[2].number==256,"Survivors must never be renumbered");
+    check(r.wav(sample(r,1))==original.wav(sample(original,1)) && r.wav(sample(r,256))==original.wav(sample(original,256)),"Deleting mono must preserve other mono and stereo audio");
+    check(u32(one,0x1b0100+8)==0xffffffff && u32(one,0x1b0100+12)==0 && one[0x1b0100+36]==128,"Deleted mono header must use the factory empty convention");
+    check(std::all_of(one.begin()+0x1b4200,one.begin()+0x1b4200+2048,[](auto x){return x==0;}),"Deleted mono slice table must be cleared");
+    check(raw.size()-one.size()==24,"Deleted mono chunk and padding must be reclaimed");
+    check(d.undo() && d.serialize()==raw && !d.isModified() && !d.canUndo(),"One undo must restore original metadata, slice, padding and clean state exactly");
+    check(d.redo() && d.serialize()==one,"Single deletion redo");
+    d.markSaved();check(!d.isModified(),"Deleted save point");
+    check(d.undo() && d.isModified(),"Undo past deletion save point must be modified");
+    check(!d.deleteSamples({}) && d.canRedo(),"Empty deletion must preserve redo");
+    reject([&]{d.deleteSamples({1});},"Unconfirmed deletion after undo accepted");
+    check(d.canRedo() && d.serialize()==raw,"Refused deletion must preserve redo and bytes");
+    check(d.deleteSamples({0,0}) && !d.isModified() && !d.canRedo(),"A new deletion branch identical to the saved contents must be clean");
+    d=original;
+    check(d.deleteSamples({256,1,1},true),"Confirmed mixed-bank batch failed");
+    auto batch=d.serialize();r=esx::Document::parse(batch);
+    check(r.samples().size()==2 && r.samples()[0].number==0 && r.samples()[1].number==7,"Mixed deletion must remove only requested slots");
+    check(u32(batch,0x1b0020)==2 && u32(batch,0x1b0024)==0 && batch.size()+80==raw.size(),"Mixed deletion counters and exact file shrink");
+    check(u32(batch,0x1b2900+8)==0xffffffff && u32(batch,0x1b2900+16)==0xffffffff,"Both deleted stereo starts must be absent");
+    check(std::equal(raw.begin()+0x200,raw.begin()+0x1b0000,batch.begin()+0x200),"Pattern, song and global bytes must not change, even for assigned deletions");
+    check(d.patterns()[0].assignments==original.patterns()[0].assignments && d.assignmentCount(1)==1 && d.assignmentCount(256)==1,"References to empty slots must remain visible and deduplicated");
+    check(d.undo() && d.serialize()==raw && !d.canUndo(),"An entire mixed batch must undo in one operation");
+    check(d.redo() && d.serialize()==batch && !d.canRedo(),"An entire mixed batch must redo in one operation");
+    auto free=d.freeSlots(2);check(free.front()==256,"A deleted stereo slot must become available");
+    d=original;d.deleteSamples({0,1,7,256},true);
+    auto empty=d.serialize();r=esx::Document::parse(empty);
+    check(empty.size()==esx::audioBase+16 && r.samples().empty() && r.audioBytes()==0 && r.warnings().empty(),"Deleting all samples must create a valid empty library");
+    check(r.freeSlots(1).size()==256 && r.freeSlots(2).size()==128,"Empty library bank capacity");
+    check(u32(empty,empty.size()-16)==0x80007fff && u32(empty,empty.size()-12)==0 && u32(empty,empty.size()-8)==0x017ffffe && u32(empty,empty.size()-4)==0x00ffffff,"Empty library EOF marker");
+    check(r.serialize()==empty,"Empty library roundtrip must be identical");
+    d.importWav(mono,"NEW",0);auto imported=d.serialize();
+    check(sample(d,0).level==0 && !sample(d,0).slice,"Import into a deleted original slot must reset original level and slice");
+    check(imported[0x1b0100+35]==0,"Reused deleted slots must not inherit original reserved metadata");
+    d.replaceWav(0,{22050,1,{1,2,3,4}});d.undo();
+    check(d.serialize()==imported,"Replacement undo in a reused original slot must retain fresh-import identity");
+    d.deleteSamples({0});check(d.serialize()==empty,"Deleting a reused original slot must not resurrect its original PCM");
+    d.undo();check(d.serialize()==imported,"Undo deletion restores the imported override in a reused slot");
+    d.undo();check(d.serialize()==empty,"Undo import after deleting originals must retain tombstones");
+    d.undo();check(d.serialize()==raw && !d.isModified(),"Undo all-sample deletion must restore original contents exactly");
+    d=original;d.importWav(stereo,"NEW-ST",257);auto newSample=d.serialize();d.markSaved();
+    d.deleteSamples({257});check(d.serialize()==raw && d.isModified(),"Deleting an imported-only sample must restore the untouched source bytes");
+    check(d.undo() && d.serialize()==newSample && !d.isModified(),"Undo imported-only deletion restores its save point");
+    check(d.undo() && d.serialize()==raw,"Undo the import after undoing its deletion");
+    d=original;
+    std::vector<std::vector<std::uint8_t>> snapshots{raw};
+    d.renameSample(0,"RENAMED");snapshots.push_back(d.serialize());
+    d.replaceWav(0,{22050,1,{1,2,3,4,5}});snapshots.push_back(d.serialize());
+    d.deleteSamples({0,256},true);snapshots.push_back(d.serialize());d.markSaved();
+    d.importWav(stereo,"REUSED",256);snapshots.push_back(d.serialize());
+    d.renameSample(d.samples().size()-1,"PAD");snapshots.push_back(d.serialize());
+    d.deleteSamples({1,256},true);snapshots.push_back(d.serialize());
+    for(std::size_t n=snapshots.size()-1;n>0;--n) {
+        check(d.undo() && d.serialize()==snapshots[n-1],"Undo across mixed rename/replace/delete/reimport edits must restore each exact state");
+        check(d.isModified()==(n-1!=3),"Mixed-history deletion save point tracking");
+    }
+    for(std::size_t n=1;n<snapshots.size();++n)check(d.redo() && d.serialize()==snapshots[n],"Mixed-history redo byte preservation");
+    auto bad=raw;bad[esx::audioBase]=0;auto unsupported=esx::Document::parse(bad);
+    reject([&]{unsupported.deleteSamples({0,1,7,256},true);},"Deleting all audio must not bypass validation of corrupt original chunks");
+    check(unsupported.serialize()==bad && !unsupported.isModified() && !unsupported.canUndo(),"Unsupported-layout deletion must fail atomically");
+    auto noncontiguous=raw;be32(noncontiguous,0x1b0100+8,4);be32(noncontiguous,0x1b0100+12,26);
+    auto gap=esx::Document::parse(noncontiguous);
+    reject([&]{gap.deleteSamples({0});},"Unsupported chunk layout accepted for deletion");
+    check(gap.originalBytes()==noncontiguous && !gap.canUndo(),"Layout rejection changed the source snapshot or history");
 }
-int main(int argc,char** argv){try{if(argc==2 && std::string(argv[1])=="--replacement-only") replacementTests(); else {wavTests();importTests();} std::cout<<checks<<" audio checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+
+}
+int main(int argc,char** argv){try{if(argc==2 && std::string(argv[1])=="--replacement-only") replacementTests(); else if(argc==2 && std::string(argv[1])=="--deletion-only") deletionTests(); else {wavTests();importTests();} std::cout<<checks<<" audio checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

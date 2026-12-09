@@ -6,6 +6,7 @@
 #include <memory>
 #include "wav.hpp"
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,11 @@ struct Song {
     std::string name;
     double tempo = 120;
 };
+struct DeletionPreview {
+    std::vector<int> numbers;
+    std::vector<int> patterns; // Unique affected pattern slots, not part count.
+    std::size_t audioBytes = 0, storageBytes = 0;
+};
 class Document {
 public:
     static Document load(const std::filesystem::path& path);
@@ -55,12 +61,15 @@ public:
     bool undo();
     bool redo();
     bool isModified() const;
-    void markSaved() { savedNames_ = names_; savedImports_ = imports_; }
+    void markSaved() { savedNames_ = names_; savedImports_ = imports_; savedRemoved_ = removed_; }
     std::vector<int> freeSlots(int channels) const;
     int assignmentCount(int sampleNumber) const;
     int importWav(WavAudio audio, const std::string& name, int sampleNumber = -1);
     std::size_t replacementAudioBytes(int sampleNumber, const WavAudio& audio) const;
     bool replaceWav(int sampleNumber, WavAudio audio);
+    DeletionPreview previewDeletion(const std::vector<int>& sampleNumbers) const;
+    // Assigned slots require explicit consent; pattern references are retained.
+    bool deleteSamples(const std::vector<int>& sampleNumbers, bool allowAssigned = false);
     std::vector<std::uint8_t> serialize() const;
     // Writes an atomically replaced, verified copy. Never overwrites the file
     // used to load this document. The caller marks the save point on success.
@@ -71,6 +80,7 @@ private:
         int number;
         std::optional<NameBytes> before, after;
         std::shared_ptr<const WavAudio> beforeAudio, afterAudio;
+        bool beforeRemoved = false, afterRemoved = false;
     };
     void applyName(int number, const NameBytes& value);
     void rebuildSamples();
@@ -79,7 +89,9 @@ private:
     std::map<int,NameBytes> names_, savedNames_;
     // Audio overrides for both new and replaced samples, keyed by hardware slot.
     std::map<int,std::shared_ptr<const WavAudio>> imports_, savedImports_;
-    std::vector<Edit> history_;
+    // Deleted original slots stay distinct from audio newly imported there.
+    std::set<int> removed_, savedRemoved_;
+    std::vector<std::vector<Edit>> history_;
     std::size_t historyPosition_ = 0;
     std::filesystem::path origin_;
     std::vector<Sample> samples_;
