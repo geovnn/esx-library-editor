@@ -140,5 +140,83 @@ void importTests(){
     reject([&]{fullMemory.importWav({44100,1,{1}},"Header",1);},"Chunk overhead beyond ESX file capacity accepted");
     check(!fullMemory.isModified() && !fullMemory.canUndo(),"Capacity failures must be atomic");
 }
+
+void replacementTests() {
+    esx::WavAudio mono{44100,1,{-32768,-1,0,32767}},stereo{44100,2,{-20,20,-1,1,0,0,30000,-30000}};
+    esx::WavAudio nextMono{22050,1,{-7000,0,7000}},nextStereo{32000,2,{-30000,20000,-2,3,111,-222,1234,-2345,32000,-32000}};
+    check(nextStereo.encode()==makeWav(nextStereo),"Preview WAV must encode exact signed interleaved stereo PCM");
+    auto raw=makeEsx({{0,mono},{256,stereo}});
+    be16(raw,0x200+24,0);be16(raw,0x200+330,256);be16(raw,0x200+4280+24,0);
+    be32(raw,0x1b0100+16,1);be32(raw,0x1b0100+24,2);
+    raw[0x1b0100+34]=1;raw[0x1b0100+36]=15;raw[0x1b0100+37]=1;
+    auto d=esx::Document::parse(raw);auto original=d;
+    check(!d.replaceWav(0,mono) && d.serialize()==raw && !d.canUndo(),"Identical original audio must be a no-op, preserving trims and padding");
+    auto oldName=sample(d,0).name;auto oldStereo=d.wav(sample(d,256));
+    check(d.replacementAudioBytes(0,nextMono)==d.audioBytes()-2,"Replacement must reclaim the old sample's memory");
+    check(d.replaceWav(0,nextMono),"Existing mono slot must be replaceable");
+    check(d.samples().size()==2 && sample(d,0).name==oldName && sample(d,0).slot()=="000","Replacement must preserve count, name and slot");
+    const auto& m=sample(d,0);
+    check(m.frames==3 && m.rate==22050 && m.start==0 && m.end==2 && m.loop==2 && m.stretch==255 && !m.slice && m.level==1,"Replacement must reset dependent markers and preserve level");
+    check(m.patterns==std::vector<int>({0,1}) && d.assignmentCount(0)==2,"Replacement must keep existing pattern references");
+    check(d.wav(m)==makeWav(nextMono) && d.wav(sample(d,256))==oldStereo,"Replacement must affect only the selected PCM");
+    auto first=d.serialize();auto reopened=esx::Document::parse(first);
+    check(reopened.samples().size()==2 && reopened.warnings().empty(),"Replaced file must reopen without warnings or duplicate slots");
+    check(reopened.wav(sample(reopened,0))==makeWav(nextMono),"Odd-length mono PCM must survive repacking");
+    check(std::equal(raw.begin(),raw.begin()+0x1b0000,first.begin()),"All pattern, song and global bytes must remain identical");
+    check(std::equal(raw.begin()+0x1b0100,raw.begin()+0x1b0108,first.begin()+0x1b0100),"Original name padding must remain exact");
+    check(first[0x1b0100+34]==1 && first[0x1b0100+35]==0x5a,"Play level and reserved header byte must survive replacement");
+    check(std::all_of(first.begin()+0x1b4200,first.begin()+0x1b4200+2048,[](auto b){return b==0;}),"Previous slice markers must be cleared");
+    check(first[0x1b0100+32]==0x8c && first[0x1b0100+33]==0,"22050 Hz pitch encoding must be -12 semitones");
+    d.markSaved();check(!d.isModified(),"Replacement save point");
+    check(d.undo() && d.serialize()==raw && d.isModified(),"Undo must restore exact original PCM, trims, level and slice bytes");
+    check(d.redo() && d.serialize()==first && !d.isModified(),"Redo to saved replacement must be clean");
+    check(!d.replaceWav(0,nextMono) && d.serialize()==first && !d.isModified(),"Identical replacement must be a no-op");
+    check(d.replaceWav(256,nextStereo),"Existing stereo slot must be replaceable");
+    auto both=d.serialize();auto reread=esx::Document::parse(both);
+    check(reread.samples().size()==2 && sample(reread,256).slot()=="000S" && sample(reread,256).patterns==std::vector<int>{0},"Stereo slot and references must remain stable");
+    check(reread.wav(sample(reread,256))==makeWav(nextStereo) && reread.wav(sample(reread,0))==makeWav(nextMono),"Stereo channel order and the prior mono replacement must survive");
+    check(both[0x1b2900+36]==0x85 && both[0x1b2900+37]==0x37,"32000 Hz pitch encoding must be -5.55 semitones");
+    check(u32(both,0x1b0020)==1 && u32(both,0x1b0024)==1 && u32(both,0x1b0028)+esx::audioBase+16==both.size(),"Replacement must preserve counts and update EOF");
+    d.undo();check(d.serialize()==first,"Undo stereo replacement must keep mono replacement");
+    auto before=d.serialize();
+    for(int n:{-1,1,257,384}) reject([&]{d.replaceWav(n,nextMono);},"Missing/out-of-range replacement slot accepted");
+    reject([&]{d.replaceWav(0,nextStereo);},"Stereo-to-mono replacement accepted");
+    reject([&]{d.replaceWav(256,nextMono);},"Mono-to-stereo replacement accepted");
+    reject([&]{d.replaceWav(0,{44100,1,{}});},"Empty replacement accepted");
+    reject([&]{d.replaceWav(256,{44100,2,{1,2,3}});},"Incomplete replacement frame accepted");
+    check(d.serialize()==before && d.canRedo() && !d.isModified(),"Rejected replacements must retain redo and the saved state");
+    check(!d.replaceWav(0,nextMono) && d.canRedo(),"No-op replacement must retain redo");
+    d.replaceWav(0,{48000,1,{1,2,3,4,5,6}});
+    check(!d.canRedo() && d.isModified(),"New replacement must discard redo and dirty the document");
+    d.undo();d.undo();check(d.serialize()==raw,"Undo a branch must recover exact original bytes");
+    d.replaceWav(0,nextMono);check(!d.isModified(),"Returning to identical saved replacement after branching must be clean");
+    auto imported=original;imported.importWav(mono,"NEW",1);auto importedBytes=imported.serialize();
+    imported.renameSample(1,"KEEP");auto named=imported.serialize();
+    imported.replaceWav(1,nextMono);
+    check(imported.samples().size()==3 && sample(imported,1).name=="KEEP","Replacing an imported slot must not insert another sample");
+    imported.replaceWav(1,{48000,1,{9,8,7,6,5}});
+    imported.undo();check(imported.wav(sample(imported,1))==makeWav(nextMono),"Undo replacement-of-replacement must restore prior override");
+    imported.undo();check(imported.serialize()==named,"Undo imported replacement must restore its renamed audio");
+    imported.undo();check(imported.serialize()==importedBytes,"Rename and replacement history must compose");
+    imported.undo();check(imported.serialize()==raw && imported.samples().size()==2 && !imported.isModified(),"Undo import plus replacements must remove only the imported slot");
+    for(int i=0;i<4;++i) imported.redo();
+    check(imported.samples().size()==3 && imported.wav(sample(imported,1))==makeWav(esx::WavAudio{48000,1,{9,8,7,6,5}}),"Redo all mixed audio edits must retain one sample per slot");
+    auto rename=original;rename.renameSample(0,"NEWNAME");auto renamed=rename.serialize();rename.replaceWav(0,nextMono);rename.undo();
+    check(rename.serialize()==renamed,"Replacement undo must preserve a preceding rename");
+    auto bad=raw;bad[esx::audioBase]=0;auto unsupported=esx::Document::parse(bad);
+    reject([&]{unsupported.replaceWav(0,nextMono);},"Corrupt original chunk accepted when its PCM is replaced");
+    check(unsupported.serialize()==bad && !unsupported.canUndo() && !unsupported.isModified(),"Unsupported layouts must fail atomically");
+    std::vector<std::pair<int,esx::WavAudio>> entries;
+    for(int n=0;n<256;++n) entries.push_back({n,{44100,1,{0}}});
+    auto full=esx::Document::parse(makeEsx(entries));
+    check(full.freeSlots(1).empty() && full.replaceWav(37,nextMono) && full.samples().size()==256,"Replacement must work with a full slot bank");
+    esx::WavAudio large{44100,1,std::vector<std::int16_t>((esx::maxAudioBytes-20)/2,0)};
+    auto capacity=esx::Document::parse(makeEsx({{0,large}}));
+    check(capacity.replaceWav(0,nextMono) && capacity.audioBytes()==6,"Replacement must free capacity before charging new audio");
+    esx::WavAudio tooLarge{44100,1,std::vector<std::int16_t>(esx::maxAudioBytes/2,1)};
+    auto capacityBefore=capacity.serialize();reject([&]{capacity.replaceWav(0,tooLarge);},"Replacement chunk overhead beyond capacity accepted");
+    check(capacity.serialize()==capacityBefore && capacity.canUndo(),"Capacity rejection must preserve replacement history");
 }
-int main(){try{wavTests();importTests();std::cout<<checks<<" import checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+
+}
+int main(int argc,char** argv){try{if(argc==2 && std::string(argv[1])=="--replacement-only") replacementTests(); else {wavTests();importTests();} std::cout<<checks<<" audio checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

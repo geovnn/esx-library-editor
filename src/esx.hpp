@@ -59,18 +59,25 @@ public:
     std::vector<int> freeSlots(int channels) const;
     int assignmentCount(int sampleNumber) const;
     int importWav(WavAudio audio, const std::string& name, int sampleNumber = -1);
+    std::size_t replacementAudioBytes(int sampleNumber, const WavAudio& audio) const;
+    bool replaceWav(int sampleNumber, WavAudio audio);
     std::vector<std::uint8_t> serialize() const;
     // Writes an atomically replaced, verified copy. Never overwrites the file
     // used to load this document. The caller marks the save point on success.
     void saveCopy(const std::filesystem::path& destination, bool overwriteCopy = false) const;
 private:
     using NameBytes = std::array<std::uint8_t, 8>;
-    struct Edit { int number; NameBytes before, after; std::shared_ptr<const WavAudio> audio; };
+    struct Edit {
+        int number;
+        std::optional<NameBytes> before, after;
+        std::shared_ptr<const WavAudio> beforeAudio, afterAudio;
+    };
     void applyName(int number, const NameBytes& value);
     void rebuildSamples();
     void applyEdit(const Edit& change, bool forward);
     std::vector<std::uint8_t> bytes_;
     std::map<int,NameBytes> names_, savedNames_;
+    // Audio overrides for both new and replaced samples, keyed by hardware slot.
     std::map<int,std::shared_ptr<const WavAudio>> imports_, savedImports_;
     std::vector<Edit> history_;
     std::size_t historyPosition_ = 0;

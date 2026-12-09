@@ -12,6 +12,7 @@ void chooseFile(wxWindow* parent,FilePurpose purpose,FileCallback done,
         switch(purpose) {
             case FilePurpose::OpenEsx:message=@"Apri libreria ESX-1";break;
             case FilePurpose::OpenWav:message=@"Importa un WAV PCM a 16 bit";break;
+            case FilePurpose::ReplaceWav:message=@"Sostituisci il campione con un WAV PCM a 16 bit";break;
             case FilePurpose::SaveEsx:message=@"Salva una copia ESX";break;
             case FilePurpose::SaveWav:message=@"Esporta il campione completo in WAV";break;
         }

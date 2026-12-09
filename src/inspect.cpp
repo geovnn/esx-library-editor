@@ -5,7 +5,7 @@
 
 int main(int argc, char** argv) {
     try {
-        if (argc<2) { std::cerr << "Usage: esx-inspect file.esx [--wav SLOT output.wav | --save-copy output.esx | --rename SLOT NAME output.esx | --import input.wav SLOT NAME output.esx]\n"; return 2; }
+        if (argc<2) { std::cerr << "Usage: esx-inspect file.esx [--wav SLOT output.wav | --save-copy output.esx | --rename SLOT NAME output.esx | --import input.wav SLOT NAME output.esx | --replace input.wav SLOT output.esx]\n"; return 2; }
         auto path=std::filesystem::u8path(argv[1]);
         auto doc=esx::Document::load(path);
         std::size_t mono=0,stereo=0;
@@ -14,6 +14,15 @@ int main(int argc, char** argv) {
                   << " audio_bytes=" << doc.audioBytes() << " pattern_slots=" << doc.patterns().size()
                   << " song_slots=" << doc.songs().size() << '\n';
         for (const auto& w:doc.warnings()) std::cerr << "warning: " << w << '\n';
+        if(argc==6 && std::string(argv[2])=="--replace") {
+            auto audio=esx::WavAudio::load(std::filesystem::u8path(argv[3]));
+            for(const auto& s:doc.samples()) if(s.slot()==argv[4]) {
+                bool changed=doc.replaceWav(s.number,std::move(audio));
+                doc.saveCopy(std::filesystem::u8path(argv[5]));
+                std::cout << "replaced=" << argv[4] << " changed=" << changed << '\n'; return 0;
+            }
+            throw std::runtime_error("Lo slot da sostituire non contiene un campione.");
+        }
         if(argc==7 && std::string(argv[2])=="--import") {
             auto audio=esx::WavAudio::load(std::filesystem::u8path(argv[3]));
             std::string slot=argv[4]; int number=-1;
@@ -53,7 +62,7 @@ int main(int argc, char** argv) {
             }
             throw std::runtime_error("Slot campione non trovato.");
         }
-        if(argc!=2) throw std::runtime_error("Argomenti non validi: usa --wav, --save-copy, --rename oppure --import.");
+        if(argc!=2) throw std::runtime_error("Argomenti non validi: usa --wav, --save-copy, --rename, --import oppure --replace.");
         for (const auto& s:doc.samples())
             std::cout << s.slot() << '\t' << s.name << '\t' << s.rate << '\t' << s.frames << '\t'
                       << s.seconds() << '\t' << s.patterns.size() << '\n';

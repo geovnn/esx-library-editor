@@ -1,6 +1,6 @@
 # Stato e prossimi passi
 
-Aggiornato l'8 dicembre 2026.
+Aggiornato il 9 dicembre 2026.
 
 ## Collaudo hardware da fare
 
@@ -9,7 +9,7 @@ Il collaudo sulla ESX-1 è rimandato su richiesta dell'utente: non è disponibil
 - [ ] Caricare una copia della libreria di test 0.2 dopo aver salvato i dati presenti sullo strumento.
 - [ ] Verificare che il campione 000 sia chiamato TEST-BD1, con suono e assegnazioni invariati.
 - [ ] Verificare una libreria con un campione stereo reale: canali, durata, intonazione e ascolto.
-- [ ] Verificare gli ESX generati dall'importazione WAV 0.3 sullo strumento.
+- [ ] Verificare gli ESX generati dall’importazione WAV 0.3 e dalla sostituzione 0.4 sullo strumento, inclusi intonazione, loop/stretch/slice e pattern assegnati.
 
 I confronti binari e i test audio eseguiti sul computer non costituiscono un collaudo hardware. Fino alla prova fisica, la compatibilità delle librerie modificate resta verificata soltanto tramite file e software.
 
@@ -20,7 +20,10 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] 0.3: motore di importazione WAV mono/stereo negli slot liberi, capacità e cronologia; verifiche automatiche completate.
 - [x] 0.3: collaudo macOS di apertura, importazione stereo, riproduzione, annulla/ripristina, salvataggio, rilettura ed esportazione WAV.
 - [x] Selettore macOS: pannelli AppKit asincroni, attivazione dell’app e finestra principale resa key; collaudo di «Vai alla cartella» superato anche dopo tre nuovi avvii.
-- [ ] Sostituzione ed eliminazione dei campioni.
+- [x] 0.4: motore di sostituzione mono/mono e stereo/stereo, stesso slot e riferimenti, nome/livello conservati, reset marker dipendenti, memoria e cronologia; 51 nuovi controlli passati.
+- [x] 0.4: verifica indipendente sul file reale di sostituzione mono e stereo, preservazione degli altri campioni e dei dati non audio, export e risalvataggio.
+- [ ] 0.4: completare il collaudo dalla UI del confronto audio, Annulla, Sostituisci, annulla/ripristina e salvataggio/rilettura. Il codice e la build sono pronti; automazione interrotta da selettore nativo/sessione scaduta e quota di approvazione.
+- [ ] Eliminazione dei campioni.
 - [ ] Copia/spostamento con aggiornamento dei riferimenti nei pattern.
 - [ ] Interpretazione dei valori Stretch step ancora sconosciuti.
 - [ ] Build e collaudo Windows/Linux.

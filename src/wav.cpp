@@ -23,6 +23,18 @@ void WavAudio::validate() const {
     if(pcm.empty() || pcm.size()%channels) throw std::runtime_error("Il WAV non contiene frame audio completi.");
     if(pcm.size()>maxAudioBytes/2) throw std::runtime_error("Il WAV supera la memoria campioni della ESX-1.");
 }
+std::vector<std::uint8_t> WavAudio::encode() const {
+    validate();
+    std::vector<std::uint8_t> bytes(44+pcm.size()*2,0);
+    auto le16=[&](std::size_t p,std::uint16_t v){bytes[p]=v&255;bytes[p+1]=v>>8;};
+    auto le32=[&](std::size_t p,std::uint32_t v){le16(p,v&65535);le16(p+2,v>>16);};
+    auto tag=[&](std::size_t p,const char* s){std::copy_n(s,4,bytes.begin()+p);};
+    tag(0,"RIFF");le32(4,bytes.size()-8);tag(8,"WAVE");tag(12,"fmt ");le32(16,16);
+    le16(20,1);le16(22,channels);le32(24,rate);le32(28,rate*channels*2);le16(32,channels*2);le16(34,16);
+    tag(36,"data");le32(40,pcm.size()*2);
+    for(std::size_t i=0;i<pcm.size();++i) le16(44+i*2,static_cast<std::uint16_t>(pcm[i]));
+    return bytes;
+}
 WavAudio WavAudio::load(const std::filesystem::path& path) {
     std::ifstream in(path,std::ios::binary|std::ios::ate);
     if(!in) throw std::runtime_error("Impossibile aprire il WAV in lettura.");

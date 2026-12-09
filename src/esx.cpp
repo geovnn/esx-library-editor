@@ -187,7 +187,7 @@ bool Document::renameSample(std::size_t index, const std::string& input) {
     if(name == samples_[index].name) return false;
     int number=samples_[index].number;
     history_.resize(historyPosition_);
-    history_.push_back({number,names_.at(number),next,{}});
+    history_.push_back({number,names_.at(number),next,{},{}});
     ++historyPosition_; applyName(number,next);
     return true;
 }
@@ -200,9 +200,11 @@ bool Document::redo() {
     applyEdit(history_[historyPosition_],true); ++historyPosition_; return true;
 }
 void Document::applyEdit(const Edit& change,bool forward) {
-    if(!change.audio) { applyName(change.number,forward?change.after:change.before); return; }
-    if(forward) { imports_[change.number]=change.audio; names_[change.number]=change.after; }
-    else { imports_.erase(change.number); names_.erase(change.number); }
+    const auto& name=forward?change.after:change.before;
+    if(!change.beforeAudio && !change.afterAudio) { applyName(change.number,*name); return; }
+    const auto& audio=forward?change.afterAudio:change.beforeAudio;
+    if(audio) imports_[change.number]=audio; else imports_.erase(change.number);
+    if(name) names_[change.number]=*name; else names_.erase(change.number);
     rebuildSamples();
 }
 void Document::rebuildSamples() {
@@ -214,7 +216,9 @@ void Document::rebuildSamples() {
         if(s.channels==1) s.loop=s.end;
         for(const auto& p:patterns_)
             if(std::find(p.samples.begin(),p.samples.end(),s.number)!=p.samples.end()) s.patterns.push_back(p.number);
-        samples_.push_back(std::move(s));
+        auto existing=std::find_if(samples_.begin(),samples_.end(),[&](const auto& old){return old.number==s.number;});
+        if(existing==samples_.end()) samples_.push_back(std::move(s));
+        else { s.level=existing->level; *existing=std::move(s); }
     }
     std::sort(samples_.begin(),samples_.end(),[](const auto& a,const auto& b){return a.number<b.number;});
     for(auto& sample:samples_) sample.name=decodeName(names_.at(sample.number));
@@ -245,9 +249,42 @@ int Document::importWav(WavAudio audio,const std::string& name,int number) {
     auto next=*this;
     next.imports_[number]=imported; next.names_[number]=value; next.rebuildSamples();
     Document::parse(next.serialize()); // Reject unsupported layouts/capacity before changing history.
-    history_.resize(historyPosition_); history_.push_back({number,{},value,imported}); ++historyPosition_;
+    history_.resize(historyPosition_); history_.push_back({number,{},value,{},imported}); ++historyPosition_;
     imports_=std::move(next.imports_); names_=std::move(next.names_); samples_=std::move(next.samples_);
     return number;
+}
+std::size_t Document::replacementAudioBytes(int number,const WavAudio& audio) const {
+    audio.validate();
+    auto found=std::find_if(samples_.begin(),samples_.end(),[number](const auto& s){return s.number==number;});
+    if(found==samples_.end()) throw std::runtime_error("Lo slot da sostituire non contiene un campione.");
+    if(found->channels!=audio.channels) throw std::runtime_error("Sostituisci un campione mono con un WAV mono e un campione stereo con un WAV stereo.");
+    auto total=audioBytes()-std::size_t(found->frames)*found->channels*2+audio.pcm.size()*2;
+    if(total>maxAudioBytes) throw std::runtime_error("Memoria campioni insufficiente per sostituire questo campione.");
+    auto stored=total;
+    for(const auto& s:samples_) {
+        auto frames=s.number==number?audio.frames():s.frames;
+        stored+=(16+(frames%2?2:4))*s.channels;
+    }
+    if(stored>maxAudioBytes) throw std::runtime_error("Spazio ESX insufficiente per l'audio, le intestazioni e il padding.");
+    return total;
+}
+bool Document::replaceWav(int number,WavAudio audio) {
+    replacementAudioBytes(number,audio);
+    const auto& current=*std::find_if(samples_.begin(),samples_.end(),[number](const auto& s){return s.number==number;});
+    bool same=current.rate==audio.rate && current.frames==audio.frames();
+    for(std::size_t frame=0;same && frame<audio.frames();++frame)
+        for(int ch=0;ch<audio.channels;++ch)
+            if(amplitude(current,frame,ch)!=audio.pcm[frame*audio.channels+ch]) { same=false; break; }
+    if(same) return false;
+    auto replacement=std::make_shared<const WavAudio>(std::move(audio));
+    auto next=*this;
+    next.imports_[number]=replacement; next.rebuildSamples();
+    Document::parse(next.serialize()); // Validate layout and the complete replacement before committing it.
+    auto previous=imports_.find(number);
+    Edit edit{number,names_.at(number),names_.at(number),previous==imports_.end()?nullptr:previous->second,replacement};
+    history_.resize(historyPosition_); history_.push_back(std::move(edit)); ++historyPosition_;
+    imports_=std::move(next.imports_); samples_=std::move(next.samples_);
+    return true;
 }
 std::vector<std::uint8_t> Document::serialize() const {
     auto result = bytes_;
@@ -260,16 +297,20 @@ std::vector<std::uint8_t> Document::serialize() const {
     auto originalEnd=r.u32(0x1b0028);
     if(std::uint64_t(audioBase)+originalEnd+16!=bytes_.size() || r.u32(audioBase+originalEnd)!=0x80007fff
        || r.u32(audioBase+originalEnd+4)!=originalEnd)
-        throw std::runtime_error("Disposizione audio ESX non supportata per l'importazione. La libreria rimane invariata.");
+        throw std::runtime_error("Disposizione audio ESX non supportata per la modifica audio. La libreria rimane invariata.");
     std::vector<std::pair<std::size_t,std::size_t>> intervals;
     for(const auto& s:baseSamples_) for(int ch=0;ch<s.channels;++ch) {
         auto a=s.pcmOffset[ch]-16; auto size=16+std::size_t(s.frames)*2+(s.frames%2?2:4);
-        r.require(a,size); intervals.emplace_back(a,a+size);
+        r.require(a,size);
+        if(r.u32(a)!=0x80007fff || r.u32(a+4)!=a-audioBase || r.u32(a+8)!=a-audioBase+16+std::size_t(s.frames)*2
+           || bytes_[a+12]!=(s.number%256) || bytes_[a+13]!=(s.channels==1?0:ch+1))
+            throw std::runtime_error("Intestazione di un blocco audio ESX non riconosciuta.");
+        intervals.emplace_back(a,a+size);
     }
     std::sort(intervals.begin(),intervals.end());
     std::size_t cursor=audioBase;
     for(const auto& range:intervals) {
-        if(range.first!=cursor) throw std::runtime_error("Blocchi audio ESX non contigui: importazione non supportata.");
+        if(range.first!=cursor) throw std::runtime_error("Blocchi audio ESX non contigui: modifica audio non supportata.");
         cursor=range.second;
     }
     if(cursor!=audioBase+originalEnd) throw std::runtime_error("Fine dei blocchi audio ESX non riconosciuta.");
@@ -278,7 +319,8 @@ std::vector<std::uint8_t> Document::serialize() const {
     for(const auto& s:samples_) {
         auto header=nameOffset(s.number); auto added=imports_.find(s.number);
         if(added!=imports_.end()) {
-            std::fill(result.begin()+header,result.begin()+header+(s.channels==1?40:44),0);
+            bool original=std::any_of(baseSamples_.begin(),baseSamples_.end(),[&](const auto& old){return old.number==s.number;});
+            if(!original) std::fill(result.begin()+header,result.begin()+header+(s.channels==1?40:44),0);
             const auto& value=names_.at(s.number); std::copy(value.begin(),value.end(),result.begin()+header);
             int meta=s.channels==1?16:24;
             be32(result,header+meta,0); be32(result,header+meta+4,s.frames-1);
@@ -289,6 +331,8 @@ std::vector<std::uint8_t> Document::serialize() const {
             auto cents=static_cast<unsigned>(std::round(std::abs(tune)*100));
             be16(result,rateOffset+4,(tune<0?0x8000:0)|((cents/100)<<8)|(cents%100));
             result[header+(s.channels==1?36:40)]=255;
+            result[header+(s.channels==1?34:38)]=static_cast<std::uint8_t>(s.level);
+            if(s.channels==1) std::fill(result.begin()+header+37,result.begin()+header+40,0);
             if(s.channels==1) std::fill(result.begin()+0x1b4200+s.number*2048,result.begin()+0x1b4200+(s.number+1)*2048,0);
         }
         for(int ch=0;ch<s.channels;++ch) {
