@@ -43,7 +43,7 @@ Non sono ancora implementati copia o spostamento dei campioni, modifica manuale 
 
 I valori Stretch step non ancora interpretati sono indicati come «Da verificare»; il loro valore originale rimane nel documento caricato. Su macOS l'ascolto usa AVAudioPlayer per supportare anche campioni lunghi e arresto immediato.
 
-La build consegnata è per macOS 14 o successivi su Apple Silicon, collegata staticamente a wxWidgets: non richiede Python né un'installazione di wxWidgets. Windows e Linux sono destinazioni del codice condiviso; le relative build e il collaudo sono ancora da effettuare.
+La build macOS richiede macOS 14 o successivi su Apple Silicon ed è collegata staticamente a wxWidgets: non richiede Python né un’installazione di wxWidgets. Compilata e verificata anche una build nativa Kali Linux ARM64 con wxGTK 3.2.12; richiede le relative librerie di sistema. La build Windows e il collaudo interattivo UI/audio Linux restano da completare.
 
 ## Compilazione
 
@@ -132,6 +132,19 @@ python3 tests/check_deletions.py --inspect build/esx-inspect --fixture file.esx
 ```
 
 Senza `--allow-assigned`, la CLI rifiuta l’eliminazione di campioni presenti nelle assegnazioni dei pattern. Anteprima e CLI usano slot hardware, non indici della lista filtrata. La build Preview 0.5 usa `-DESX_BUNDLE_ID=local.openelectribe.editor.preview05` per convivere con le versioni precedenti.
+
+## Verifica nelle VM UTM
+
+Il 9 dicembre 2026 il progetto è stato compilato nella VM Kali Linux 2026.3 ARM64 con GCC 16.2.0, CMake 4.3.4 e wxWidgets GTK 3.2.12. Passate le quattro suite, per 246 controlli, e i tre confronti indipendenti di importazione, sostituzione ed eliminazione sul file reale da 200 campioni.
+
+La prima prova di avvio grafico ha rilevato un SIGSEGV durante la conversione di una stringa di formato Unicode (`wxFormatString::AsWChar`). I formati usano ora `wxS` e le altre stringhe Unicode della UI conversioni esplicite da UTF-8, senza dipendere dalla codifica implicita del processo. Il controllo di regressione riproduce il crash con la vecchia build e verifica che quella corretta resti attiva per cinque secondi aprendo la fixture in locale C, senza errori su stderr. La stessa correzione compila anche su macOS.
+
+```sh
+# Da una sessione grafica Linux, con DISPLAY/XAUTHORITY già configurati:
+python3 tests/check_gui_startup.py --app 'build/Open Electribe' --fixture file.esx
+```
+
+Il controllo di avvio termina soltanto la propria istanza di test. Non attesta uso interattivo di finestre e dialoghi, riproduzione audio o funzionamento sulla ESX-1. Queste prove restano aperte per Linux. Nella VM Windows 11 ARM64 il guest agent non è ancora raggiungibile; l’inventario manuale dei servizi QEMU/SPICE è risultato vuoto e si attende l’installazione dei Windows Guest Tools. Compilazione e test Windows non sono ancora eseguiti.
 
 ## Riferimenti
 

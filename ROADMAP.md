@@ -28,7 +28,9 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] 0.5: eliminazione singola/multipla mono/stereo con anteprima, conferma delle assegnazioni, slot stabili, annulla/ripristina per batch e salvataggio su copia; 69 nuovi controlli e collaudo UI macOS completati.
 - [ ] Copia/spostamento con aggiornamento dei riferimenti nei pattern.
 - [ ] Interpretazione dei valori Stretch step ancora sconosciuti.
-- [ ] Build e collaudo Windows/Linux.
+- [x] Build e test automatici Kali Linux ARM64: 246 controlli e tre verificatori indipendenti passati; corretto il crash di avvio Unicode su wxGTK e verificata la regressione in locale C.
+- [ ] Collaudo interattivo UI/audio Linux.
+- [ ] Build e collaudo Windows 11 ARM64 su UTM: desktop raggiunto, servizi QEMU/SPICE assenti; in attesa dei Windows Guest Tools. Il controllo grafico di UTM attualmente va in timeout.
 - [ ] Modifica di pattern, parti, effetti, motion sequence, song e impostazioni globali.
 
 ## Collaudo UI 0.3
@@ -60,3 +62,9 @@ Completato il 9 dicembre 2026 con identificatore Preview distinto `local.openele
 Verificati eliminazione singola di 011 senza assegnazioni e relativo Annulla; ricerca BD- con Seleziona visibili limitato ai 19 risultati; selezione di tutti i 198 campioni, eliminazione totale, memoria zero e comandi di campione disabilitati; recupero dell’intera libreria con un solo Annulla. Sulla build finale verificati anche eliminazione stereo di 000S da una copia a 201 campioni, annulla/ripristina e salvataggio su un nuovo file a 200 campioni. Il verificatore indipendente conferma 200 sopravvissuti invariati, 160040 byte recuperati e i metadati dello slot eliminato vuoti.
 
 Sono passati 246 controlli automatici nelle quattro suite e i confronti indipendenti di eliminazione, importazione e sostituzione. L’originale iCloud ha SHA-256 invariato. Nessuna di queste prove sostituisce il collaudo fisico sulla ESX-1, rimandato dall’utente.
+
+## Ripresa test nelle VM UTM
+
+Dopo il riavvio richiesto dall’utente, entrambe le VM sono risultate accese. Kali ha mantenuto le dipendenze installate; i file temporanei sono stati ritrasferiti in una cartella persistente. Build limitata a due processi. Verificati GCC 16.2.0, CMake 4.3.4 e wxGTK 3.2.12; quattro suite e tre verificatori indipendenti passati. Il crash all’apertura della fixture è stato localizzato con GDB nella conversione dei formati Unicode e corretto nella UI; il vecchio binario fallisce il nuovo controllo di avvio, quello corretto lo supera in locale C. Correzione ricompilata anche su macOS.
+
+La prova di avvio non equivale al collaudo interattivo UI/audio Linux. Per Windows, l’utente ha riportato un elenco vuoto per i servizi QEMU/SPICE; è stata indicata l’installazione dei Windows Guest Tools ufficiali. Il collaudo Windows e quello hardware restano aperti.
