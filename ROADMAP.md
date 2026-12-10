@@ -1,6 +1,6 @@
 # Stato e prossimi passi
 
-Aggiornato il 9 dicembre 2026.
+Aggiornato il 10 dicembre 2026.
 
 ## Collaudo hardware da fare
 
@@ -28,9 +28,11 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] 0.5: eliminazione singola/multipla mono/stereo con anteprima, conferma delle assegnazioni, slot stabili, annulla/ripristina per batch e salvataggio su copia; 69 nuovi controlli e collaudo UI macOS completati.
 - [ ] Copia/spostamento con aggiornamento dei riferimenti nei pattern.
 - [ ] Interpretazione dei valori Stretch step ancora sconosciuti.
-- [x] Build e test automatici Kali Linux ARM64: 246 controlli e tre verificatori indipendenti passati; corretto il crash di avvio Unicode su wxGTK e verificata la regressione in locale C.
+- [x] Build e test automatici Kali Linux ARM64: 246 controlli e sei verificatori indipendenti passati sulla revisione finale; corretto il crash di avvio Unicode su wxGTK e verificata la regressione in locale C.
 - [ ] Collaudo interattivo UI/audio Linux.
-- [ ] Build e collaudo Windows 11 ARM64 su UTM: desktop raggiunto, servizi QEMU/SPICE assenti; in attesa dei Windows Guest Tools. Il controllo grafico di UTM attualmente va in timeout.
+- [x] Build e test automatici Windows 11 ARM64: 246 controlli, sei verificatori indipendenti e smoke di processo in sessione 0; corretti i percorsi Unicode della CLI e incluse risorse/manifest nativi wxMSW.
+- [ ] Collaudo interattivo UI/audio Windows. Il controllo grafico di UTM attualmente va in timeout.
+- [ ] Build e collaudo su architetture Intel/x86_64, non coperte dalle VM ARM64.
 - [ ] Modifica di pattern, parti, effetti, motion sequence, song e impostazioni globali.
 
 ## Collaudo UI 0.3
@@ -67,4 +69,6 @@ Sono passati 246 controlli automatici nelle quattro suite e i confronti indipend
 
 Dopo il riavvio richiesto dall’utente, entrambe le VM sono risultate accese. Kali ha mantenuto le dipendenze installate; i file temporanei sono stati ritrasferiti in una cartella persistente. Build limitata a due processi. Verificati GCC 16.2.0, CMake 4.3.4 e wxGTK 3.2.12; quattro suite e tre verificatori indipendenti passati. Il crash all’apertura della fixture è stato localizzato con GDB nella conversione dei formati Unicode e corretto nella UI; il vecchio binario fallisce il nuovo controllo di avvio, quello corretto lo supera in locale C. Correzione ricompilata anche su macOS.
 
-La prova di avvio non equivale al collaudo interattivo UI/audio Linux. Per Windows, l’utente ha riportato un elenco vuoto per i servizi QEMU/SPICE; è stata indicata l’installazione dei Windows Guest Tools ufficiali. Il collaudo Windows e quello hardware restano aperti.
+La prova di avvio non equivale al collaudo interattivo UI/audio Linux. Il 10 dicembre il guest agent Windows è diventato raggiungibile: build nativa ARM64 con LLVM-MinGW Clang 23.1.7, CMake 4.5.1 e wxMSW 3.3.4 statico; quattro suite (64 + 62 + 51 + 69 controlli) e sei verificatori indipendenti passati sul file reale. Il controllo di regressione dei percorsi Unicode fallisce sulla prima CLI e passa dopo la conversione UTF-16 → UTF-8 tramite wmain. Verificati anche risorse wxWidgets e manifest Common Controls v6 / PerMonitorV2 / asInvoker. La revisione compila e supera suite e prova dei percorsi anche su macOS.
+
+Lo smoke Windows verifica soltanto che il processo resti attivo per cinque secondi nella sessione 0 del guest agent. Finestre, dialoghi e audio sul desktop utente non sono stati verificati. Il controllo grafico UTM continua ad andare in timeout, anche con una nuova sessione di automazione. Il pacchetto Windows supera suite e sei verificatori anche fuori dalla cartella di build, con il solo Windows System32 nel PATH; gli import DLL sono di sistema. Il collaudo interattivo Windows/Linux e quello hardware restano aperti; il file originale resta invariato.

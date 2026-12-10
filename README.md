@@ -43,7 +43,7 @@ Non sono ancora implementati copia o spostamento dei campioni, modifica manuale 
 
 I valori Stretch step non ancora interpretati sono indicati come «Da verificare»; il loro valore originale rimane nel documento caricato. Su macOS l'ascolto usa AVAudioPlayer per supportare anche campioni lunghi e arresto immediato.
 
-La build macOS richiede macOS 14 o successivi su Apple Silicon ed è collegata staticamente a wxWidgets: non richiede Python né un’installazione di wxWidgets. Compilata e verificata anche una build nativa Kali Linux ARM64 con wxGTK 3.2.12; richiede le relative librerie di sistema. La build Windows e il collaudo interattivo UI/audio Linux restano da completare.
+La build macOS richiede macOS 14 o successivi su Apple Silicon ed è collegata staticamente a wxWidgets: non richiede Python né un’installazione di wxWidgets. Compilata e verificata anche una build nativa Kali Linux ARM64 con wxGTK 3.2.12; richiede le relative librerie di sistema. Compilata anche una build Windows 11 ARM64 con wxMSW 3.3.4 e runtime C++ statici. I pacchetti ARM64 non costituiscono build x86_64; il collaudo interattivo UI/audio Windows e Linux resta da completare.
 
 ## Compilazione
 
@@ -112,7 +112,7 @@ build/esx-inspect file.esx --replace nuovo.wav 000 copia.esx
 build/esx-inspect file.esx --replace nuovo-stereo.wav 000S copia.esx
 ```
 
-Collaudato su macOS il confronto con ascolto attuale/nuovo e stop, Annulla, Sostituisci, annulla/ripristina, salvataggio su copia e riapertura. Lo slot mono 000 conserva BD-1 e 134 assegnazioni, con il nuovo WAV a 22050 Hz di 1 secondo; lo slot stereo 000S conserva DEMO-ST e passa a 32000 Hz, 1,25 secondi. Un WAV mono nello slot stereo viene rifiutato senza modifiche. I file prodotti dalla UI superano il verificatore binario indipendente: rispettivamente 199 e 200 altri campioni invariati, sezioni non audio preservate, export stereo identico al PCM di ingresso e secondo salvataggio mono identico byte per byte. Durante l’automazione alcuni pannelli hanno richiesto l’attivazione esplicita della finestra prima della selezione; il collaudo non misura la qualità sonora percepita. Il collaudo hardware resta rimandato dall’utente e Windows/Linux restano da verificare.
+Collaudato su macOS il confronto con ascolto attuale/nuovo e stop, Annulla, Sostituisci, annulla/ripristina, salvataggio su copia e riapertura. Lo slot mono 000 conserva BD-1 e 134 assegnazioni, con il nuovo WAV a 22050 Hz di 1 secondo; lo slot stereo 000S conserva DEMO-ST e passa a 32000 Hz, 1,25 secondi. Un WAV mono nello slot stereo viene rifiutato senza modifiche. I file prodotti dalla UI superano il verificatore binario indipendente: rispettivamente 199 e 200 altri campioni invariati, sezioni non audio preservate, export stereo identico al PCM di ingresso e secondo salvataggio mono identico byte per byte. Durante l’automazione alcuni pannelli hanno richiesto l’attivazione esplicita della finestra prima della selezione; il collaudo non misura la qualità sonora percepita. Il collaudo hardware resta rimandato dall’utente; il collaudo interattivo UI/audio Windows/Linux resta aperto.
 
 La build Preview macOS usa l’identificativo `local.openelectribe.editor.preview04` per convivere con i prototipi precedenti. Per riprodurla aggiungere `-DESX_BUNDLE_ID=local.openelectribe.editor.preview04` a CMake. Senza questa opzione resta l’identificativo standard del progetto.
 
@@ -122,7 +122,7 @@ Passati 246 controlli automatici: 64 generali, 62 su WAV/importazione, 51 su sos
 
 Il controllo indipendente `tests/check_deletions.py` verifica sul file reale batch mono e misti mono/stereo, intestazioni dei campioni rimasti (eccetto gli indirizzi aggiornati), tutti i valori PCM, padding e flag dei blocchi, pattern/song/sezioni riservate, dati slice eliminati, contatori e marker finali. Verifica inoltre la riduzione esatta del file, il salvataggio/rilettura identico, la libreria completamente vuota con successiva reimportazione, gli errori senza output e la protezione del sorgente. Sono passati anche i confronti indipendenti di regressione per importazione e sostituzione.
 
-Collaudo UI macOS completato su selezione singola, multipla e filtrata, anteprima, conferma dei pattern, Annulla, eliminazione, annulla/ripristina, memoria a zero dopo eliminazione totale e recupero con un solo Annulla. La copia con eliminati 000 e 001 si riapre dalla UI con 198 campioni: il verificatore binario indipendente conferma che tutti i 198 sopravvissuti sono invariati. Verificata anche eliminazione stereo di 000S, annulla/ripristina e salvataggio su copia: preservati tutti gli altri 200 campioni. Il sorgente iCloud resta invariato. Il collaudo hardware e Windows/Linux restano da fare.
+Collaudo UI macOS completato su selezione singola, multipla e filtrata, anteprima, conferma dei pattern, Annulla, eliminazione, annulla/ripristina, memoria a zero dopo eliminazione totale e recupero con un solo Annulla. La copia con eliminati 000 e 001 si riapre dalla UI con 198 campioni: il verificatore binario indipendente conferma che tutti i 198 sopravvissuti sono invariati. Verificata anche eliminazione stereo di 000S, annulla/ripristina e salvataggio su copia: preservati tutti gli altri 200 campioni. Il sorgente iCloud resta invariato. Il collaudo hardware e quello interattivo UI/audio Windows/Linux restano da fare.
 
 ```sh
 build/esx-inspect file.esx --delete-preview 000,011
@@ -135,7 +135,7 @@ Senza `--allow-assigned`, la CLI rifiuta l’eliminazione di campioni presenti n
 
 ## Verifica nelle VM UTM
 
-Il 9 dicembre 2026 il progetto è stato compilato nella VM Kali Linux 2026.3 ARM64 con GCC 16.2.0, CMake 4.3.4 e wxWidgets GTK 3.2.12. Passate le quattro suite, per 246 controlli, e i tre confronti indipendenti di importazione, sostituzione ed eliminazione sul file reale da 200 campioni.
+Il 9 dicembre 2026 il progetto è stato compilato nella VM Kali Linux 2026.3 ARM64 con GCC 16.2.0, CMake 4.3.4 e wxWidgets GTK 3.2.12. Passate le quattro suite, per 246 controlli, e i tre confronti indipendenti di importazione, sostituzione ed eliminazione sul file reale da 200 campioni. La revisione finale del 10 dicembre è stata ricompilata nella stessa VM e supera anche lettura/export, salvataggio/rinomina e percorsi Unicode: sei verificatori indipendenti complessivi.
 
 La prima prova di avvio grafico ha rilevato un SIGSEGV durante la conversione di una stringa di formato Unicode (`wxFormatString::AsWChar`). I formati usano ora `wxS` e le altre stringhe Unicode della UI conversioni esplicite da UTF-8, senza dipendere dalla codifica implicita del processo. Il controllo di regressione riproduce il crash con la vecchia build e verifica che quella corretta resti attiva per cinque secondi aprendo la fixture in locale C, senza errori su stderr. La stessa correzione compila anche su macOS.
 
@@ -144,7 +144,25 @@ La prima prova di avvio grafico ha rilevato un SIGSEGV durante la conversione di
 python3 tests/check_gui_startup.py --app 'build/Open Electribe' --fixture file.esx
 ```
 
-Il controllo di avvio termina soltanto la propria istanza di test. Non attesta uso interattivo di finestre e dialoghi, riproduzione audio o funzionamento sulla ESX-1. Queste prove restano aperte per Linux. Nella VM Windows 11 ARM64 il guest agent non è ancora raggiungibile; l’inventario manuale dei servizi QEMU/SPICE è risultato vuoto e si attende l’installazione dei Windows Guest Tools. Compilazione e test Windows non sono ancora eseguiti.
+Il controllo di avvio termina soltanto la propria istanza di test. Non attesta uso interattivo di finestre e dialoghi, riproduzione audio o funzionamento sulla ESX-1. Queste prove restano aperte per Linux.
+
+Il 10 dicembre 2026 il guest agent Windows è risultato raggiungibile. Compilazione nativa nella VM Windows 11 ARM64 (build 26100), con LLVM-MinGW Clang 23.1.7, CMake 4.5.1 e wxWidgets MSW 3.3.4 statico. Passate le quattro suite (246 controlli) e sei verificatori indipendenti: lettura/export del file reale, salvataggio/rinomina, importazione, sostituzione, eliminazione e percorsi Unicode. Gli strumenti sono portabili e confinati alla cartella di validazione, senza installazioni globali. I binari copiati nel pacchetto superano nuovamente suite e verificatori con il PATH limitato a Windows System32: non dipendono dalla cartella del compilatore. L’ispezione degli import DLL conferma soltanto dipendenze di sistema Windows/UCRT.
+
+La prova sui percorsi con spazi, accenti, caratteri CJK ed emoji ha riprodotto un errore nella CLI Windows: `main` riceveva gli argomenti nella code page locale. La CLI usa ora `wmain`, convertendo gli argomenti UTF-16 in UTF-8 prima del motore condiviso; MinGW collega con `-municode`. Il vecchio binario fallisce il controllo, quello corretto lo supera. Aggiunte anche le risorse standard wxWidgets e il manifest Common Controls v6, PerMonitorV2 e asInvoker alla GUI Windows. La stessa revisione compila e supera le quattro suite e il controllo dei percorsi su macOS.
+
+Il controllo di avvio Windows ha osservato il processo per cinque secondi nella sessione 0 del guest agent. Non dimostra che la finestra sia utilizzabile sul desktop dell’utente. Il controllo grafico di UTM continua ad andare in timeout: finestre, dialoghi e audio Windows/Linux sono quindi ancora da collaudare interattivamente. Il file originale ESX è invariato.
+
+```sh
+python3 tests/check_paths.py --inspect build/esx-inspect --fixture file.esx
+```
+
+Per compilare da una console Windows con CMake, Ninja e LLVM-MinGW nel PATH, usare la sorgente wxWidgets completa e percorsi con slash nei parametri CMake:
+
+```powershell
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DESX_WX_SOURCE=C:/deps/wxWidgets-3.3.4 -DCMAKE_C_COMPILER=aarch64-w64-mingw32-clang.exe -DCMAKE_CXX_COMPILER=aarch64-w64-mingw32-clang++.exe -DCMAKE_RC_COMPILER=aarch64-w64-mingw32-windres.exe -DCMAKE_EXE_LINKER_FLAGS=-static
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure
+```
 
 ## Riferimenti
 

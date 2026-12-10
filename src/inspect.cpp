@@ -5,7 +5,7 @@
 #include <sstream>
 #include <stdexcept>
 
-int main(int argc, char** argv) {
+static int inspectMain(int argc, char** argv) {
     try {
         if (argc<2) { std::cerr << "Usage: esx-inspect file.esx [--wav SLOT output.wav | --save-copy output.esx | --rename SLOT NAME output.esx | --import input.wav SLOT NAME output.esx | --replace input.wav SLOT output.esx | --delete-preview SLOT[,SLOT...] | --delete SLOT[,SLOT...] output.esx [--allow-assigned]]\n"; return 2; }
         auto path=std::filesystem::u8path(argv[1]);
@@ -93,3 +93,22 @@ int main(int argc, char** argv) {
         return 0;
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** wideArgs) {
+    try {
+        // Windows supplies UTF-16 arguments; the shared CLI accepts UTF-8.
+        // Narrow main() arguments depend on the machine's legacy code page.
+        std::vector<std::string> storage;
+        storage.reserve(argc);
+        for(int i=0;i<argc;++i) storage.push_back(std::filesystem::path(wideArgs[i]).u8string());
+        std::vector<char*> args;
+        args.reserve(argc+1);
+        for(auto& argument:storage) args.push_back(argument.data());
+        args.push_back(nullptr);
+        return inspectMain(argc,args.data());
+    } catch(const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
+}
+#else
+int main(int argc, char** argv) { return inspectMain(argc,argv); }
+#endif

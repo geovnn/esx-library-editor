@@ -1,0 +1,5 @@
+// Standard wxWidgets cursors/icons and Common Controls v6 manifest.
+// Per-monitor DPI awareness also applies when using the MSVC resource compiler.
+#define wxUSE_RC_MANIFEST 1
+#define wxUSE_DPI_AWARE_MANIFEST 2
+#include "wx/msw/wx.rc"
