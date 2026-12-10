@@ -132,13 +132,14 @@ class Editor final : public wxFrame {
     std::unique_ptr<esx::Document> doc_;
     wxString source_;
     wxString savedPath_;
+    wxString activity_;
     std::vector<std::size_t> visible_;
     std::optional<std::size_t> selected_;
     wxNotebook* tabs_{};
     wxDataViewListCtrl *list_{},*patterns_{},*songs_{};
     wxSearchCtrl* search_{};
     wxChoice* filter_{};
-    wxStaticText *fileLabel_{},*summary_{},*count_{},*sampleTitle_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryText_{};
+    wxStaticText *count_{},*sampleTitle_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryText_{};
     wxTextCtrl *name_{},*start_{},*end_{},*loop_{},*stretch_{},*level_{};
     wxButton *play_{},*export_{},*rename_{},*import_{},*replace_{},*delete_{},*copy_{},*move_{};
     wxGauge* memory_{};
@@ -216,15 +217,7 @@ public:
         auto* header=new wxPanel(root); auto* hs=new wxBoxSizer(wxHORIZONTAL); auto* titles=new wxBoxSizer(wxVERTICAL);
         titles->Add(label(header,"Open Electribe",22,true),0,wxBOTTOM,3);
         titles->Add(label(header,"Librerie e campioni per Korg ESX-1",0,false,true)); hs->Add(titles,1,wxALIGN_CENTER_VERTICAL);
-        auto* document=new wxBoxSizer(wxVERTICAL);
-        fileLabel_=label(header,"Nessuna libreria aperta",13,true,false,wxST_ELLIPSIZE_MIDDLE|wxALIGN_RIGHT);
-        fileLabel_->SetMinSize(wxSize(0,-1)); document->Add(fileLabel_,0,wxEXPAND|wxBOTTOM,4);
-        document->Add(label(header,wxString::FromUTF8("0.6 · EDITOR LIBRERIE"),9,false,true),0,wxALIGN_RIGHT); hs->Add(document,1,wxALIGN_CENTER_VERTICAL);
         header->SetSizer(hs); box->Add(header,0,wxEXPAND|wxALL,20);
-        auto* toolbar=new wxPanel(root); auto* tools=new wxBoxSizer(wxHORIZONTAL);
-        summary_=label(toolbar,"Apri o trascina una libreria .esx",0,false,true,wxST_ELLIPSIZE_END|wxALIGN_RIGHT);
-        summary_->SetMinSize(wxSize(0,-1)); tools->Add(summary_,1,wxALIGN_CENTER_VERTICAL|wxLEFT,8);
-        toolbar->SetSizer(tools); auto* toolbarItem=box->Add(toolbar,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20);
         tabs_=new wxNotebook(root,wxID_ANY); makeSamples(); makePatterns(); makeSongs();
         auto* tabsItem=box->Add(tabs_,1,wxEXPAND|wxLEFT|wxRIGHT,20);
         auto* footer=new wxPanel(root); auto* fs=new wxBoxSizer(wxHORIZONTAL);
@@ -235,21 +228,26 @@ public:
         auto* branding=label(footer,wxString::FromUTF8("C++ · wxWidgets · salvataggio su copia"),10,false,true);
         fs->Add(branding,0,wxALIGN_CENTER_VERTICAL|wxLEFT,10);
         footer->SetSizer(fs); auto* footerItem=box->Add(footer,0,wxEXPAND|wxALL,20);
-        root->Bind(wxEVT_SIZE,[root,header,branding,toolbarItem,tabsItem,footerItem](wxSizeEvent& event){
+        root->Bind(wxEVT_SIZE,[root,header,branding,tabsItem,footerItem](wxSizeEvent& event){
             // The title bar already identifies the app and document. Reclaim
             // the decorative header's space when the window is short.
             const bool compact=event.GetSize().y<root->FromDIP(700);
             bool changed=header->Show(!compact);
             changed=branding->Show(event.GetSize().x>=root->FromDIP(1040)) || changed;
             const int border=compact?12:20;
-            if(toolbarItem->GetBorder()!=border) {
-                toolbarItem->SetBorder(border); tabsItem->SetBorder(border); footerItem->SetBorder(border);
+            if(tabsItem->GetBorder()!=border) {
+                tabsItem->SetBorder(border); footerItem->SetBorder(border);
                 changed=true;
             }
             if(changed) root->Layout();
             event.Skip();
         });
-        CreateStatusBar(); SetStatusText("Apri un file .esx per esplorare i campioni. Puoi anche trascinarlo nella finestra.");
+        auto* documentBar=CreateStatusBar(3,wxSTB_DEFAULT_STYLE & ~wxSTB_SHOW_TIPS);
+        const int widths[]={-3,-2,FromDIP(150)}; documentBar->SetStatusWidths(3,widths);
+        documentBar->SetStatusText("Nessuna libreria aperta",0);
+        documentBar->SetStatusText("Apri o trascina una libreria .esx",1);
+        documentBar->SetStatusText(wxString::FromUTF8("0.6 · EDITOR LIBRERIE"),2);
+        showActivity("Apri un file .esx dal menu File o trascinalo nella finestra.");
         SetDropTarget(new DropTarget(this)); fitStartupWindow(true);
         // Native window placement can be adjusted when the frame is shown.
         // Check once after Show(), without interfering with later user moves.
@@ -288,10 +286,10 @@ private:
             stop(); cleanup();
             doc_=std::move(next); source_=path; savedPath_.clear(); selected_.reset();
             search_->ChangeValue(""); filter_->SetSelection(0);
-            auto filename=wxFileName(path).GetFullName(); fileLabel_->SetLabel(filename); SetTitle(wxString::FromUTF8("Open Electribe — ")+filename);
+            auto filename=wxFileName(path).GetFullName(); SetTitle(wxString::FromUTF8("Open Electribe — ")+filename);
             fillSongs(); refreshLibrary();
             import_->Enable(); updateDocumentState();
-            SetStatusText(wxString::Format(wxS("Libreria caricata · %zu campioni · Audio completo, senza gli effetti del pattern."),doc_->samples().size()));
+            showActivity(wxString::Format(wxS("Libreria caricata · %zu campioni · Audio completo, senza gli effetti del pattern."),doc_->samples().size()));
             if(!doc_->warnings().empty()) {
                 wxString message;
                 for(const auto& w:doc_->warnings()) message+=text(w)+"\n";
@@ -306,8 +304,7 @@ private:
     void refreshLibrary(int selectedNumber=-1) {
         std::size_t mono=0,stereo=0;
         for(const auto& s:doc_->samples()) (s.channels==1?mono:stereo)++;
-        summary_->SetLabel(wxString::Format(wxS("%zu campioni · %zu mono · %zu stereo"),doc_->samples().size(),mono,stereo));
-        summary_->GetParent()->Layout();
+        GetStatusBar()->SetStatusText(wxString::Format(wxS("%zu campioni · %zu mono · %zu stereo"),doc_->samples().size(),mono,stereo),1);
         memory_->SetValue(int(std::round(doc_->audioBytes()*100./esx::maxAudioBytes)));
         memoryText_->SetLabel(number(doc_->audioBytes()/88200.,1)+" / 285,3 s mono equivalenti");
         memoryText_->GetParent()->Layout(); fillPatterns(); populate(false);
@@ -325,7 +322,7 @@ private:
         for(const auto& s:doc_->samples()) if(!before.count(s.number)) restored.push_back(s.number);
         if(!restored.empty()) {search_->ChangeValue(""); filter_->SetSelection(0); selection=restored;}
         refreshLibrary(); selectNumbers(selection); updateDocumentState();
-        SetStatusText(redo?"Modifica ripristinata.":"Modifica annullata.");
+        showActivity(redo?"Modifica ripristinata.":"Modifica annullata.");
     }
     void importWav() {
         if(!doc_) { fileDialogPending_=false; return; }
@@ -369,7 +366,7 @@ private:
                 int imported=doc_->importWav(std::move(audio),name->GetValue().utf8_string(),slots[slot->GetSelection()]);
                 selected_.reset(); search_->ChangeValue(""); filter_->SetSelection(0);
                 refreshLibrary(imported); updateDocumentState();
-                SetStatusText("WAV importato. Salva una copia ESX per conservare la modifica.");
+                showActivity("WAV importato. Salva una copia ESX per conservare la modifica.");
             } catch(const std::exception& e) { wxMessageBox(wxString::FromUTF8(e.what()),"Importazione WAV non riuscita",wxOK|wxICON_ERROR,this); }
         });
     }
@@ -431,8 +428,8 @@ private:
                 if(doc_->replaceWav(target,std::move(audio))) {
                     selected_.reset(); search_->ChangeValue(""); filter_->SetSelection(0);
                     refreshLibrary(target); updateDocumentState();
-                    SetStatusText("Campione "+text(current.slot())+" sostituito. Salva una copia ESX per conservare la modifica.");
-                } else SetStatusText("Audio identico: nessuna modifica al campione.");
+                    showActivity("Campione "+text(current.slot())+" sostituito. Salva una copia ESX per conservare la modifica.");
+                } else showActivity("Audio identico: nessuna modifica al campione.");
             } catch(const std::exception& e) { wxMessageBox(wxString::FromUTF8(e.what()),"Sostituzione WAV non riuscita",wxOK|wxICON_ERROR,this); }
         });
     }
@@ -493,7 +490,7 @@ private:
                 if(doc_->deleteSamples(preview.numbers,consent && consent->GetValue())) {
                     selected_.reset();
                     refreshLibrary(); updateDocumentState();
-                    SetStatusText((preview.numbers.size()==1?wxString("Eliminato "):wxString("Eliminati "))+sampleCount(preview.numbers.size())+". Annulla recupera l'intera selezione; salva una copia ESX per conservare la modifica.");
+                    showActivity((preview.numbers.size()==1?wxString("Eliminato "):wxString("Eliminati "))+sampleCount(preview.numbers.size())+". Annulla recupera l'intera selezione; salva una copia ESX per conservare la modifica.");
                 }
             } catch(const std::exception& e) {wxMessageBox(wxString::FromUTF8(e.what()),"Eliminazione non riuscita",wxOK|wxICON_ERROR,this);}
         });
@@ -565,17 +562,24 @@ private:
                 selected_.reset();search_->ChangeValue("");filter_->SetSelection(0);
                 refreshLibrary(target);updateDocumentState();
                 esx::Sample slot;slot.number=target;slot.channels=current.channels;
-                SetStatusText((move?"Spostato ":"Copiato ")+text(current.slot())+wxString::FromUTF8(" → ")+text(slot.slot())+". Annulla recupera l'operazione; salva una copia ESX per conservarla.");
+                showActivity((move?"Spostato ":"Copiato ")+text(current.slot())+wxString::FromUTF8(" → ")+text(slot.slot())+". Annulla recupera l'operazione; salva una copia ESX per conservarla.");
             } catch(const std::exception& e) {wxMessageBox(wxString::FromUTF8(e.what()),move?"Spostamento non riuscito":"Copia non riuscita",wxOK|wxICON_ERROR,this);}
         });
+    }
+    void refreshFooterTooltip() {
+        auto* bar=GetStatusBar();
+        bar->SetToolTip(bar->GetStatusText(0)+"\n"+bar->GetStatusText(1)+"\n"+bar->GetStatusText(2)+"\n\n"+activity_);
+    }
+    void showActivity(const wxString& message) {
+        activity_=message; refreshFooterTooltip();
     }
     void updateDocumentState() {
         if(!doc_) return;
         auto filename=wxFileName(savedPath_.empty()?source_:savedPath_).GetFullName();
         bool dirty=doc_->isModified();
-        fileLabel_->SetLabel(filename+(dirty?wxString::FromUTF8(" · modificato"):""));
+        GetStatusBar()->SetStatusText(filename+(dirty?wxString::FromUTF8(" · modificato"):""),0);
         SetTitle((dirty?"* ":"")+wxString::FromUTF8("Open Electribe — ")+filename);
-        fileLabel_->GetParent()->Layout();
+        refreshFooterTooltip();
     }
     void confirmAbandon(std::function<void(bool)> done) {
         if(!doc_ || !doc_->isModified()) { done(true); return; }
@@ -601,7 +605,7 @@ private:
                 if(wxFileName(path).GetExt().Lower()!="esx") throw std::runtime_error("Usa l'estensione .esx per la copia della libreria.");
                 doc_->saveCopy(pathOf(path),true);
                 savedPath_=path; doc_->markSaved(); updateDocumentState();
-                SetStatusText("Copia ESX salvata e verificata: "+path); saved=true;
+                showActivity("Copia ESX salvata e verificata: "+path); saved=true;
             } catch(const std::exception& e) {
                 wxMessageBox(wxString::FromUTF8(e.what()),"Salvataggio ESX non riuscito",wxOK|wxICON_ERROR,this);
             }
@@ -618,7 +622,7 @@ private:
         if(dialog.GetValue()==text(s.name)) return;
         try {
             if(doc_->renameSample(*selected_,dialog.GetValue().utf8_string())) {
-                populate(); updateDocumentState(); SetStatusText("Campione rinominato. Salva una copia ESX per conservare la modifica.");
+                populate(); updateDocumentState(); showActivity("Campione rinominato. Salva una copia ESX per conservare la modifica.");
             }
         } catch(const std::exception& e) { wxMessageBox(wxString::FromUTF8(e.what()),"Nome del campione non valido",wxOK|wxICON_ERROR,this); }
     }
@@ -902,7 +906,7 @@ private:
                     throw std::runtime_error("Scegli una destinazione WAV diversa dal file ESX.");
                 auto bytes=doc_->wav(sample); wxFFile f(chosen,"wb");
                 if(!f.IsOpened() || f.Write(bytes.data(),bytes.size())!=bytes.size()) throw std::runtime_error("Esportazione WAV non riuscita.");
-                f.Close(); SetStatusText("Campione "+text(sample.slot())+" esportato in WAV: "+chosen);
+                f.Close(); showActivity("Campione "+text(sample.slot())+" esportato in WAV: "+chosen);
             } catch(const std::exception& e) { wxMessageBox(wxString::FromUTF8(e.what()),"Esportazione WAV",wxOK|wxICON_ERROR,this); }
         },{},filename.utf8_string());
     }

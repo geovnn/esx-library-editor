@@ -93,3 +93,9 @@ Nella UI verificati anteprima e Annulla, applicazione di copia/spostamento mono 
 Il 10 dicembre 2026 eliminata la combinazione dimensione iniziale fissa 1380 × 900 e centratura non vincolata allo spazio utile, che poteva lasciare la barra del titolo sopra lo schermo. L’avvio usa l’area utile del monitor, un margine di sicurezza e dimensioni limitate allo spazio disponibile; un secondo controllo dopo Show corregge eventuali assestamenti nativi. Le coordinate rispettano anche l’origine del monitor e il minimo viene limitato all’area disponibile per schermi piccoli. I movimenti successivi dell’utente non vengono intercettati.
 
 Compilazione e apertura della build corretta verificate sul Mac con il file reale. La barra del titolo è presente nello screenshot e l’altezza di avvio è ridotta rispetto alla vecchia finestra fissa. Non eseguite nuove prove nelle VM né su altre configurazioni di monitor. Nessun dato della libreria modificato.
+
+## Informazioni della libreria nel footer
+
+Il 10 dicembre 2026 spostati nome del file, indicatore delle modifiche, conteggi mono/stereo e versione dall’area superiore alla barra di stato nativa in basso. I messaggi delle operazioni sono conservati nel tooltip della barra. Rimossa anche la riga superiore dei conteggi, recuperando spazio per i campioni.
+
+Compilazione macOS e verifica visiva con ESX-Factory-Data.esx completate: nome, 200 campioni mono e versione 0.6 compaiono nei tre campi inferiori. Nessun dato della libreria modificato; il motore ESX non è cambiato e le suite core non sono state ripetute.
