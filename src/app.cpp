@@ -139,7 +139,7 @@ class Editor final : public wxFrame {
     wxChoice* filter_{};
     wxStaticText *fileLabel_{},*summary_{},*count_{},*sampleTitle_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryText_{};
     wxTextCtrl *name_{},*start_{},*end_{},*loop_{},*stretch_{},*level_{};
-    wxButton *play_{},*export_{},*rename_{},*save_{},*import_{},*replace_{},*delete_{},*copy_{},*move_{};
+    wxButton *play_{},*export_{},*rename_{},*import_{},*replace_{},*delete_{},*copy_{},*move_{};
     wxGauge* memory_{};
     WaveView* wave_{};
     wxTimer timer_;
@@ -221,8 +221,6 @@ public:
         document->Add(label(header,wxString::FromUTF8("0.6 · EDITOR LIBRERIE"),9,false,true),0,wxALIGN_RIGHT); hs->Add(document,1,wxALIGN_CENTER_VERTICAL);
         header->SetSizer(hs); box->Add(header,0,wxEXPAND|wxALL,20);
         auto* toolbar=new wxPanel(root); auto* tools=new wxBoxSizer(wxHORIZONTAL);
-        auto* open=new wxButton(toolbar,wxID_ANY,wxString::FromUTF8("Apri…")); open->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueFileDialog(FilePurpose::OpenEsx);}); tools->Add(open,0,wxRIGHT,8);
-        save_=new wxButton(toolbar,wxID_ANY,wxString::FromUTF8("Salva copia ESX…")); save_->Disable(); save_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueFileDialog(FilePurpose::SaveEsx);}); tools->Add(save_,0,wxRIGHT,8);
         summary_=label(toolbar,"Apri o trascina una libreria .esx",0,false,true,wxST_ELLIPSIZE_END|wxALIGN_RIGHT);
         summary_->SetMinSize(wxSize(0,-1)); tools->Add(summary_,1,wxALIGN_CENTER_VERTICAL|wxLEFT,8);
         toolbar->SetSizer(tools); auto* toolbarItem=box->Add(toolbar,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20);
@@ -268,7 +266,7 @@ private:
             search_->ChangeValue(""); filter_->SetSelection(0);
             auto filename=wxFileName(path).GetFullName(); fileLabel_->SetLabel(filename); SetTitle(wxString::FromUTF8("Open Electribe — ")+filename);
             fillSongs(); refreshLibrary();
-            save_->Enable(); import_->Enable(); updateDocumentState();
+            import_->Enable(); updateDocumentState();
             SetStatusText(wxString::Format(wxS("Libreria caricata · %zu campioni · Audio completo, senza gli effetti del pattern."),doc_->samples().size()));
             if(!doc_->warnings().empty()) {
                 wxString message;
