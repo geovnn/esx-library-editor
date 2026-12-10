@@ -31,7 +31,7 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] 0.6: copia/spostamento singoli verso slot liberi mono/stereo, conservazione integrale dei metadati, anteprima, consenso delle destinazioni assegnate, rimappatura dei riferimenti e cronologia atomica; 79 nuovi controlli, confronto binario e collaudo UI macOS completati.
 - [ ] Copia/spostamento multipli e scambio fra slot occupati.
 - [x] Titolo documento nativo macOS: icona, percorso con Cmd+clic e indicatore delle modifiche; titolo standard con asterisco su Windows/Linux.
-- [ ] Pannello nativo macOS per nome, tag e posizione, coordinato con il salvataggio su copia.
+- [x] Pannello nativo macOS per nome, tag Finder e posizione, coordinato con il salvataggio su copia e la protezione del file spostato.
 - [ ] Interpretazione dei valori Stretch step ancora sconosciuti.
 - [x] Build e test automatici Kali Linux ARM64: 246 controlli e sei verificatori indipendenti passati sulla revisione finale; corretto il crash di avvio Unicode su wxGTK e verificata la regressione in locale C.
 - [ ] Collaudo interattivo UI/audio Linux.
@@ -109,3 +109,9 @@ Su richiesta successiva il nome del file è stato rimosso dal footer, perché gi
 Il 10 dicembre 2026 associato il file reale alla barra del titolo tramite SetRepresentedFilename e aggiornato lo stato nativo con OSXSetModified. Il titolo macOS mostra il solo nome del file; Windows/Linux conservano il nome dell’app e l’asterisco. Il percorso passa alla destinazione dopo il salvataggio di una copia. Disattivati i messaggi di aiuto automatici dei menu nel footer per mantenere visibili i conteggi.
 
 Compilazione e collaudo UI macOS completati: icona e URL del file presenti, menu del percorso aperto con Cmd+clic, rinomina di un campione con indicatore nativo, annulla/ripristina e salvataggio di una copia con titolo/URL aggiornati. Dopo la correzione verificati nuovamente il menu del percorso, la rinomina e l’annullamento: i conteggi del footer rimangono visibili. Il confronto binario della copia salvata rileva soltanto gli otto byte del nome di prova TITLE-06; il file di partenza è invariato. Nessuna nuova prova nelle VM o sullo strumento. Il pannello completo di TextEdit resta da implementare.
+
+## Pannello documento completo macOS
+
+Il 10 dicembre 2026 integrato il pannello di NSDocument con nome, tag Finder e posizione, accessibile dalla freccia del titolo. Aggiunti Rinomina/Sposta libreria nel menu File macOS. La finestra e le modifiche ai campioni restano gestite da wxWidgets e dal motore ESX; AppKit gestisce il percorso e i metadati. I salvataggi dei metadati conservano i byte già presenti sul disco e non salvano le modifiche ai campioni. Il completamento dei metadati precede chiusura, apertura di un’altra libreria e Salva copia. Lo spostamento non sostituisce destinazioni esistenti e aggiorna la protezione del file di origine, conservando dati, stato e cronologia.
+
+Collaudo locale su copie del file reale: pannello completo, rinomina con spazi e accenti, tag Finder, selettore della posizione e spostamento, rinomina con modifiche pendenti, annulla/ripristina prima e dopo Salva copia, pannello aggiornato sulla copia e annullamento della chiusura con modifiche non salvate. Verificati su disco i tag Audio e Progetti dopo la chiusura; il file taggato mantiene tutti i byte originali anche dopo aver modificato un campione in memoria. Il file rinominato/spostato è identico al file iniziale e la copia salvata differisce soltanto negli otto byte PANEL-06. Passate cinque suite per 334 controlli, inclusi nove nuovi controlli di protezione e cronologia dopo lo spostamento dell’origine. Nessuna nuova prova nelle VM o sulla ESX-1.

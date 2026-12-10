@@ -133,6 +133,24 @@ void editingChecks() {
     std::filesystem::create_symlink(source,box.path/"symlink.esx",symlinkError);
     if(!symlinkError) rejected([&]{loaded.saveCopy(box.path/"symlink.esx",true);},"Symbolic-link aliases of the original must be protected");
     check(read(source)==raw,"Alias attempts changed the original file");
+    const auto editedBeforeMove=loaded.serialize();
+    const auto relocated=box.path/std::filesystem::u8path("rinominata è.esx");
+    std::filesystem::rename(source,relocated);
+    loaded.relocateOrigin(relocated);
+    check(loaded.serialize()==editedBeforeMove && loaded.isModified() && loaded.canUndo(),"Relocating the source must retain unsaved edits and history");
+    rejected([&]{loaded.saveCopy(relocated,true);},"The relocated source must remain protected");
+    rejected([&]{loaded.saveCopy(box.path/"hardlink.esx",true);},"Aliases must remain protected after relocation");
+    rejected([&]{loaded.relocateOrigin(box.path/"missing.esx");},"Missing relocation target accepted");
+    rejected([&]{loaded.saveCopy(relocated,true);},"A failed relocation must retain source protection");
+    check(read(relocated)==raw,"Relocation or refused saves changed the original bytes");
+    loaded.saveCopy(source);
+    check(read(source)==editedBeforeMove,"The old source name must be reusable for a separate copy after relocation");
+    loaded.markSaved();
+    const auto movedAgain=box.path/"moved-again.esx";
+    std::filesystem::rename(relocated,movedAgain); loaded.relocateOrigin(movedAgain);
+    check(!loaded.isModified() && loaded.canUndo(),"Relocation must retain a clean save point and undo history");
+    auto parsed=esx::Document::parse(raw);
+    rejected([&]{parsed.relocateOrigin(movedAgain);},"A memory-only document must not acquire an unrelated origin");
     bool temporaryFound=false;
     for(const auto& item:std::filesystem::directory_iterator(box.path))
         if(item.path().filename().string().find(".open-electribe-")==0) temporaryFound=true;

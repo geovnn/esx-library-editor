@@ -86,6 +86,9 @@ public:
     // Writes an atomically replaced, verified copy. Never overwrites the file
     // used to load this document. The caller marks the save point on success.
     void saveCopy(const std::filesystem::path& destination, bool overwriteCopy = false) const;
+    // Called after the OS successfully moves the loaded source. Keep that
+    // file protected without changing contents, history or the save point.
+    void relocateOrigin(const std::filesystem::path& path);
 private:
     using NameBytes = std::array<std::uint8_t, 8>;
     struct StoredSample {

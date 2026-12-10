@@ -109,6 +109,13 @@ public:
 };
 }
 
+void Document::relocateOrigin(const fs::path& path) {
+    if(origin_.empty()) throw std::runtime_error("La libreria non ha un file di origine.");
+    auto location=fs::canonical(path);
+    if(!fs::is_regular_file(location)) throw std::runtime_error("L’origine deve essere un file ESX.");
+    origin_=std::move(location);
+}
+
 void Document::saveCopy(const fs::path& requested,bool overwrite) const {
     if(requested.empty() || requested.filename().empty()) throw std::runtime_error("Scegli un nome per il nuovo file ESX.");
     auto destination=fs::canonical(fs::absolute(requested).parent_path())/requested.filename();

@@ -2,6 +2,9 @@
 #include "audio.hpp"
 #include "file_dialog.hpp"
 #include <wx/wx.h>
+#ifdef __WXMAC__
+#include "document_window.hpp"
+#endif
 #include <wx/dataview.h>
 #include <wx/cmdline.h>
 #include <wx/dcbuffer.h>
@@ -22,7 +25,7 @@
 namespace {
 // Keep source text independent of the process locale: UTF-8 conversions for
 // visible literals and wxS for printf formats. wxGTK startup is tested in C locale.
-enum { idExportWav=wxID_HIGHEST+1, idRenameSample, idImportWav, idReplaceWav, idDeleteSamples, idCopySample, idMoveSample };
+enum { idExportWav=wxID_HIGHEST+1, idRenameSample, idImportWav, idReplaceWav, idDeleteSamples, idCopySample, idMoveSample, idRenameLibrary, idMoveLibrary };
 wxString text(const std::string& s) { return wxString::From8BitData(s.data(),s.size()); }
 wxString number(double value,int decimals=2) {
     auto s=wxString::Format(wxS("%.*f"),decimals,value); s.Replace(".",","); return s;
@@ -130,6 +133,9 @@ public:
 
 class Editor final : public wxFrame {
     std::unique_ptr<esx::Document> doc_;
+#ifdef __WXMAC__
+    std::unique_ptr<DocumentWindow> documentWindow_;
+#endif
     wxString source_;
     wxString savedPath_;
     wxString activity_;
@@ -159,6 +165,10 @@ public:
         file->Append(wxID_OPEN,wxString::FromUTF8("Apri…\tCtrl+O"));
         file->Append(wxID_SAVE,wxString::FromUTF8("Salva copia ESX…\tCtrl+S"));
         file->Append(wxID_SAVEAS,wxString::FromUTF8("Salva copia ESX con nome…\tCtrl+Shift+S"));
+#ifdef __WXMAC__
+        file->Append(idRenameLibrary,wxString::FromUTF8("Rinomina libreria…"));
+        file->Append(idMoveLibrary,wxString::FromUTF8("Sposta libreria…"));
+#endif
         file->Append(idExportWav,wxString::FromUTF8("Esporta campione WAV…\tCtrl+Shift+E"));
         file->Append(idImportWav,wxString::FromUTF8("Importa campione WAV…\tCtrl+I"));
         file->Append(idReplaceWav,wxString::FromUTF8("Sostituisci campione WAV…\tCtrl+Shift+I"));
@@ -184,6 +194,11 @@ public:
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::OpenEsx);},wxID_OPEN);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::SaveEsx);},wxID_SAVE);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::SaveEsx);},wxID_SAVEAS);
+#ifdef __WXMAC__
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(documentWindow_) documentWindow_->rename();},idRenameLibrary);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(documentWindow_) documentWindow_->move();},idMoveLibrary);
+        for(int id:{idRenameLibrary,idMoveLibrary}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && bool(doc_));},id);
+#endif
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::SaveWav);},idExportWav);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){renameSample();},idRenameSample);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::OpenWav);},idImportWav);
@@ -578,18 +593,31 @@ private:
         wxFileName file(savedPath_.empty()?source_:savedPath_);
         bool dirty=doc_->isModified();
 #ifdef __WXMAC__
-        // Associate the real file with the native title bar: AppKit provides
-        // its proxy icon and document-path menu. Keep copy-only saving in File.
         file.MakeAbsolute();
-        SetRepresentedFilename(file.GetFullPath());
-        SetTitle(file.GetFullName());
-        OSXSetModified(dirty);
+        if(!documentWindow_) documentWindow_=DocumentWindow::create(this,pathOf(file.GetFullPath()),
+            [this]{return doc_ && !fileDialogPending_ && !closing_;},
+            [this](const std::filesystem::path& path){
+                auto next=wxString::FromUTF8(path.u8string());
+                if(savedPath_.empty()) {doc_->relocateOrigin(path);source_=next;}
+                else savedPath_=next;
+                showActivity("Libreria rinominata o spostata: "+next);
+            },[this]{queueFileDialog(FilePurpose::SaveEsx);});
+        documentWindow_->update(pathOf(file.GetFullPath()),dirty);
 #else
         SetTitle((dirty?"* ":"")+wxString::FromUTF8("Open Electribe — ")+file.GetFullName());
 #endif
         refreshFooterTooltip();
     }
     void confirmAbandon(std::function<void(bool)> done) {
+        flushMetadata([this,done](bool ok){if(ok) confirmSampleChanges(done); else done(false);});
+    }
+    void flushMetadata(std::function<void(bool)> done) {
+#ifdef __WXMAC__
+        if(documentWindow_) {documentWindow_->flushMetadata(std::move(done)); return;}
+#endif
+        done(true);
+    }
+    void confirmSampleChanges(std::function<void(bool)> done) {
         if(!doc_ || !doc_->isModified()) { done(true); return; }
         wxMessageDialog dialog(this,"La libreria contiene modifiche non salvate.","Salvare prima di continuare?",wxYES_NO|wxCANCEL|wxICON_QUESTION);
         dialog.SetYesNoCancelLabels(wxString::FromUTF8("Salva una copia…"),"Scarta modifiche","Annulla");
@@ -601,6 +629,12 @@ private:
         if(!done) done=[](bool){};
         if(!doc_) { fileDialogPending_=false; done(false); return; }
         fileDialogPending_=true;
+        flushMetadata([this,done](bool ok){
+            if(ok) chooseSaveCopy(done);
+            else {fileDialogPending_=false;done(false);}
+        });
+    }
+    void chooseSaveCopy(std::function<void(bool)> done) {
         wxFileName original(source_);
         auto suggested=savedPath_.empty()?original.GetName()+"-edit.esx":wxFileName(savedPath_).GetFullName();
         auto directory=savedPath_.empty()?original.GetPath():wxFileName(savedPath_).GetPath();
