@@ -306,4 +306,117 @@ void deletionTests(){
 }
 
 }
-int main(int argc,char** argv){try{if(argc==2 && std::string(argv[1])=="--replacement-only") replacementTests(); else if(argc==2 && std::string(argv[1])=="--deletion-only") deletionTests(); else {wavTests();importTests();} std::cout<<checks<<" audio checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+namespace {
+void transferTests() {
+    auto raw=makeEsx({{0,{32000,1,{-32768,-1,0,2345,32767,111}}},
+                      {3,{44100,1,{91,92,93}}},{256,{48000,2,{-20,20,-1,1,0,0,30000,-30000,9,-9}}}});
+    auto offset=[](int p,int k){return 0x200+p*4280+(k<9?24+k*34:k<11?330+(k-9)*274:878+(k-11)*32);};
+    be16(raw,offset(0,0),0);be16(raw,offset(0,9),0);be16(raw,offset(1,13),0);
+    be16(raw,offset(2,10),256);be16(raw,offset(2,11),256);be16(raw,offset(3,0),5);
+    auto h=0x1b0100;be32(raw,h+16,1);be32(raw,h+20,4);be32(raw,h+24,2);
+    raw[h+34]=1;raw[h+36]=7;raw[h+37]=1;raw[h+38]=2;raw[h+39]=3;
+    for(int n=0;n<2048;++n) raw[0x1b4200+n]=static_cast<std::uint8_t>(n*17+3);
+    auto a=esx::audioBase+u32(raw,h+8);raw[a+14]=0x12;raw[a+15]=0x34;raw[a+28]=0x5a;
+    auto sh=0x1b2900;be32(raw,sh+24,1);be32(raw,sh+28,3);raw[sh+38]=1;raw[sh+39]=0x75;raw[sh+40]=137;raw[sh+43]=0xa1;
+    auto base=esx::Document::parse(raw);auto d=base;
+    auto p=d.previewTransfer(0,2,false);
+    check(p.audioBytesAfter==d.audioBytes()+12 && p.sourcePatterns==std::vector<int>({0,1}),"Copy preview must show PCM memory and unique source patterns");
+    check(p.assignmentsToUpdate==0 && p.destinationPatterns.empty(),"Copy must keep source references");
+    check(d.serialize()==raw && !d.canUndo(),"Preview must leave bytes/history untouched");
+    d.transferSample(0,2,false);auto copied=d.serialize();auto reread=esx::Document::parse(copied);
+    check(d.samples().size()==4 && d.audioBytes()==base.audioBytes()+12,"Copy sample count and memory");
+    check(d.wav(sample(d,2))==base.wav(sample(base,0)) && reread.wav(sample(reread,2))==base.wav(sample(base,0)),"Copy playback/export/reopen PCM");
+    check(sample(d,2).start==1 && sample(d,2).end==4 && sample(d,2).loop==2 && sample(d,2).stretch==7 && sample(d,2).slice && sample(d,2).level==1,"Copy must retain loop/stretch/slice/level in memory");
+    check(sample(d,2).patterns.empty() && sample(d,0).patterns==std::vector<int>({0,1}),"Copy assignments must stay on the original");
+    auto target=0x1b0100+2*40;
+    check(std::equal(raw.begin()+h+16,raw.begin()+h+40,copied.begin()+target+16),"Copy must retain raw metadata, tuning and reserved bytes");
+    check(std::equal(raw.begin()+0x1b4200,raw.begin()+0x1b4200+2048,copied.begin()+0x1b4200+2*2048),"Copy must duplicate the complete slice table");
+    auto ca=esx::audioBase+u32(copied,target+8);
+    check(copied[ca+12]==2 && copied[ca+14]==0x12 && copied[ca+15]==0x34 && copied[ca+28]==0x5a,"Copy must update block slot and preserve flags/padding");
+    check(std::equal(raw.begin()+0x200,raw.begin()+0x1b0000,copied.begin()+0x200),"Copy must preserve all pattern/song bytes");
+    d.markSaved();check(!d.isModified(),"Copy save point");
+    check(d.undo() && d.serialize()==raw && d.isModified(),"One copy undo restores exact original and saved-state distinction");
+    check(d.redo() && d.serialize()==copied && !d.isModified(),"Copy redo must return to saved state");
+    p=d.previewTransfer(0,4,true);
+    check(p.assignmentsToUpdate==3 && p.sourcePatterns.size()==2 && p.audioBytesBefore==p.audioBytesAfter,"Move preview counts parts and leaves memory unchanged");
+    d.transferSample(0,4,true);auto moved=d.serialize();auto movedDoc=esx::Document::parse(moved);
+    check(d.samples().size()==4 && d.audioBytes()==reread.audioBytes(),"Move preserves count and audio memory");
+    check(d.patterns()[0].assignments[0]==4 && d.patterns()[0].assignments[9]==4 && d.patterns()[1].assignments[13]==4,"Move must rewrite all source part references");
+    check(sample(d,4).patterns==std::vector<int>({0,1}) && d.assignmentCount(0)==0 && d.assignmentCount(4)==2,"Move must refresh both assignment directions");
+    check(movedDoc.patterns()[0].assignments[9]==4 && movedDoc.wav(sample(movedDoc,4))==base.wav(sample(base,0)),"Moved references and PCM must survive serialization");
+    check(std::all_of(moved.begin()+0x1b4200,moved.begin()+0x1b4200+2048,[](auto x){return x==0;}),"Move must clear the old original slice table");
+    check(d.undo() && d.serialize()==copied && !d.isModified(),"One move undo restores exact saved copy and references");
+    check(d.redo() && d.serialize()==moved,"One move redo restores exact result");
+    auto before=d.serialize();auto history=d.canRedo();
+    for(auto invalid:std::vector<std::pair<int,int>>{{99,6},{4,3},{4,4},{4,256},{4,-1},{4,384}}) {
+        reject([&]{d.transferSample(invalid.first,invalid.second,false);},"Invalid transfer accepted");
+        check(d.serialize()==before && d.canRedo()==history,"Rejected transfer must leave bytes/history intact");
+    }
+    p=d.previewTransfer(4,5,true);check(p.destinationPatterns==std::vector<int>{3},"Assigned empty target must be reported");
+    reject([&]{d.transferSample(4,5,true);},"Assigned empty target requires consent");
+    check(d.serialize()==before,"Refused target must be atomic");
+    d.transferSample(4,5,true,true);
+    check(d.assignmentCount(4)==0 && sample(d,5).patterns==std::vector<int>({0,1,3}),"Move into assigned target merges unique references after consent");
+    check(d.undo() && d.serialize()==before,"Assigned target move undo");
+    d.transferSample(256,257,false);auto stereo=d.serialize();auto sr=esx::Document::parse(stereo);
+    check(d.wav(sample(d,257))==base.wav(sample(base,256)) && sr.wav(sample(sr,257))==base.wav(sample(base,256)),"Stereo copy retains separate unequal channels");
+    check(std::equal(raw.begin()+sh+24,raw.begin()+sh+44,stereo.begin()+sh+44+24),"Stereo copy raw metadata and reserved bytes");
+    d.transferSample(256,258,true);
+    check(d.patterns()[2].assignments[10]==258 && d.patterns()[2].assignments[11]==258,"Stereo move updates every reference");
+    check(sample(d,258).start==1 && sample(d,258).end==3 && sample(d,258).stretch==137,"Stereo move metadata");
+    check(d.undo() && d.serialize()==stereo,"Stereo move undo");
+    // Operations remain composable with previous-version edits.
+    d=base;d.transferSample(0,2,false);auto c=d.serialize();
+    auto index=std::find_if(d.samples().begin(),d.samples().end(),[](const auto& s){return s.number==2;})-d.samples().begin();
+    d.renameSample(index,"RENAMED");auto named=d.serialize();d.transferSample(2,6,true);
+    check(sample(d,6).name=="RENAMED" && sample(d,6).loop==2,"Moving a renamed copy retains metadata");
+    check(d.undo() && d.serialize()==named,"Undo moved copy");
+    d.replaceWav(2,{22050,1,{-1,1,2}});auto replaced=d.serialize();
+    check(sample(d,2).start==0 && sample(d,2).stretch==255 && sample(d,2).level==1,"Replacement of copied sample resets markers and retains level");
+    auto rh=0x1b0100+2*40;check(replaced[rh+35]==raw[h+35],"Replacement of copy preserves reserved metadata");
+    check(d.undo() && d.serialize()==named,"Undo replacement restores copied markers/slice/flags exactly");
+    d.deleteSamples({2});check(d.samples().size()==base.samples().size(),"Deletion of a copy");
+    check(d.undo() && d.serialize()==named,"Undo copy deletion");
+    d.undo();check(d.serialize()==c,"Undo copy rename");d.undo();check(d.serialize()==raw,"Undo copy restores original");
+    d=base;d.deleteSamples({3});d.transferSample(0,3,false);auto reused=d.serialize();
+    check(sample(d,3).slice && sample(d,3).loop==2,"Copy to a deleted original slot must use the source's metadata");
+    check(d.undo() && d.redo() && d.serialize()==reused,"Deleted-target copy history");
+    d.deleteSamples({3},true);d.importWav({44100,1,{1,2,3}},"FRESH",3);
+    check(!sample(d,3).slice && sample(d,3).level==0,"Reimport after deleting copy must not inherit copied metadata");
+    d=base;d.importWav({22050,1,{1,2,3,4}},"IMPORTED",2);d.transferSample(2,6,true);
+    check(sample(d,6).name=="IMPORTED" && sample(d,6).rate==22050 && d.assignmentCount(2)==0,"Move an imported sample");
+    check(d.undo() && sample(d,2).name=="IMPORTED","Undo imported sample move");
+    d=base;d.replaceWav(0,{22050,1,{-1,1,2}});auto repl=d.serialize();d.transferSample(0,6,false);
+    check(sample(d,6).start==0 && sample(d,6).stretch==255 && sample(d,6).level==1,"Copy the effective replaced sample");
+    check(d.undo() && d.serialize()==repl,"Undo replacement copy");
+    d=base;d.transferSample(0,2,true);d.transferSample(2,4,true);auto chain=d.serialize();
+    check(d.assignmentCount(0)==0 && d.assignmentCount(2)==0 && d.assignmentCount(4)==2,"Chained moves update current references");
+    d.markSaved();d.undo();check(d.isModified(),"Undo chained move past saved state");d.redo();check(!d.isModified() && d.serialize()==chain,"Redo chained move to save point");
+    d.undo();d.transferSample(2,6,true);check(!d.canRedo() && d.isModified(),"Transfer branch clears redo");
+    d=base;d.transferSample(0,2,true);d.transferSample(2,0,true);
+    check(d.serialize()==raw,"Moving back to the original slot restores all bytes");
+    check(!d.isModified(),"A move back to identical contents must be clean");
+    d=base;d.transferSample(0,2,false);auto savedCopy=d.serialize();d.markSaved();d.deleteSamples({2});d.transferSample(0,2,false);
+    check(d.serialize()==savedCopy && !d.isModified(),"Recreating the identical saved copy must be clean");
+    // A copy must account for chunk overhead as well as PCM; a move fits.
+    esx::WavAudio big{44100,1,std::vector<std::int16_t>(esx::maxAudioBytes/2-20,1)};
+    auto full=esx::Document::parse(makeEsx({{0,big}}));auto fullBytes=full.serialize();
+    reject([&]{full.previewTransfer(0,2,false);},"Capacity overflow in copy preview");
+    reject([&]{full.transferSample(0,2,false);},"Capacity overflow in copy operation");
+    check(!full.canUndo() && full.serialize()==fullBytes,"Capacity rejection must preserve exact original");
+    full.transferSample(0,2,true);check(full.audioBytes()==big.pcm.size()*2,"Move must work near capacity");
+    check(full.undo() && full.serialize()==fullBytes,"Near-capacity move undo");
+    esx::WavAudio overheadAudio{44100,1,std::vector<std::int16_t>(esx::maxAudioBytes/2-22,1)};
+    auto overhead=esx::Document::parse(makeEsx({{0,{44100,1,{1}}},{3,overheadAudio}}));
+    check(overhead.audioBytes()+2<esx::maxAudioBytes,"Overhead boundary fixture must have enough PCM capacity");
+    reject([&]{overhead.transferSample(0,2,false);},"Copy must reject chunk/padding overflow even when PCM fits");
+    check(!overhead.canUndo() && !overhead.isModified(),"Chunk overhead rejection must not change history/state");
+    d=base;d.transferSample(0,2,false);d.undo();reject([&]{d.transferSample(0,3,false);},"Occupied target accepted with pending redo");
+    check(d.canRedo() && d.redo() && d.samples().size()==4,"A failed transfer must preserve the pending redo branch");
+    auto odd=raw;be32(odd,esx::audioBase,0);auto unsupported=esx::Document::parse(odd);
+    reject([&]{unsupported.transferSample(0,2,false);},"Unrecognized original chunks must be rejected");
+    check(unsupported.serialize()==odd && !unsupported.canUndo(),"Unsupported layout rejection must be atomic");
+}
+}
+
+int main(int argc,char** argv){try{if(argc==2 && std::string(argv[1])=="--transfer-only") transferTests(); else if(argc==2 && std::string(argv[1])=="--replacement-only") replacementTests(); else if(argc==2 && std::string(argv[1])=="--deletion-only") deletionTests(); else {wavTests();importTests();} std::cout<<checks<<" audio checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

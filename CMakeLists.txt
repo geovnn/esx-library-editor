@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
-project(OpenElectribe VERSION 0.5.0 LANGUAGES CXX)
+project(OpenElectribe VERSION 0.6.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-add_library(esx_core src/esx.cpp src/file_save.cpp src/wav.cpp)
+add_library(esx_core src/esx.cpp src/file_save.cpp src/wav.cpp src/sample_transfer.cpp)
 target_include_directories(esx_core PUBLIC src)
 if(MSVC)
   target_compile_options(esx_core PRIVATE /W4 /utf-8)
@@ -25,6 +25,7 @@ if(BUILD_TESTING)
   add_test(NAME esx_import COMMAND esx-import-tests)
   add_test(NAME esx_replace COMMAND esx-import-tests --replacement-only)
   add_test(NAME esx_delete COMMAND esx-import-tests --deletion-only)
+  add_test(NAME esx_transfer COMMAND esx-import-tests --transfer-only)
 endif()
 option(ESX_BUILD_GUI "Build the native wxWidgets application" ON)
 set(ESX_BUNDLE_ID "local.openelectribe.editor" CACHE STRING "macOS bundle identifier; override for side-by-side preview testing")
@@ -72,6 +73,6 @@ if(ESX_BUILD_GUI)
     MACOSX_BUNDLE_GUI_IDENTIFIER "${ESX_BUNDLE_ID}"
     MACOSX_BUNDLE_BUNDLE_NAME "Open Electribe"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-    MACOSX_BUNDLE_BUNDLE_VERSION "5"
+    MACOSX_BUNDLE_BUNDLE_VERSION "6"
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Info.plist.in")
 endif()

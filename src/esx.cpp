@@ -53,6 +53,9 @@ std::size_t nameOffset(int sampleNumber) {
     return sampleNumber < 256 ? 0x1b0100 + std::size_t(sampleNumber)*40
                              : 0x1b2900 + std::size_t(sampleNumber-256)*44;
 }
+std::size_t assignmentOffset(int pattern,int part) {
+    return 0x200+std::size_t(pattern)*4280+(part<9?24+part*34:part<11?330+(part-9)*274:878+(part-11)*32);
+}
 std::array<std::uint8_t,8> encodeName(const std::string& input) {
     if(input.empty() || input.size()>8 || std::any_of(input.begin(),input.end(),[](unsigned char c){ return c<32 || c>126; }))
         throw std::runtime_error("Il nome deve contenere da 1 a 8 caratteri stampabili, senza accenti.");
@@ -171,13 +174,21 @@ void Document::applyName(int number, const NameBytes& value) {
     throw std::runtime_error("Campione non trovato nella cronologia.");
 }
 bool Document::isModified() const {
-    if(names_!=savedNames_ || removed_!=savedRemoved_ || imports_.size()!=savedImports_.size()) return true;
+    bool changed=copies_!=savedCopies_ || assignmentOverrides_!=savedAssignments_ ||
+        names_!=savedNames_ || removed_!=savedRemoved_ || imports_.size()!=savedImports_.size();
     for(const auto& item:imports_) {
         auto saved=savedImports_.find(item.first);
-        if(saved==savedImports_.end()) return true;
-        if(item.second!=saved->second && (item.second->rate!=saved->second->rate || item.second->channels!=saved->second->channels || item.second->pcm!=saved->second->pcm)) return true;
+        if(saved==savedImports_.end()) { changed=true; break; }
+        if(item.second!=saved->second && (item.second->rate!=saved->second->rate || item.second->channels!=saved->second->channels || item.second->pcm!=saved->second->pcm)) {changed=true;break;}
     }
-    return false;
+    // History may represent identical contents differently (move out and back,
+    // or delete and recreate a saved copy). Only byte changes mark it dirty.
+    return changed && serialize()!=(savedBytes_?*savedBytes_:bytes_);
+}
+void Document::markSaved() {
+    auto snapshot=std::make_shared<const std::vector<std::uint8_t>>(serialize());
+    savedNames_=names_;savedImports_=imports_;savedRemoved_=removed_;
+    savedCopies_=copies_;savedAssignments_=assignmentOverrides_;savedBytes_=std::move(snapshot);
 }
 bool Document::renameSample(std::size_t index, const std::string& input) {
     if(index >= samples_.size()) throw std::runtime_error("Campione non trovato.");
@@ -187,19 +198,22 @@ bool Document::renameSample(std::size_t index, const std::string& input) {
     if(name == samples_[index].name) return false;
     int number=samples_[index].number;
     history_.resize(historyPosition_);
-    history_.push_back({{number,names_.at(number),next,{},{}}});
+    history_.push_back({{{number,names_.at(number),next,{},{},false,false,{},{}}},{}});
     ++historyPosition_; applyName(number,next);
     return true;
 }
 bool Document::undo() {
     if(!canUndo()) return false;
     const auto& batch=history_[historyPosition_-1];
-    for(auto i=batch.rbegin();i!=batch.rend();++i) applyEdit(*i,false);
+    for(auto i=batch.samples.rbegin();i!=batch.samples.rend();++i) applyEdit(*i,false);
+    applyAssignments(batch.assignments,false);
     rebuildSamples(); --historyPosition_; return true;
 }
 bool Document::redo() {
     if(!canRedo()) return false;
-    for(const auto& edit:history_[historyPosition_]) applyEdit(edit,true);
+    const auto& batch=history_[historyPosition_];
+    for(const auto& edit:batch.samples) applyEdit(edit,true);
+    applyAssignments(batch.assignments,true);
     rebuildSamples(); ++historyPosition_; return true;
 }
 void Document::applyEdit(const Edit& change,bool forward) {
@@ -209,10 +223,40 @@ void Document::applyEdit(const Edit& change,bool forward) {
     if(audio) imports_[change.number]=audio; else imports_.erase(change.number);
     if(name) names_[change.number]=*name; else names_.erase(change.number);
     if(forward?change.afterRemoved:change.beforeRemoved) removed_.insert(change.number); else removed_.erase(change.number);
+    const auto& copy=forward?change.afterCopy:change.beforeCopy;
+    if(copy) copies_[change.number]=copy; else copies_.erase(change.number);
+}
+void Document::applyAssignments(const std::vector<AssignmentEdit>& changes,bool forward) {
+    Reader r{bytes_};
+    for(const auto& change:changes) {
+        auto value=forward?change.after:change.before;
+        if(value==r.u16(change.offset)) assignmentOverrides_.erase(change.offset);
+        else assignmentOverrides_[change.offset]=value;
+    }
+    rebuildPatterns();
+}
+void Document::rebuildPatterns() {
+    Reader r{bytes_};
+    for(auto& pattern:patterns_) {
+        pattern.samples.clear();
+        for(int part=0;part<14;++part) {
+            auto offset=assignmentOffset(pattern.number,part);
+            auto override=assignmentOverrides_.find(offset);
+            auto value=override==assignmentOverrides_.end()?r.u16(offset):override->second;
+            pattern.assignments[part]=value;
+            if(value<384 && std::find(pattern.samples.begin(),pattern.samples.end(),value)==pattern.samples.end())
+                pattern.samples.push_back(value);
+        }
+    }
 }
 void Document::rebuildSamples() {
     samples_=baseSamples_;
     samples_.erase(std::remove_if(samples_.begin(),samples_.end(),[this](const auto& s){return removed_.count(s.number)!=0;}),samples_.end());
+    for(const auto& entry:copies_) {
+        auto s=entry.second->metadata; s.number=entry.first;
+        auto existing=std::find_if(samples_.begin(),samples_.end(),[&](const auto& old){return old.number==s.number;});
+        if(existing==samples_.end()) samples_.push_back(std::move(s)); else *existing=std::move(s);
+    }
     for(const auto& entry:imports_) {
         const auto& audio=*entry.second;
         Sample s; s.number=entry.first; s.channels=audio.channels; s.rate=audio.rate;
@@ -225,7 +269,11 @@ void Document::rebuildSamples() {
         else { s.level=existing->level; *existing=std::move(s); }
     }
     std::sort(samples_.begin(),samples_.end(),[](const auto& a,const auto& b){return a.number<b.number;});
-    for(auto& sample:samples_) sample.name=decodeName(names_.at(sample.number));
+    for(auto& sample:samples_) {
+        sample.name=decodeName(names_.at(sample.number)); sample.patterns.clear();
+        for(const auto& p:patterns_)
+            if(std::find(p.samples.begin(),p.samples.end(),sample.number)!=p.samples.end()) sample.patterns.push_back(p.number);
+    }
 }
 std::vector<int> Document::freeSlots(int channels) const {
     if(channels!=1 && channels!=2) throw std::runtime_error("Il WAV deve essere mono o stereo.");
@@ -254,7 +302,7 @@ int Document::importWav(WavAudio audio,const std::string& name,int number) {
     next.imports_[number]=imported; next.names_[number]=value; next.rebuildSamples();
     Document::parse(next.serialize()); // Reject unsupported layouts/capacity before changing history.
     bool removed=removed_.count(number)!=0;
-    history_.resize(historyPosition_); history_.push_back({{number,{},value,{},imported,removed,removed}}); ++historyPosition_;
+    history_.resize(historyPosition_); history_.push_back({{{number,{},value,{},imported,removed,removed,{},{}}},{}}); ++historyPosition_;
     imports_=std::move(next.imports_); names_=std::move(next.names_); samples_=std::move(next.samples_);
     return number;
 }
@@ -287,8 +335,10 @@ bool Document::replaceWav(int number,WavAudio audio) {
     Document::parse(next.serialize()); // Validate layout and the complete replacement before committing it.
     auto previous=imports_.find(number);
     bool removed=removed_.count(number)!=0;
-    Edit edit{number,names_.at(number),names_.at(number),previous==imports_.end()?nullptr:previous->second,replacement,removed,removed};
-    history_.resize(historyPosition_); history_.push_back({std::move(edit)}); ++historyPosition_;
+    Edit edit{number,names_.at(number),names_.at(number),previous==imports_.end()?nullptr:previous->second,replacement,removed,removed,{},{}};
+    auto copy=copies_.find(number);
+    if(copy!=copies_.end()) edit.beforeCopy=edit.afterCopy=copy->second;
+    history_.resize(historyPosition_); history_.push_back({{std::move(edit)},{}}); ++historyPosition_;
     imports_=std::move(next.imports_); samples_=std::move(next.samples_);
     return true;
 }
@@ -316,21 +366,23 @@ bool Document::deleteSamples(const std::vector<int>& numbers,bool allowAssigned)
     for(int number:preview.numbers) {
         auto audio=imports_.find(number);
         bool original=std::any_of(baseSamples_.begin(),baseSamples_.end(),[number](const auto& s){return s.number==number;});
-        batch.push_back({number,names_.at(number),{},audio==imports_.end()?nullptr:audio->second,{},removed_.count(number)!=0,original});
+        batch.push_back({number,names_.at(number),{},audio==imports_.end()?nullptr:audio->second,{},removed_.count(number)!=0,original,{},{}});
+        auto copy=copies_.find(number); if(copy!=copies_.end()) batch.back().beforeCopy=copy->second;
         next.applyEdit(batch.back(),true);
     }
     next.rebuildSamples();
     Document::parse(next.serialize()); // Validate the entire batch before recording one undo action.
-    history_.resize(historyPosition_); history_.push_back(std::move(batch)); ++historyPosition_;
+    history_.resize(historyPosition_); history_.push_back({std::move(batch),{}}); ++historyPosition_;
     imports_=std::move(next.imports_); names_=std::move(next.names_);
-    removed_=std::move(next.removed_); samples_=std::move(next.samples_);
+    removed_=std::move(next.removed_); copies_=std::move(next.copies_); samples_=std::move(next.samples_);
     return true;
 }
 std::vector<std::uint8_t> Document::serialize() const {
     auto result = bytes_;
     for(const auto& entry:names_)
         std::copy(entry.second.begin(),entry.second.end(),result.begin()+nameOffset(entry.first));
-    if(imports_.empty() && removed_.empty()) return result;
+    for(const auto& entry:assignmentOverrides_) be16(result,entry.first,entry.second);
+    if(imports_.empty() && removed_.empty() && copies_.empty()) return result;
     Reader r{bytes_};
     // Repack complete audio blocks in hardware slot order. Preserve existing
     // PCM, padding, chunk flags, slice data and all non-sample sections.
@@ -368,8 +420,14 @@ std::vector<std::uint8_t> Document::serialize() const {
     std::uint32_t mono=0,stereo=0;
     for(const auto& s:samples_) {
         auto header=nameOffset(s.number); auto added=imports_.find(s.number);
+        auto copied=copies_.find(s.number);
+        if(copied!=copies_.end()) {
+            std::copy(copied->second->header.begin(),copied->second->header.end(),result.begin()+header);
+            const auto& name=names_.at(s.number); std::copy(name.begin(),name.end(),result.begin()+header);
+            if(s.channels==1) std::copy(copied->second->slice.begin(),copied->second->slice.end(),result.begin()+0x1b4200+s.number*2048);
+        }
         if(added!=imports_.end()) {
-            bool original=!removed_.count(s.number) && std::any_of(baseSamples_.begin(),baseSamples_.end(),[&](const auto& old){return old.number==s.number;});
+            bool original=copied!=copies_.end() || (!removed_.count(s.number) && std::any_of(baseSamples_.begin(),baseSamples_.end(),[&](const auto& old){return old.number==s.number;}));
             if(!original) std::fill(result.begin()+header,result.begin()+header+(s.channels==1?40:44),0);
             const auto& value=names_.at(s.number); std::copy(value.begin(),value.end(),result.begin()+header);
             int meta=s.channels==1?16:24;
@@ -390,7 +448,10 @@ std::vector<std::uint8_t> Document::serialize() const {
             auto length=16+std::size_t(s.frames)*2;
             auto padding=s.frames%2?2:4;
             if(start+length+padding>maxAudioBytes) throw std::runtime_error("Spazio ESX insufficiente per l'audio e le intestazioni del WAV.");
-            if(added==imports_.end()) {
+            if(added==imports_.end() && copied!=copies_.end()) {
+                const auto& block=copied->second->blocks[ch]; result.insert(result.end(),block.begin(),block.end());
+                result[audioBase+start+12]=s.number%256;
+            } else if(added==imports_.end()) {
                 auto a=s.pcmOffset[ch]-16;
                 if(r.u32(a)!=0x80007fff || bytes_[a+12]!=(s.number%256) || bytes_[a+13]!=(s.channels==1?0:ch+1))
                     throw std::runtime_error("Intestazione di un blocco audio ESX non riconosciuta.");
@@ -424,6 +485,11 @@ std::int16_t Document::amplitude(const Sample& s, std::size_t frame, int channel
     if (frame>=s.frames || channel<0 || channel>=s.channels) throw std::out_of_range("Frame audio fuori intervallo.");
     auto added=imports_.find(s.number);
     if(added!=imports_.end()) return added->second->pcm.at(frame*s.channels+channel);
+    auto copied=copies_.find(s.number);
+    if(copied!=copies_.end()) {
+        Reader r{copied->second->blocks[channel]}; auto value=r.u16(16+frame*2);
+        return static_cast<std::int16_t>(value<=32767?int(value):int(value)-65536);
+    }
     Reader r{bytes_}; auto value=r.u16(s.pcmOffset[channel]+frame*2);
     return static_cast<std::int16_t>(value<=32767 ? int(value) : int(value)-65536);
 }

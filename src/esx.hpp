@@ -43,6 +43,13 @@ struct DeletionPreview {
     std::vector<int> patterns; // Unique affected pattern slots, not part count.
     std::size_t audioBytes = 0, storageBytes = 0;
 };
+struct TransferPreview {
+    int source = 0, destination = 0;
+    bool move = false;
+    std::size_t audioBytesBefore = 0, audioBytesAfter = 0, storageBytesAfter = 0;
+    std::vector<int> sourcePatterns, destinationPatterns;
+    std::size_t assignmentsToUpdate = 0;
+};
 class Document {
 public:
     static Document load(const std::filesystem::path& path);
@@ -61,7 +68,7 @@ public:
     bool undo();
     bool redo();
     bool isModified() const;
-    void markSaved() { savedNames_ = names_; savedImports_ = imports_; savedRemoved_ = removed_; }
+    void markSaved();
     std::vector<int> freeSlots(int channels) const;
     int assignmentCount(int sampleNumber) const;
     int importWav(WavAudio audio, const std::string& name, int sampleNumber = -1);
@@ -70,20 +77,35 @@ public:
     DeletionPreview previewDeletion(const std::vector<int>& sampleNumbers) const;
     // Assigned slots require explicit consent; pattern references are retained.
     bool deleteSamples(const std::vector<int>& sampleNumbers, bool allowAssigned = false);
+    TransferPreview previewTransfer(int source, int destination, bool move) const;
+    // Both operations target an empty slot in the same mono/stereo bank.
+    // Moves remap every source reference. Existing empty-target references
+    // require explicit consent because they will start using the new sound.
+    bool transferSample(int source, int destination, bool move, bool allowAssignedDestination = false);
     std::vector<std::uint8_t> serialize() const;
     // Writes an atomically replaced, verified copy. Never overwrites the file
     // used to load this document. The caller marks the save point on success.
     void saveCopy(const std::filesystem::path& destination, bool overwriteCopy = false) const;
 private:
     using NameBytes = std::array<std::uint8_t, 8>;
+    struct StoredSample {
+        Sample metadata;
+        std::vector<std::uint8_t> header, slice;
+        std::array<std::vector<std::uint8_t>, 2> blocks;
+    };
     struct Edit {
         int number;
         std::optional<NameBytes> before, after;
         std::shared_ptr<const WavAudio> beforeAudio, afterAudio;
         bool beforeRemoved = false, afterRemoved = false;
+        std::shared_ptr<const StoredSample> beforeCopy, afterCopy;
     };
+    struct AssignmentEdit { std::size_t offset; std::uint16_t before, after; };
+    struct HistoryEntry { std::vector<Edit> samples; std::vector<AssignmentEdit> assignments; };
     void applyName(int number, const NameBytes& value);
     void rebuildSamples();
+    void rebuildPatterns();
+    void applyAssignments(const std::vector<AssignmentEdit>& changes, bool forward);
     void applyEdit(const Edit& change, bool forward);
     std::vector<std::uint8_t> bytes_;
     std::map<int,NameBytes> names_, savedNames_;
@@ -91,7 +113,10 @@ private:
     std::map<int,std::shared_ptr<const WavAudio>> imports_, savedImports_;
     // Deleted original slots stay distinct from audio newly imported there.
     std::set<int> removed_, savedRemoved_;
-    std::vector<std::vector<Edit>> history_;
+    std::map<int,std::shared_ptr<const StoredSample>> copies_, savedCopies_;
+    std::map<std::size_t,std::uint16_t> assignmentOverrides_, savedAssignments_;
+    std::shared_ptr<const std::vector<std::uint8_t>> savedBytes_;
+    std::vector<HistoryEntry> history_;
     std::size_t historyPosition_ = 0;
     std::filesystem::path origin_;
     std::vector<Sample> samples_;

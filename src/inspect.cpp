@@ -5,9 +5,18 @@
 #include <sstream>
 #include <stdexcept>
 
+static int hardwareSlot(const std::string& value) {
+    bool stereo=value.size()==4 && value.back()=='S';
+    auto digits=stereo?value.substr(0,3):value;
+    if(digits.size()!=3 || digits.find_first_not_of("0123456789")!=std::string::npos)
+        throw std::runtime_error("Slot non valido: usa 000-255 oppure 000S-127S.");
+    auto n=std::stoi(digits);
+    if(n>(stereo?127:255)) throw std::runtime_error("Slot fuori dal banco mono o stereo.");
+    return n+(stereo?256:0);
+}
 static int inspectMain(int argc, char** argv) {
     try {
-        if (argc<2) { std::cerr << "Usage: esx-inspect file.esx [--wav SLOT output.wav | --save-copy output.esx | --rename SLOT NAME output.esx | --import input.wav SLOT NAME output.esx | --replace input.wav SLOT output.esx | --delete-preview SLOT[,SLOT...] | --delete SLOT[,SLOT...] output.esx [--allow-assigned]]\n"; return 2; }
+        if (argc<2) { std::cerr << "Usage: esx-inspect file.esx [--wav SLOT output.wav | --save-copy output.esx | --rename SLOT NAME output.esx | --import input.wav SLOT NAME output.esx | --replace input.wav SLOT output.esx | --delete-preview SLOT[,SLOT...] | --delete SLOT[,SLOT...] output.esx [--allow-assigned] | --copy-preview SOURCE DEST | --move-preview SOURCE DEST | --copy SOURCE DEST output.esx [--allow-assigned-target] | --move SOURCE DEST output.esx [--allow-assigned-target]]\n"; return 2; }
         auto path=std::filesystem::u8path(argv[1]);
         auto doc=esx::Document::load(path);
         std::size_t mono=0,stereo=0;
@@ -16,6 +25,28 @@ static int inspectMain(int argc, char** argv) {
                   << " audio_bytes=" << doc.audioBytes() << " pattern_slots=" << doc.patterns().size()
                   << " song_slots=" << doc.songs().size() << '\n';
         for (const auto& w:doc.warnings()) std::cerr << "warning: " << w << '\n';
+        if(argc>=3) {
+            std::string action=argv[2];
+            bool previewOnly=action=="--copy-preview" || action=="--move-preview";
+            bool transfer=action=="--copy" || action=="--move";
+            if(previewOnly || transfer) {
+                if((previewOnly && argc!=5) || (transfer && argc!=6 && !(argc==7 && std::string(argv[6])=="--allow-assigned-target")))
+                    throw std::runtime_error("Usa --copy/--move ORIGINE DESTINAZIONE copia.esx [--allow-assigned-target], oppure --copy-preview/--move-preview ORIGINE DESTINAZIONE.");
+                auto source=hardwareSlot(argv[3]),destination=hardwareSlot(argv[4]);
+                bool move=action=="--move" || action=="--move-preview";
+                auto p=doc.previewTransfer(source,destination,move);
+                std::cout << "transfer=" << (move?"move":"copy") << " source=" << argv[3] << " destination=" << argv[4]
+                          << " audio_before=" << p.audioBytesBefore << " audio_after=" << p.audioBytesAfter
+                          << " source_patterns=" << p.sourcePatterns.size() << " destination_patterns=" << p.destinationPatterns.size()
+                          << " assignments_to_update=" << p.assignmentsToUpdate << '\n';
+                if(transfer) {
+                    doc.transferSample(source,destination,move,argc==7);
+                    doc.saveCopy(std::filesystem::u8path(argv[5]));
+                    std::cout << "transferred=1\n";
+                }
+                return 0;
+            }
+        }
         if((argc==4 && std::string(argv[2])=="--delete-preview") ||
            ((argc==5 || (argc==6 && std::string(argv[5])=="--allow-assigned")) && std::string(argv[2])=="--delete")) {
             std::string input=argv[3],slot;
@@ -86,7 +117,7 @@ static int inspectMain(int argc, char** argv) {
             }
             throw std::runtime_error("Slot campione non trovato.");
         }
-        if(argc!=2) throw std::runtime_error("Argomenti non validi: usa --wav, --save-copy, --rename, --import, --replace, --delete-preview oppure --delete.");
+        if(argc!=2) throw std::runtime_error("Argomenti non validi: usa --wav, --save-copy, --rename, --import, --replace, --delete, --copy oppure --move (anche con -preview).");
         for (const auto& s:doc.samples())
             std::cout << s.slot() << '\t' << s.name << '\t' << s.rate << '\t' << s.frames << '\t'
                       << s.seconds() << '\t' << s.patterns.size() << '\n';

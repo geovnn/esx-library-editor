@@ -13,6 +13,8 @@ Il collaudo sulla ESX-1 è rimandato su richiesta dell'utente: non è disponibil
 
 - [ ] Verificare sulla ESX-1 le copie 0.5 con eliminazione mono/stereo, riferimenti a slot vuoti e reimportazione negli slot liberati.
 
+- [ ] Verificare sulla ESX-1 le librerie 0.6 con copia e spostamento mono/stereo, inclusi loop/stretch/slice, nuovo slot e assegnazioni dei pattern.
+
 I confronti binari e i test audio eseguiti sul computer non costituiscono un collaudo hardware. Fino alla prova fisica, la compatibilità delle librerie modificate resta verificata soltanto tramite file e software.
 
 ## Sviluppo
@@ -26,7 +28,8 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] 0.4: verifica indipendente sul file reale di sostituzione mono e stereo, preservazione degli altri campioni e dei dati non audio, export e risalvataggio.
 - [x] 0.4: collaudo macOS dalla UI di confronto, ascolto attuale/nuovo e stop, Annulla, Sostituisci mono/stereo, rifiuto mono/stereo incompatibili, annulla/ripristina, salvataggio, riapertura ed export; verifica binaria indipendente dei file prodotti.
 - [x] 0.5: eliminazione singola/multipla mono/stereo con anteprima, conferma delle assegnazioni, slot stabili, annulla/ripristina per batch e salvataggio su copia; 69 nuovi controlli e collaudo UI macOS completati.
-- [ ] Copia/spostamento con aggiornamento dei riferimenti nei pattern.
+- [x] 0.6: copia/spostamento singoli verso slot liberi mono/stereo, conservazione integrale dei metadati, anteprima, consenso delle destinazioni assegnate, rimappatura dei riferimenti e cronologia atomica; 79 nuovi controlli, confronto binario e collaudo UI macOS completati.
+- [ ] Copia/spostamento multipli e scambio fra slot occupati.
 - [ ] Interpretazione dei valori Stretch step ancora sconosciuti.
 - [x] Build e test automatici Kali Linux ARM64: 246 controlli e sei verificatori indipendenti passati sulla revisione finale; corretto il crash di avvio Unicode su wxGTK e verificata la regressione in locale C.
 - [ ] Collaudo interattivo UI/audio Linux.
@@ -78,3 +81,9 @@ Lo smoke Windows verifica soltanto che il processo resti attivo per cinque secon
 Il 10 dicembre 2026 il minimo della finestra principale è stato ridotto da 1080 × 820 a 760 × 520 unità logiche. Aggiunti scorrimento indipendente dei dettagli, ricerca/filtro e selezione disposti in verticale nelle liste strette, testi ellittici e modalità compatta senza intestazione decorativa nelle finestre basse. Il layout ampio viene ripristinato ingrandendo la finestra.
 
 Compilazione macOS e verifica interattiva locale completate con la libreria reale da 200 campioni: finestra ridotta tramite il comando macOS Top Left, sette righe visibili nell’elenco, barra dei dettagli da inizio a fine con Rinomina/Sostituisci raggiungibili, ricerca BD-19 con un risultato, apertura e annullamento della rinomina, schede Pattern e Song, ingrandimento con ritorno di intestazione e filtri affiancati. La libreria non è stata modificata. Le prove multipiattaforma sono sospese su richiesta dell’utente.
+
+## Collaudo 0.6
+
+Completato il 10 dicembre 2026 sul Mac. Cinque suite, 325 controlli (79 nuovi), sette verificatori indipendenti e otto casi di copia/spostamento sul file reale. Metadati raw, parametri, slice, flag, padding e PCM sono conservati. Nel caso mono 000 → 198 lo spostamento aggiorna 675 assegnazioni in 134 pattern; la copia mantiene i riferimenti su 000. Verificati anche destinazioni già assegnate, errori atomici, spazio insufficiente per padding/intestazioni, copie di campioni importati o sostituiti, catene di spostamenti, cronologia mista e stato pulito quando i byte tornano identici al salvataggio.
+
+Nella UI verificati anteprima e Annulla, applicazione di copia/spostamento mono e stereo, consenso obbligatorio per destinazioni assegnate, annulla/ripristina, salvataggi su copie e riapertura del risultato mono. Quattro file UI verificati indipendentemente: 200 sopravvissuti nella copia mono, 199 nello spostamento mono; 201 nella copia stereo e 200 nello spostamento stereo. Stereo DEMO-ST: 48000 Hz, 96000 frame e canali invariati. Il file originale dell’utente è invariato. Le prove nelle VM restano sospese su richiesta dell’utente; il collaudo hardware resta rimandato.
