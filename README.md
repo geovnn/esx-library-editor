@@ -41,6 +41,8 @@ Il numero nella colonna Pattern indica le assegnazioni dei campioni nei 256 slot
 
 ## Finestra compatta
 
+All’avvio la finestra viene dimensionata e posizionata nell’area utile del monitor, tenendo conto di barra menu e Dock. Un controllo dopo la visualizzazione mantiene l’intero riquadro sullo schermo, con un margine di sicurezza; i successivi spostamenti manuali restano liberi. Su schermi più piccoli anche il limite minimo si adatta allo spazio disponibile.
+
 La finestra principale può essere ridotta fino a 760 × 520 unità logiche, rispetto al precedente minimo di 1080 × 820. Nelle finestre basse l’intestazione decorativa viene nascosta e i margini ridotti; con più spazio ricompare automaticamente. Ricerca e filtro si dispongono in verticale quando la lista è stretta. I dettagli del campione scorrono separatamente, per raggiungere proprietà, rinomina e sostituzione anche con poca altezza. Il nome del file e i riepiloghi lunghi usano i puntini di sospensione.
 
 Verifica locale macOS completata con la libreria reale: riduzione al minimo, scorrimento dei dettagli fino agli ultimi comandi, ricerca BD-19, apertura e annullamento della rinomina, schede Pattern/Song e ritorno al layout ampio. Nessuna nuova prova nelle VM è stata eseguita per questa modifica.

@@ -6,6 +6,7 @@
 #include <wx/cmdline.h>
 #include <wx/dcbuffer.h>
 #include <wx/dnd.h>
+#include <wx/display.h>
 #include <wx/ffile.h>
 #include <wx/filename.h>
 #include <wx/notebook.h>
@@ -150,7 +151,7 @@ class Editor final : public wxFrame {
     bool fileDialogPending_=false;
     bool closing_=false;
 public:
-    Editor():wxFrame(nullptr,wxID_ANY,"Open Electribe",wxDefaultPosition,wxSize(1380,900)),timer_(this) {
+    Editor():wxFrame(nullptr,wxID_ANY,"Open Electribe",wxDefaultPosition,wxDefaultSize),timer_(this) {
         SetMinSize(FromDIP(wxSize(760,520)));
         auto* menu=new wxMenuBar;
         auto* file=new wxMenu;
@@ -249,7 +250,10 @@ public:
             event.Skip();
         });
         CreateStatusBar(); SetStatusText("Apri un file .esx per esplorare i campioni. Puoi anche trascinarlo nella finestra.");
-        SetDropTarget(new DropTarget(this)); Centre();
+        SetDropTarget(new DropTarget(this)); fitStartupWindow(true);
+        // Native window placement can be adjusted when the frame is shown.
+        // Check once after Show(), without interfering with later user moves.
+        CallAfter([this]{if(!IsBeingDeleted()) fitStartupWindow(false);});
     }
     void load(const wxString& path) {
         CallAfter([this,path]{
@@ -258,6 +262,26 @@ public:
         });
     }
 private:
+    void fitStartupWindow(bool center) {
+        if(!wxDisplay::GetCount()) return;
+        int display=center?wxDisplay::GetFromPoint(wxGetMousePosition()):wxDisplay::GetFromWindow(this);
+        if(display==wxNOT_FOUND) display=0;
+        auto area=wxDisplay(static_cast<unsigned>(display)).GetClientArea();
+        if(area.width<=0 || area.height<=0) return;
+        // Coordinates are in the same logical units as the native frame,
+        // including monitors placed above or to the left of the main screen.
+        int margin=std::min(FromDIP(16),std::max(0,(std::min(area.width,area.height)-1)/2));
+        area.Deflate(margin);
+        auto preferred=center?FromDIP(wxSize(1380,900)):GetSize();
+        wxSize size(std::min(preferred.x,area.width),std::min(preferred.y,area.height));
+        auto minimum=FromDIP(wxSize(760,520));
+        SetMinSize(wxSize(std::min(minimum.x,area.width),std::min(minimum.y,area.height)));
+        auto position=center?wxPoint(area.x+(area.width-size.x)/2,area.y+(area.height-size.y)/2):GetPosition();
+        position.x=std::clamp(position.x,area.x,area.x+area.width-size.x);
+        position.y=std::clamp(position.y,area.y,area.y+area.height-size.y);
+        if(GetPosition()!=position || GetSize()!=size)
+            SetSize(position.x,position.y,size.x,size.y,wxSIZE_ALLOW_MINUS_ONE);
+    }
     bool loadNow(const wxString& path) {
         try {
             auto next=std::make_unique<esx::Document>(esx::Document::load(pathOf(path)));
