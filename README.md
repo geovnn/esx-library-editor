@@ -27,7 +27,7 @@ Editor C++ con interfaccia nativa wxWidgets per librerie Korg ESX-1.
 
 Per aprire e salvare una libreria usare il menu File oppure Cmd/Ctrl+O e Cmd/Ctrl+S. I pulsanti Apri e Salva copia sono stati rimossi dalla barra superiore; resta disponibile anche il trascinamento del file ESX.
 
-La barra inferiore mostra i conteggi mono/stereo a sinistra e la versione a destra. Il nome della libreria e l’indicatore delle modifiche pendenti restano nel titolo della finestra. Passando il puntatore sulla barra si leggono i testi completi e l’ultimo messaggio dell’operazione.
+La barra inferiore mostra i conteggi mono/stereo a sinistra, l’indicatore della memoria centrato rispetto alla finestra e la versione a destra. La memoria comprende barra e durata usata/disponibile in secondi mono equivalenti; nelle finestre strette etichetta e testo si abbreviano. Il nome della libreria e l’indicatore delle modifiche pendenti restano nel titolo della finestra. Passando il puntatore sulla barra si leggono i testi completi e l’ultimo messaggio dell’operazione.
 
 Su macOS il titolo mostra il nome e l’icona nativa del file: la freccia accanto al titolo apre il pannello AppKit con nome, tag Finder e posizione, come in TextEdit. Cmd+clic sul titolo apre il menu del percorso. «File → Rinomina libreria…» e «File → Sposta libreria…» danno accesso alle rispettive operazioni. Il nome deve mantenere l’estensione .esx; una destinazione esistente non viene sostituita da uno spostamento.
 

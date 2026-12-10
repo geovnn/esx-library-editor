@@ -145,7 +145,8 @@ class Editor final : public wxFrame {
     wxDataViewListCtrl *list_{},*patterns_{},*songs_{};
     wxSearchCtrl* search_{};
     wxChoice* filter_{};
-    wxStaticText *count_{},*sampleTitle_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryText_{};
+    wxStaticText *count_{},*sampleTitle_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryLabel_{},*memoryText_{};
+    wxPanel* memoryPanel_{};
     wxTextCtrl *name_{},*start_{},*end_{},*loop_{},*stretch_{},*level_{};
     wxButton *play_{},*export_{},*rename_{},*import_{},*replace_{},*delete_{},*copy_{},*move_{};
     wxGauge* memory_{};
@@ -234,35 +235,38 @@ public:
         titles->Add(label(header,"Librerie e campioni per Korg ESX-1",0,false,true)); hs->Add(titles,1,wxALIGN_CENTER_VERTICAL);
         header->SetSizer(hs); box->Add(header,0,wxEXPAND|wxALL,20);
         tabs_=new wxNotebook(root,wxID_ANY); makeSamples(); makePatterns(); makeSongs();
-        auto* tabsItem=box->Add(tabs_,1,wxEXPAND|wxLEFT|wxRIGHT,20);
-        auto* footer=new wxPanel(root); auto* fs=new wxBoxSizer(wxHORIZONTAL);
-        fs->Add(label(footer,"Memoria campioni",10),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,10);
-        memory_=new wxGauge(footer,wxID_ANY,100,wxDefaultPosition,wxSize(140,10)); fs->Add(memory_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,10);
-        memoryText_=label(footer,wxString::FromUTF8("—"),10,false,true,wxST_ELLIPSIZE_END);
-        memoryText_->SetMinSize(wxSize(0,-1)); fs->Add(memoryText_,1,wxALIGN_CENTER_VERTICAL);
-        auto* branding=label(footer,wxString::FromUTF8("C++ · wxWidgets · salvataggio su copia"),10,false,true);
-        fs->Add(branding,0,wxALIGN_CENTER_VERTICAL|wxLEFT,10);
-        footer->SetSizer(fs); auto* footerItem=box->Add(footer,0,wxEXPAND|wxALL,20);
-        root->Bind(wxEVT_SIZE,[root,header,branding,tabsItem,footerItem](wxSizeEvent& event){
+        auto* tabsItem=box->Add(tabs_,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20);
+        root->Bind(wxEVT_SIZE,[root,header,tabsItem](wxSizeEvent& event){
             // The title bar already identifies the app and document. Reclaim
             // the decorative header's space when the window is short.
             const bool compact=event.GetSize().y<root->FromDIP(700);
             bool changed=header->Show(!compact);
-            changed=branding->Show(event.GetSize().x>=root->FromDIP(1040)) || changed;
             const int border=compact?12:20;
             if(tabsItem->GetBorder()!=border) {
-                tabsItem->SetBorder(border); footerItem->SetBorder(border);
+                tabsItem->SetBorder(border);
                 changed=true;
             }
             if(changed) root->Layout();
             event.Skip();
         });
-        auto* documentBar=CreateStatusBar(2,wxSTB_DEFAULT_STYLE & ~wxSTB_SHOW_TIPS);
+        auto* documentBar=CreateStatusBar(3,wxSTB_DEFAULT_STYLE & ~wxSTB_SHOW_TIPS);
         // These fields contain persistent document information, not menu help.
         SetStatusBarPane(-1);
-        const int widths[]={-1,FromDIP(150)}; documentBar->SetStatusWidths(2,widths);
         documentBar->SetStatusText("Apri o trascina una libreria .esx",0);
-        documentBar->SetStatusText(wxString::FromUTF8("0.6 · EDITOR LIBRERIE"),1);
+        documentBar->SetStatusText(wxString::FromUTF8("0.6 · EDITOR LIBRERIE"),2);
+        memoryPanel_=new wxPanel(documentBar);
+        memoryPanel_->SetBackgroundColour(documentBar->GetBackgroundColour());
+        auto* ms=new wxBoxSizer(wxHORIZONTAL);
+        memoryLabel_=label(memoryPanel_,"Memoria campioni",10);
+        ms->Add(memoryLabel_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,10);
+        memory_=new wxGauge(memoryPanel_,wxID_ANY,100,wxDefaultPosition,FromDIP(wxSize(140,10)));
+        ms->Add(memory_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,10);
+        memoryText_=label(memoryPanel_,wxString::FromUTF8("—"),10,false,true,wxST_ELLIPSIZE_END);
+        memoryText_->SetMinSize(wxSize(0,-1)); ms->Add(memoryText_,1,wxALIGN_CENTER_VERTICAL);
+        memoryPanel_->SetSizer(ms);
+        documentBar->SetMinHeight(FromDIP(30));
+        documentBar->Bind(wxEVT_SIZE,[this](wxSizeEvent& event){layoutMemoryFooter();event.Skip();});
+        layoutMemoryFooter();
         showActivity("Apri un file .esx dal menu File o trascinalo nella finestra.");
         SetDropTarget(new DropTarget(this)); fitStartupWindow(true);
         // Native window placement can be adjusted when the frame is shown.
@@ -321,8 +325,7 @@ private:
         for(const auto& s:doc_->samples()) (s.channels==1?mono:stereo)++;
         GetStatusBar()->SetStatusText(wxString::Format(wxS("%zu campioni · %zu mono · %zu stereo"),doc_->samples().size(),mono,stereo),0);
         memory_->SetValue(int(std::round(doc_->audioBytes()*100./esx::maxAudioBytes)));
-        memoryText_->SetLabel(number(doc_->audioBytes()/88200.,1)+" / 285,3 s mono equivalenti");
-        memoryText_->GetParent()->Layout(); fillPatterns(); populate(false);
+        layoutMemoryFooter(); fillPatterns(); populate(false);
         if(selectedNumber>=0) selectNumbers({selectedNumber});
     }
     void undoEdit(bool redo) {
@@ -581,9 +584,36 @@ private:
             } catch(const std::exception& e) {wxMessageBox(wxString::FromUTF8(e.what()),move?"Spostamento non riuscito":"Copia non riuscita",wxOK|wxICON_ERROR,this);}
         });
     }
+    void layoutMemoryFooter() {
+        auto* bar=GetStatusBar();
+        const int width=bar->GetClientSize().x;
+        if(!memoryPanel_ || width<=0) return;
+        const bool compact=width<FromDIP(1100);
+        memoryLabel_->Show(!compact);
+        memory_->SetMinSize(FromDIP(wxSize(compact?90:140,10)));
+        memoryText_->SetLabel(doc_?number(doc_->audioBytes()/88200.,1)+
+            (compact?" / 285,3 s":" / 285,3 s mono equivalenti"):wxString::FromUTF8("—"));
+        auto wanted=memoryPanel_->GetSizer()->CalcMin();
+        // The text has a zero minimum for ellipsizing, so include its natural
+        // width explicitly when calculating the centred group's width.
+        int groupWidth=std::min(wanted.x+memoryText_->GetTextExtent(memoryText_->GetLabel()).x+FromDIP(4),
+            std::max(1,width-FromDIP(340)));
+        const int widths[]={(width-groupWidth)/2,-1,FromDIP(150)};
+        bar->SetStatusWidths(3,widths);
+        wxRect field;
+        if(bar->GetFieldRect(1,field)) {
+            // Centre the whole memory group on the window, independently of
+            // the different lengths of counts at left and version at right.
+            memoryPanel_->SetSize((width-groupWidth)/2,field.y,groupWidth,field.height);
+            memoryPanel_->Layout();
+        }
+    }
     void refreshFooterTooltip() {
         auto* bar=GetStatusBar();
-        bar->SetToolTip(bar->GetStatusText(0)+"\n"+bar->GetStatusText(1)+"\n\n"+activity_);
+        auto memory=doc_?"Memoria campioni: "+number(doc_->audioBytes()/88200.,1)+" / 285,3 s mono equivalenti":"Memoria campioni";
+        auto tip=bar->GetStatusText(0)+"\n"+memory+"\n"+bar->GetStatusText(2)+"\n\n"+activity_;
+        bar->SetToolTip(tip); memoryPanel_->SetToolTip(tip);
+        memoryLabel_->SetToolTip(tip); memory_->SetToolTip(tip); memoryText_->SetToolTip(tip);
     }
     void showActivity(const wxString& message) {
         activity_=message; refreshFooterTooltip();
