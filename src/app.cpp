@@ -243,6 +243,8 @@ public:
             event.Skip();
         });
         auto* documentBar=CreateStatusBar(2,wxSTB_DEFAULT_STYLE & ~wxSTB_SHOW_TIPS);
+        // These fields contain persistent document information, not menu help.
+        SetStatusBarPane(-1);
         const int widths[]={-1,FromDIP(150)}; documentBar->SetStatusWidths(2,widths);
         documentBar->SetStatusText("Apri o trascina una libreria .esx",0);
         documentBar->SetStatusText(wxString::FromUTF8("0.6 · EDITOR LIBRERIE"),1);
@@ -285,7 +287,6 @@ private:
             stop(); cleanup();
             doc_=std::move(next); source_=path; savedPath_.clear(); selected_.reset();
             search_->ChangeValue(""); filter_->SetSelection(0);
-            auto filename=wxFileName(path).GetFullName(); SetTitle(wxString::FromUTF8("Open Electribe — ")+filename);
             fillSongs(); refreshLibrary();
             import_->Enable(); updateDocumentState();
             showActivity(wxString::Format(wxS("Libreria caricata · %zu campioni · Audio completo, senza gli effetti del pattern."),doc_->samples().size()));
@@ -574,9 +575,18 @@ private:
     }
     void updateDocumentState() {
         if(!doc_) return;
-        auto filename=wxFileName(savedPath_.empty()?source_:savedPath_).GetFullName();
+        wxFileName file(savedPath_.empty()?source_:savedPath_);
         bool dirty=doc_->isModified();
-        SetTitle((dirty?"* ":"")+wxString::FromUTF8("Open Electribe — ")+filename);
+#ifdef __WXMAC__
+        // Associate the real file with the native title bar: AppKit provides
+        // its proxy icon and document-path menu. Keep copy-only saving in File.
+        file.MakeAbsolute();
+        SetRepresentedFilename(file.GetFullPath());
+        SetTitle(file.GetFullName());
+        OSXSetModified(dirty);
+#else
+        SetTitle((dirty?"* ":"")+wxString::FromUTF8("Open Electribe — ")+file.GetFullName());
+#endif
         refreshFooterTooltip();
     }
     void confirmAbandon(std::function<void(bool)> done) {

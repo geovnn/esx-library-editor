@@ -29,6 +29,8 @@ Per aprire e salvare una libreria usare il menu File oppure Cmd/Ctrl+O e Cmd/Ctr
 
 La barra inferiore mostra i conteggi mono/stereo a sinistra e la versione a destra. Il nome della libreria e l’indicatore delle modifiche pendenti restano nel titolo della finestra. Passando il puntatore sulla barra si leggono i testi completi e l’ultimo messaggio dell’operazione.
 
+Su macOS il titolo mostra il nome e l’icona nativa del file: Cmd+clic sul titolo apre il menu del percorso. Le modifiche sono indicate dal punto nel pulsante di chiusura e dall’icona attenuata; annulla/ripristina e salvataggio ne aggiornano lo stato. Dopo «Salva copia» il titolo e il percorso rappresentano la copia salvata. Su Windows e Linux resta il titolo «Open Electribe — nome.esx» con asterisco per le modifiche pendenti. Il pannello di rinomina/tag/posizione in stile TextEdit non è ancora implementato; apertura e salvataggio restano nel menu File.
+
 Per rinominare: selezionare un campione e premere «Rinomina campione…», oppure attivare la riga con un doppio clic o usare F2. «Salva copia ESX…» (Cmd/Ctrl+S) apre il dialogo di destinazione; una copia precedente può essere sostituita soltanto dopo la conferma nel dialogo. Il salvataggio conserva la cronologia annulla/ripristina.
 
 Per importare: aprire una libreria ESX, premere «Importa WAV…» (Cmd/Ctrl+I), scegliere il WAV, il nome e uno slot libero. Lo slot mono usa numeri 000–255; quello stereo 000S–127S. I riferimenti dei pattern non vengono riscritti: se un pattern era già assegnato a uno slot vuoto, userà il campione appena importato in quello slot.
