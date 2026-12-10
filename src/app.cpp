@@ -18,6 +18,7 @@
 #include <wx/stopwatch.h>
 #include <wx/textdlg.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <set>
@@ -26,6 +27,7 @@ namespace {
 // Keep source text independent of the process locale: UTF-8 conversions for
 // visible literals and wxS for printf formats. wxGTK startup is tested in C locale.
 enum { idExportWav=wxID_HIGHEST+1, idRenameSample, idImportWav, idReplaceWav, idDeleteSamples, idCopySample, idMoveSample, idRenameLibrary, idMoveLibrary };
+constexpr const char* sampleFilters[]={"Tutti i campioni","Mono","Stereo","Senza assegnazioni"};
 wxString text(const std::string& s) { return wxString::From8BitData(s.data(),s.size()); }
 wxString number(double value,int decimals=2) {
     auto s=wxString::Format(wxS("%.*f"),decimals,value); s.Replace(".",","); return s;
@@ -145,7 +147,7 @@ class Editor final : public wxFrame {
     wxDataViewListCtrl *list_{},*patterns_{},*songs_{};
     wxSearchCtrl* search_{};
     wxChoice* filter_{};
-    wxStaticText *count_{},*sampleTitle_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryLabel_{},*memoryText_{};
+    wxStaticText *sampleTitle_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryLabel_{},*memoryText_{};
     wxPanel* memoryPanel_{};
     wxTextCtrl *name_{},*start_{},*end_{},*loop_{},*stretch_{},*level_{};
     wxButton *play_{},*export_{},*rename_{},*import_{},*replace_{},*delete_{},*copy_{},*move_{};
@@ -711,8 +713,8 @@ private:
         search_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){populate();});
         search_->Bind(wxEVT_SEARCH_CANCEL,[this](wxCommandEvent&){search_->SetValue("");});
         filters->Add(search_,1,wxRIGHT,10);
-        wxArrayString choices; for(const auto* s:{"Tutti i campioni","Mono","Stereo","Senza assegnazioni"}) choices.Add(wxString::FromUTF8(s));
-        filter_=new wxChoice(browser,wxID_ANY,wxDefaultPosition,wxSize(180,-1),choices); filter_->SetSelection(0);
+        wxArrayString choices; for(const auto* s:sampleFilters) choices.Add(wxString::FromUTF8(s)+" (0)");
+        filter_=new wxChoice(browser,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(215,-1)),choices); filter_->SetSelection(0);
         filter_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){populate();}); filters->Add(filter_);
         bs->Add(filters,0,wxEXPAND|wxBOTTOM,12);
         list_=new wxDataViewListCtrl(browser,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_ROW_LINES|wxDV_MULTIPLE|wxBORDER_THEME);
@@ -724,15 +726,12 @@ private:
         list_->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED,[this](wxDataViewEvent&){renameSample();});
         bs->Add(list_,1,wxEXPAND);
         auto* selectionBar=new wxBoxSizer(wxHORIZONTAL);
-        count_=label(browser,"Nessun campione",10,false,true,wxST_ELLIPSIZE_END);
-        count_->SetMinSize(wxSize(0,-1)); selectionBar->Add(count_,1,wxALIGN_CENTER_VERTICAL);
+        selectionBar->AddStretchSpacer();
         auto* selectVisible=new wxButton(browser,wxID_ANY,"Seleziona visibili");
         selectVisible->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){if(!fileDialogPending_ && !closing_) {list_->SelectAll(); updateSelection();}});
-        selectionBar->Add(selectVisible,0,wxLEFT,8); bs->Add(selectionBar,0,wxEXPAND|wxTOP,9);
-        auto* selectionHint=label(browser,"Selezione multipla: Cmd/Ctrl+clic oppure Maiusc+clic",9,false,true,wxST_ELLIPSIZE_END);
-        selectionHint->SetMinSize(wxSize(0,-1)); bs->Add(selectionHint,0,wxEXPAND|wxTOP,5);
+        selectionBar->Add(selectVisible); bs->Add(selectionBar,0,wxEXPAND|wxTOP,9);
         browser->SetSizer(bs);
-        browser->Bind(wxEVT_SIZE,[this,browser,filters,selectionBar,selectVisible](wxSizeEvent& event){
+        browser->Bind(wxEVT_SIZE,[this,browser,filters](wxSizeEvent& event){
             const bool narrow=event.GetSize().x<browser->FromDIP(420);
             const int orientation=narrow?wxVERTICAL:wxHORIZONTAL;
             if(filters->GetOrientation()!=orientation) {
@@ -742,12 +741,6 @@ private:
                 searchItem->SetFlag(narrow?wxEXPAND|wxBOTTOM:wxRIGHT);
                 searchItem->SetBorder(narrow?8:10);
                 filters->GetItem(filter_)->SetFlag(narrow?wxEXPAND:0);
-                selectionBar->SetOrientation(orientation);
-                auto* countItem=selectionBar->GetItem(count_);
-                countItem->SetProportion(narrow?0:1);
-                countItem->SetFlag(narrow?wxEXPAND|wxBOTTOM:wxALIGN_CENTER_VERTICAL);
-                countItem->SetBorder(5);
-                selectionBar->GetItem(selectVisible)->SetFlag(narrow?0:wxLEFT);
                 browser->Layout();
             }
             event.Skip();
@@ -850,18 +843,26 @@ private:
         if(!list_) return;
         auto previous=preserveSelection?selectedNumbers():std::vector<int>{};
         populating_=true; list_->DeleteAllItems(); visible_.clear();
+        std::array<std::size_t,4> counts{};
+        const int mode=filter_->GetSelection();
         if(doc_) {
-            auto query=search_->GetValue().Lower(); int mode=filter_->GetSelection();
+            auto query=search_->GetValue().Lower();
             for(std::size_t i=0;i<doc_->samples().size();++i) {
                 const auto& s=doc_->samples()[i];
                 if(!query.empty() && !text(s.name).Lower().Contains(query) && !text(s.slot()).Lower().Contains(query)) continue;
+                ++counts[0]; ++counts[s.channels==1?1:2];
+                if(s.patterns.empty()) ++counts[3];
                 if((mode==1 && s.channels!=1)||(mode==2 && s.channels!=2)||(mode==3 && !s.patterns.empty())) continue;
                 visible_.push_back(i); wxVector<wxVariant> row;
                 row.push_back(text(s.slot())); row.push_back(text(s.name)); row.push_back(s.channels==1?"Mono":"Stereo");
                 row.push_back(number(s.seconds(),3)+" s"); row.push_back(wxString::Format(wxS("%zu"),s.patterns.size())); list_->AppendItem(row);
             }
         }
-        count_->SetLabel(sampleCount(visible_.size())+(visible_.size()==1?" visualizzato su ":" visualizzati su ")+wxString::Format(wxS("%zu"),doc_?doc_->samples().size():0));
+        for(std::size_t i=0;i<counts.size();++i) {
+            auto title=wxString::FromUTF8(sampleFilters[i])+wxString::Format(wxS(" (%zu)"),counts[i]);
+            if(filter_->GetString(i)!=title) filter_->SetString(i,title);
+        }
+        filter_->SetSelection(mode);
         populating_=false;
         selectNumbers(previous);
     }

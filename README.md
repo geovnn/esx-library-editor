@@ -5,7 +5,7 @@ Editor C++ con interfaccia nativa wxWidgets per librerie Korg ESX-1.
 ## Funzioni disponibili
 
 - Apertura e trascinamento di un file `.esx`, con controlli su firme, dimensioni e indirizzi audio.
-- Elenco dei campioni presenti, ricerca per nome o slot e filtri mono/stereo/senza assegnazioni.
+- Elenco dei campioni presenti, ricerca per nome o slot e filtri mono/stereo/senza assegnazioni. Ogni voce del filtro mostra il numero di risultati fra parentesi, aggiornato anche durante la ricerca; il contatore separato sotto la lista e la guida alla multiselezione sono stati rimossi. Resta disponibile «Seleziona visibili».
 - Forma d'onda dell'audio reale, con entrambi i canali per i campioni stereo.
 - Ascolto ed esportazione del campione completo in WAV PCM 16 bit, alla frequenza memorizzata nel file.
 - Nomi, tempo, lunghezza e assegnazioni dei 256 slot pattern.

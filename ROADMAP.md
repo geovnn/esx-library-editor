@@ -121,3 +121,9 @@ Collaudo locale su copie del file reale: pannello completo, rinomina con spazi e
 Il 10 dicembre 2026 spostato il gruppo Memoria campioni nella barra di stato inferiore, centrato rispetto all’intera finestra fra conteggi e versione. Rimossa la riga separata precedente. Nelle finestre strette il gruppo usa una barra più corta e la durata abbreviata; il tooltip conserva il testo completo in secondi mono equivalenti.
 
 Compilazione e verifica visiva macOS con il file reale completate nei layout ampio e compatto, riducendo la finestra con il comando nativo Top Left. Visibili barra e valore 207,4 / 285,3 s, centrati e senza sovrapposizioni ai conteggi o alla versione. Nessuna modifica ai dati ESX; suite core e prove multipiattaforma non ripetute per questa modifica di layout.
+
+## Conteggi nel filtro campioni
+
+Il 10 dicembre 2026 spostato il contatore dei risultati nelle quattro voci del filtro accanto alla ricerca: Tutti i campioni (N), Mono (N), Stereo (N), Senza assegnazioni (N). I numeri rispettano la ricerca corrente e si aggiornano con la libreria, conservando il filtro selezionato. Rimossi contatore separato e guida alla multiselezione sotto l’elenco; conservato Seleziona visibili.
+
+Compilazione e verifica UI macOS completate sulla libreria di prova mono/stereo: conteggi 201/200/1/5 confrontati con la CLI, filtro Stereo con il solo DEMO-ST, ricerca BD-19 con conteggi 1/1/0/0 e passaggio a Mono (1) senza perdere la ricerca. Verificata visivamente la rimozione dei testi. Nessuna modifica ai dati ESX; suite core e prove multipiattaforma non ripetute per questa modifica dell’interfaccia.
