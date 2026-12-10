@@ -33,6 +33,12 @@ Per eliminare: selezionare una o più righe (Cmd/Ctrl+clic o Maiusc+clic) e prem
 
 Il numero nella colonna Pattern indica le assegnazioni dei campioni nei 256 slot, inclusi quelli Init. Non indica quanti pattern li fanno effettivamente suonare: i passi, i mute e gli effetti non vengono ancora simulati.
 
+## Finestra compatta
+
+La finestra principale può essere ridotta fino a 760 × 520 unità logiche, rispetto al precedente minimo di 1080 × 820. Nelle finestre basse l’intestazione decorativa viene nascosta e i margini ridotti; con più spazio ricompare automaticamente. Ricerca e filtro si dispongono in verticale quando la lista è stretta. I dettagli del campione scorrono separatamente, per raggiungere proprietà, rinomina e sostituzione anche con poca altezza. Il nome del file e i riepiloghi lunghi usano i puntini di sospensione.
+
+Verifica locale macOS completata con la libreria reale: riduzione al minimo, scorrimento dei dettagli fino agli ultimi comandi, ricerca BD-19, apertura e annullamento della rinomina, schede Pattern/Song e ritorno al layout ampio. Nessuna nuova prova nelle VM è stata eseguita per questa modifica.
+
 ## Limiti di questa versione
 
 Il file caricato viene aperto in lettura e mantenuto intatto. Una sola rinomina conserva tutti gli altri byte originali; importazione, sostituzione ed eliminazione ricostruiscono i blocchi audio nell’ordine degli slot e aggiornano indirizzi, contatori e fine del file. Il PCM e il padding degli altri campioni, i pattern, le song e le sezioni sconosciute restano invariati. Sono ammessi solo file ESX con blocchi audio contigui e intestazioni riconosciute; un layout diverso viene rifiutato prima di modificare il documento.

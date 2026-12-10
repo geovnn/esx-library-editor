@@ -9,6 +9,7 @@
 #include <wx/ffile.h>
 #include <wx/filename.h>
 #include <wx/notebook.h>
+#include <wx/scrolwin.h>
 #include <wx/srchctrl.h>
 #include <wx/stopwatch.h>
 #include <wx/textdlg.h>
@@ -27,8 +28,8 @@ wxString number(double value,int decimals=2) {
 }
 std::filesystem::path pathOf(const wxString& p) { return std::filesystem::u8path(p.utf8_string()); }
 wxString sampleCount(std::size_t count) {return count==1?"1 campione":wxString::Format(wxS("%zu campioni"),count);}
-wxStaticText* label(wxWindow* p,const wxString& value,int size=0,bool bold=false,bool muted=false) {
-    auto* w=new wxStaticText(p,wxID_ANY,value);
+wxStaticText* label(wxWindow* p,const wxString& value,int size=0,bool bold=false,bool muted=false,long style=0) {
+    auto* w=new wxStaticText(p,wxID_ANY,value,wxDefaultPosition,wxDefaultSize,style);
     auto f=w->GetFont(); if(size) f.SetPointSize(size); if(bold) f.SetWeight(wxFONTWEIGHT_BOLD); w->SetFont(f);
     if(muted) w->SetForegroundColour(wxSystemSettings::GetAppearance().IsDark()?wxColour(162,166,172):wxColour(88,94,103));
     return w;
@@ -150,7 +151,7 @@ class Editor final : public wxFrame {
     bool closing_=false;
 public:
     Editor():wxFrame(nullptr,wxID_ANY,"Open Electribe",wxDefaultPosition,wxSize(1380,900)),timer_(this) {
-        SetMinSize(wxSize(1080,820));
+        SetMinSize(FromDIP(wxSize(760,520)));
         auto* menu=new wxMenuBar;
         auto* file=new wxMenu;
         file->Append(wxID_OPEN,wxString::FromUTF8("Apri…\tCtrl+O"));
@@ -211,22 +212,40 @@ public:
         titles->Add(label(header,"Open Electribe",22,true),0,wxBOTTOM,3);
         titles->Add(label(header,"Librerie e campioni per Korg ESX-1",0,false,true)); hs->Add(titles,1,wxALIGN_CENTER_VERTICAL);
         auto* document=new wxBoxSizer(wxVERTICAL);
-        fileLabel_=label(header,"Nessuna libreria aperta",13,true); document->Add(fileLabel_,0,wxALIGN_RIGHT|wxBOTTOM,4);
-        document->Add(label(header,wxString::FromUTF8("0.5 · EDITOR LIBRERIE"),9,false,true),0,wxALIGN_RIGHT); hs->Add(document,0,wxALIGN_CENTER_VERTICAL);
+        fileLabel_=label(header,"Nessuna libreria aperta",13,true,false,wxST_ELLIPSIZE_MIDDLE|wxALIGN_RIGHT);
+        fileLabel_->SetMinSize(wxSize(0,-1)); document->Add(fileLabel_,0,wxEXPAND|wxBOTTOM,4);
+        document->Add(label(header,wxString::FromUTF8("0.5 · EDITOR LIBRERIE"),9,false,true),0,wxALIGN_RIGHT); hs->Add(document,1,wxALIGN_CENTER_VERTICAL);
         header->SetSizer(hs); box->Add(header,0,wxEXPAND|wxALL,20);
         auto* toolbar=new wxPanel(root); auto* tools=new wxBoxSizer(wxHORIZONTAL);
         auto* open=new wxButton(toolbar,wxID_ANY,wxString::FromUTF8("Apri…")); open->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueFileDialog(FilePurpose::OpenEsx);}); tools->Add(open,0,wxRIGHT,8);
         save_=new wxButton(toolbar,wxID_ANY,wxString::FromUTF8("Salva copia ESX…")); save_->Disable(); save_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueFileDialog(FilePurpose::SaveEsx);}); tools->Add(save_,0,wxRIGHT,8);
-        tools->AddStretchSpacer(); summary_=label(toolbar,"Apri o trascina una libreria .esx",0,false,true); tools->Add(summary_,0,wxALIGN_CENTER_VERTICAL);
-        toolbar->SetSizer(tools); box->Add(toolbar,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20);
+        summary_=label(toolbar,"Apri o trascina una libreria .esx",0,false,true,wxST_ELLIPSIZE_END|wxALIGN_RIGHT);
+        summary_->SetMinSize(wxSize(0,-1)); tools->Add(summary_,1,wxALIGN_CENTER_VERTICAL|wxLEFT,8);
+        toolbar->SetSizer(tools); auto* toolbarItem=box->Add(toolbar,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20);
         tabs_=new wxNotebook(root,wxID_ANY); makeSamples(); makePatterns(); makeSongs();
-        box->Add(tabs_,1,wxEXPAND|wxLEFT|wxRIGHT,20);
+        auto* tabsItem=box->Add(tabs_,1,wxEXPAND|wxLEFT|wxRIGHT,20);
         auto* footer=new wxPanel(root); auto* fs=new wxBoxSizer(wxHORIZONTAL);
         fs->Add(label(footer,"Memoria campioni",10),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,10);
         memory_=new wxGauge(footer,wxID_ANY,100,wxDefaultPosition,wxSize(140,10)); fs->Add(memory_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,10);
-        memoryText_=label(footer,wxString::FromUTF8("—"),10,false,true); fs->Add(memoryText_,0,wxALIGN_CENTER_VERTICAL);
-        fs->AddStretchSpacer(); fs->Add(label(footer,wxString::FromUTF8("C++ · wxWidgets · salvataggio su copia"),10,false,true),0,wxALIGN_CENTER_VERTICAL);
-        footer->SetSizer(fs); box->Add(footer,0,wxEXPAND|wxALL,20);
+        memoryText_=label(footer,wxString::FromUTF8("—"),10,false,true,wxST_ELLIPSIZE_END);
+        memoryText_->SetMinSize(wxSize(0,-1)); fs->Add(memoryText_,1,wxALIGN_CENTER_VERTICAL);
+        auto* branding=label(footer,wxString::FromUTF8("C++ · wxWidgets · salvataggio su copia"),10,false,true);
+        fs->Add(branding,0,wxALIGN_CENTER_VERTICAL|wxLEFT,10);
+        footer->SetSizer(fs); auto* footerItem=box->Add(footer,0,wxEXPAND|wxALL,20);
+        root->Bind(wxEVT_SIZE,[root,header,branding,toolbarItem,tabsItem,footerItem](wxSizeEvent& event){
+            // The title bar already identifies the app and document. Reclaim
+            // the decorative header's space when the window is short.
+            const bool compact=event.GetSize().y<root->FromDIP(700);
+            bool changed=header->Show(!compact);
+            changed=branding->Show(event.GetSize().x>=root->FromDIP(1040)) || changed;
+            const int border=compact?12:20;
+            if(toolbarItem->GetBorder()!=border) {
+                toolbarItem->SetBorder(border); tabsItem->SetBorder(border); footerItem->SetBorder(border);
+                changed=true;
+            }
+            if(changed) root->Layout();
+            event.Skip();
+        });
         CreateStatusBar(); SetStatusText("Apri un file .esx per esplorare i campioni. Puoi anche trascinarlo nella finestra.");
         SetDropTarget(new DropTarget(this)); Centre();
     }
@@ -532,14 +551,39 @@ private:
         list_->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED,[this](wxDataViewEvent&){renameSample();});
         bs->Add(list_,1,wxEXPAND);
         auto* selectionBar=new wxBoxSizer(wxHORIZONTAL);
-        count_=label(browser,"Nessun campione",10,false,true); selectionBar->Add(count_,1,wxALIGN_CENTER_VERTICAL);
+        count_=label(browser,"Nessun campione",10,false,true,wxST_ELLIPSIZE_END);
+        count_->SetMinSize(wxSize(0,-1)); selectionBar->Add(count_,1,wxALIGN_CENTER_VERTICAL);
         auto* selectVisible=new wxButton(browser,wxID_ANY,"Seleziona visibili");
         selectVisible->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){if(!fileDialogPending_ && !closing_) {list_->SelectAll(); updateSelection();}});
         selectionBar->Add(selectVisible,0,wxLEFT,8); bs->Add(selectionBar,0,wxEXPAND|wxTOP,9);
-        bs->Add(label(browser,"Selezione multipla: Cmd/Ctrl+clic oppure Maiusc+clic",9,false,true),0,wxTOP,5);
+        auto* selectionHint=label(browser,"Selezione multipla: Cmd/Ctrl+clic oppure Maiusc+clic",9,false,true,wxST_ELLIPSIZE_END);
+        selectionHint->SetMinSize(wxSize(0,-1)); bs->Add(selectionHint,0,wxEXPAND|wxTOP,5);
         browser->SetSizer(bs);
+        browser->Bind(wxEVT_SIZE,[this,browser,filters,selectionBar,selectVisible](wxSizeEvent& event){
+            const bool narrow=event.GetSize().x<browser->FromDIP(420);
+            const int orientation=narrow?wxVERTICAL:wxHORIZONTAL;
+            if(filters->GetOrientation()!=orientation) {
+                filters->SetOrientation(orientation);
+                auto* searchItem=filters->GetItem(search_);
+                searchItem->SetProportion(narrow?0:1);
+                searchItem->SetFlag(narrow?wxEXPAND|wxBOTTOM:wxRIGHT);
+                searchItem->SetBorder(narrow?8:10);
+                filters->GetItem(filter_)->SetFlag(narrow?wxEXPAND:0);
+                selectionBar->SetOrientation(orientation);
+                auto* countItem=selectionBar->GetItem(count_);
+                countItem->SetProportion(narrow?0:1);
+                countItem->SetFlag(narrow?wxEXPAND|wxBOTTOM:wxALIGN_CENTER_VERTICAL);
+                countItem->SetBorder(5);
+                selectionBar->GetItem(selectVisible)->SetFlag(narrow?0:wxLEFT);
+                browser->Layout();
+            }
+            event.Skip();
+        });
         main->Add(browser,1,wxEXPAND|wxRIGHT,18);
-        auto* inspector=new wxPanel(page,wxID_ANY,wxDefaultPosition,wxSize(370,-1)); inspector->SetMinSize(wxSize(370,-1)); auto* ins=new wxBoxSizer(wxVERTICAL);
+        auto* inspector=new wxScrolledWindow(page,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL);
+        // The contents keep their natural height; the viewport can shrink.
+        inspector->SetMinSize(FromDIP(wxSize(320,0))); inspector->SetScrollRate(0,FromDIP(12));
+        auto* ins=new wxBoxSizer(wxVERTICAL);
         sampleTitle_=label(inspector,"Seleziona un campione",15,true); ins->Add(sampleTitle_,0,wxBOTTOM,6);
         sampleMeta_=label(inspector,"Apri una libreria per iniziare",10,false,true); ins->Add(sampleMeta_,0,wxBOTTOM,14);
         wave_=new WaveView(inspector); ins->Add(wave_,0,wxEXPAND|wxBOTTOM,10);
@@ -559,8 +603,8 @@ private:
         replace_=new wxButton(inspector,wxID_ANY,wxString::FromUTF8("Sostituisci WAV…")); replace_->Disable();
         replace_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueFileDialog(FilePurpose::ReplaceWav);}); ins->Add(replace_,0,wxBOTTOM,12);
         usage_=label(inspector,"Assegnazioni nei pattern",11,true); ins->Add(usage_,0,wxBOTTOM,5);
-        usageDetail_=label(inspector,wxString::FromUTF8("—"),10,false,true); usageDetail_->SetMinSize(wxSize(350,48)); ins->Add(usageDetail_,0,wxEXPAND);
-        inspector->SetSizer(ins); main->Add(inspector,0,wxEXPAND); outer->Add(main,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+        usageDetail_=label(inspector,wxString::FromUTF8("—"),10,false,true); usageDetail_->SetMinSize(FromDIP(wxSize(300,48))); ins->Add(usageDetail_,0,wxEXPAND);
+        inspector->SetSizer(ins); inspector->FitInside(); main->Add(inspector,0,wxEXPAND); outer->Add(main,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
         page->SetSizer(outer); tabs_->AddPage(page,"Campioni");
     }
     void makePatterns() {
@@ -679,7 +723,7 @@ private:
             if(n) detail+=wxString::FromUTF8(" · "); detail+=text(doc_->patterns()[s.patterns[n]].slot());
         }
         if(s.patterns.size()>8) detail+=wxString::FromUTF8(" · …");
-        usageDetail_->SetLabel(detail.empty()?"Nessuna assegnazione nei 256 slot":detail); usageDetail_->Wrap(350);
+        usageDetail_->SetLabel(detail.empty()?"Nessuna assegnazione nei 256 slot":detail); usageDetail_->Wrap(FromDIP(300));
         sampleTitle_->GetParent()->Layout();
     }
     void queueFileDialog(FilePurpose purpose) {
