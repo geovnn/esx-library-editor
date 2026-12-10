@@ -242,11 +242,10 @@ public:
             if(changed) root->Layout();
             event.Skip();
         });
-        auto* documentBar=CreateStatusBar(3,wxSTB_DEFAULT_STYLE & ~wxSTB_SHOW_TIPS);
-        const int widths[]={-3,-2,FromDIP(150)}; documentBar->SetStatusWidths(3,widths);
-        documentBar->SetStatusText("Nessuna libreria aperta",0);
-        documentBar->SetStatusText("Apri o trascina una libreria .esx",1);
-        documentBar->SetStatusText(wxString::FromUTF8("0.6 · EDITOR LIBRERIE"),2);
+        auto* documentBar=CreateStatusBar(2,wxSTB_DEFAULT_STYLE & ~wxSTB_SHOW_TIPS);
+        const int widths[]={-1,FromDIP(150)}; documentBar->SetStatusWidths(2,widths);
+        documentBar->SetStatusText("Apri o trascina una libreria .esx",0);
+        documentBar->SetStatusText(wxString::FromUTF8("0.6 · EDITOR LIBRERIE"),1);
         showActivity("Apri un file .esx dal menu File o trascinalo nella finestra.");
         SetDropTarget(new DropTarget(this)); fitStartupWindow(true);
         // Native window placement can be adjusted when the frame is shown.
@@ -304,7 +303,7 @@ private:
     void refreshLibrary(int selectedNumber=-1) {
         std::size_t mono=0,stereo=0;
         for(const auto& s:doc_->samples()) (s.channels==1?mono:stereo)++;
-        GetStatusBar()->SetStatusText(wxString::Format(wxS("%zu campioni · %zu mono · %zu stereo"),doc_->samples().size(),mono,stereo),1);
+        GetStatusBar()->SetStatusText(wxString::Format(wxS("%zu campioni · %zu mono · %zu stereo"),doc_->samples().size(),mono,stereo),0);
         memory_->SetValue(int(std::round(doc_->audioBytes()*100./esx::maxAudioBytes)));
         memoryText_->SetLabel(number(doc_->audioBytes()/88200.,1)+" / 285,3 s mono equivalenti");
         memoryText_->GetParent()->Layout(); fillPatterns(); populate(false);
@@ -568,7 +567,7 @@ private:
     }
     void refreshFooterTooltip() {
         auto* bar=GetStatusBar();
-        bar->SetToolTip(bar->GetStatusText(0)+"\n"+bar->GetStatusText(1)+"\n"+bar->GetStatusText(2)+"\n\n"+activity_);
+        bar->SetToolTip(bar->GetStatusText(0)+"\n"+bar->GetStatusText(1)+"\n\n"+activity_);
     }
     void showActivity(const wxString& message) {
         activity_=message; refreshFooterTooltip();
@@ -577,7 +576,6 @@ private:
         if(!doc_) return;
         auto filename=wxFileName(savedPath_.empty()?source_:savedPath_).GetFullName();
         bool dirty=doc_->isModified();
-        GetStatusBar()->SetStatusText(filename+(dirty?wxString::FromUTF8(" · modificato"):""),0);
         SetTitle((dirty?"* ":"")+wxString::FromUTF8("Open Electribe — ")+filename);
         refreshFooterTooltip();
     }

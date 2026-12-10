@@ -99,3 +99,5 @@ Compilazione e apertura della build corretta verificate sul Mac con il file real
 Il 10 dicembre 2026 spostati nome del file, indicatore delle modifiche, conteggi mono/stereo e versione dall’area superiore alla barra di stato nativa in basso. I messaggi delle operazioni sono conservati nel tooltip della barra. Rimossa anche la riga superiore dei conteggi, recuperando spazio per i campioni.
 
 Compilazione macOS e verifica visiva con ESX-Factory-Data.esx completate: nome, 200 campioni mono e versione 0.6 compaiono nei tre campi inferiori. Nessun dato della libreria modificato; il motore ESX non è cambiato e le suite core non sono state ripetute.
+
+Su richiesta successiva il nome del file è stato rimosso dal footer, perché già presente nel titolo della finestra. La barra usa due campi: conteggi a sinistra e versione a destra. Ricompilazione macOS completata; il titolo e il motore ESX restano invariati.

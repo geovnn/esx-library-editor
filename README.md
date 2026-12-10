@@ -27,7 +27,7 @@ Editor C++ con interfaccia nativa wxWidgets per librerie Korg ESX-1.
 
 Per aprire e salvare una libreria usare il menu File oppure Cmd/Ctrl+O e Cmd/Ctrl+S. I pulsanti Apri e Salva copia sono stati rimossi dalla barra superiore; resta disponibile anche il trascinamento del file ESX.
 
-La barra inferiore mostra il nome della libreria e le eventuali modifiche pendenti a sinistra, i conteggi mono/stereo al centro e la versione a destra. Queste informazioni sostituiscono il blocco in alto a destra; passando il puntatore sulla barra si leggono i testi completi e l’ultimo messaggio dell’operazione.
+La barra inferiore mostra i conteggi mono/stereo a sinistra e la versione a destra. Il nome della libreria e l’indicatore delle modifiche pendenti restano nel titolo della finestra. Passando il puntatore sulla barra si leggono i testi completi e l’ultimo messaggio dell’operazione.
 
 Per rinominare: selezionare un campione e premere «Rinomina campione…», oppure attivare la riga con un doppio clic o usare F2. «Salva copia ESX…» (Cmd/Ctrl+S) apre il dialogo di destinazione; una copia precedente può essere sostituita soltanto dopo la conferma nel dialogo. Il salvataggio conserva la cronologia annulla/ripristina.
 
