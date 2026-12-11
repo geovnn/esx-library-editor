@@ -27,6 +27,7 @@ namespace {
 // Keep source text independent of the process locale: UTF-8 conversions for
 // visible literals and wxS for printf formats. wxGTK startup is tested in C locale.
 enum { idExportWav=wxID_HIGHEST+1, idRenameSample, idImportWav, idReplaceWav, idDeleteSamples, idCopySample, idMoveSample, idRenameLibrary, idMoveLibrary };
+enum { idContextCut=idMoveLibrary+1, idContextCopy, idContextPaste, idContextSelectAll };
 constexpr const char* sampleFilters[]={"Tutti i campioni","Mono","Stereo","Senza assegnazioni"};
 wxString text(const std::string& s) { return wxString::From8BitData(s.data(),s.size()); }
 wxString number(double value,int decimals=2) {
@@ -717,6 +718,7 @@ private:
             if(!populating_) updateSelection();
         });
         list_->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED,[this](wxDataViewEvent&){renameSample();});
+        list_->Bind(wxEVT_DATAVIEW_ITEM_CONTEXT_MENU,[this](wxDataViewEvent& event){sampleContextMenu(event);});
         bs->Add(list_,1,wxEXPAND);
         browser->SetSizer(bs);
         browser->Bind(wxEVT_SIZE,[this,browser,filters](wxSizeEvent& event){
@@ -805,6 +807,45 @@ private:
             row.push_back(wxString::Format(wxS("%02d"),s.number+1)); row.push_back(text(s.name)); row.push_back(number(s.tempo,1)+" BPM");
             row.push_back(wxString::Format(wxS("%d"),s.length)); row.push_back(wxString::Format(wxS("%d"),s.events)); songs_->AppendItem(row);
         }
+    }
+    void sampleContextMenu(wxDataViewEvent& event) {
+        if(!doc_ || fileDialogPending_ || closing_) return;
+        const auto item=event.GetItem();
+        // Keep a multi-selection when opening its menu. An unselected row
+        // becomes the sole target; blank space must not target an old sample.
+        if(!item.IsOk() || !list_->IsSelected(item)) {
+            populating_=true;
+            list_->UnselectAll();
+            if(item.IsOk()) list_->Select(item);
+            populating_=false;
+            updateSelection();
+        }
+        list_->SetFocus();
+        const auto numbers=selectedNumbers();
+        const bool single=numbers.size()==1;
+        wxMenu menu;
+        auto add=[&](int id,const wxString& title,bool enabled){menu.Append(id,title);menu.Enable(id,enabled);};
+        add(idExportWav,wxString::FromUTF8("Esporta WAV…"),single);
+        add(idDeleteSamples,wxString::FromUTF8("Elimina campioni…"),!numbers.empty());
+        menu.AppendSeparator();
+        add(idRenameSample,wxString::FromUTF8("Rinomina campione…"),single);
+        add(idCopySample,wxString::FromUTF8("Copia campione…"),single);
+        add(idMoveSample,wxString::FromUTF8("Sposta campione…"),single);
+        menu.AppendSeparator();
+        // Text clipboard commands do not operate on samples. Never redirect
+        // them to a search/text field that happened to have focus previously.
+        // Dedicated IDs also prevent Cocoa from automatically enabling its
+        // standard text-edit selectors against another responder.
+        add(idContextCut,"Taglia",false); add(idContextCopy,"Copia",false); add(idContextPaste,"Incolla",false);
+        add(idContextSelectAll,"Seleziona tutto",!visible_.empty());
+        // Dispatch only after the native popup closes, so modal dialogs and
+        // file panels use the same handlers as the main menu without overlap.
+        const int action=list_->GetPopupMenuSelectionFromUser(menu);
+        if(action==wxID_NONE || fileDialogPending_ || closing_) return;
+        if(action==idContextSelectAll) {list_->SelectAll();updateSelection();return;}
+        wxCommandEvent command(wxEVT_MENU,action);
+        command.SetEventObject(list_);
+        ProcessWindowEvent(command);
     }
     std::vector<int> selectedNumbers() const {
         std::vector<int> numbers;
