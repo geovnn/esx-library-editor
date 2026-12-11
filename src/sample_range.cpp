@@ -1,8 +1,18 @@
 #include "esx.hpp"
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace esx {
+double Sample::previewElapsed(double elapsed) const {
+    const double duration=rangeSeconds();
+    if(elapsed<duration) return std::max(0.,elapsed);
+    if(auto offset=previewLoopStart()) {
+        const double intro=double(*offset)/rate,repeat=duration-intro;
+        return intro+std::fmod(elapsed-duration,repeat);
+    }
+    return duration;
+}
 void Document::captureRangeChange(Edit& change,std::optional<SampleRange> after) {
     auto before=ranges_.find(change.number);
     if(before!=ranges_.end()) change.beforeRange=before->second;

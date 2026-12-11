@@ -1,6 +1,7 @@
 #include "esx.hpp"
 #include <algorithm>
 #include <functional>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -151,5 +152,27 @@ void loopTests() {
     reject([&]{bad.setSampleLoop(0,3);},"Loop edit with invalid Start/End accepted");
     check(bad.serialize()==invalid && !bad.canUndo(),"Invalid range loop rejection must be atomic");
 }
+void playbackTimelineTests() {
+    esx::Sample s; s.channels=1;s.frames=1000;s.rate=1000;s.start=100;s.end=699;s.loop=400;
+    auto near=[](double a,double b){return std::abs(a-b)<1e-8;};
+    check(s.previewLoopStart()==300,"Loop offset must be relative to preview Start");
+    check(near(s.previewElapsed(0),0) && near(s.previewElapsed(-1),0),"Preview begins at Start, never before it");
+    check(near(s.previewElapsed(.599),.599),"First pass must include intro and loop before wrapping");
+    check(near(s.previewElapsed(.6),.3),"At first End, playback must wrap to Loop rather than Start");
+    check(near(s.previewElapsed(.75),.45),"Loop playback position must advance within repeated region");
+    check(near(s.previewElapsed(.901),.301),"Second wrap must retain frame timing");
+    check(near(s.previewElapsed(300.75),.45),"Repeated loop must stay within range over many cycles");
+    s.loop=s.start;
+    check(s.previewLoopStart()==0 && near(s.previewElapsed(.6),0),"Loop at Start repeats whole selected range");
+    s.loop=s.end;
+    check(!s.previewLoopStart() && near(s.previewElapsed(100),.6),"Off loop must stop at End");
+    s.loop=50;check(!s.previewLoopStart(),"Malformed loop before Start must not be scheduled");
+    s.loop=900;check(!s.previewLoopStart(),"Loop beyond End must not be scheduled");
+    s.loop=400;s.channels=2;check(!s.previewLoopStart(),"Stereo has no loop playback");
+    s.channels=1;s.start=s.end;s.loop=s.end;
+    check(!s.previewLoopStart() && near(s.previewElapsed(1),.001),"One-frame selection must remain one-shot");
+    s.start=100;s.end=1001;s.loop=400;
+    check(!s.previewLoopStart() && s.previewElapsed(10)==0,"Out-of-range markers must not create a playback loop");
 }
-int main() {try {rangeTests();interactionTests();loopTests();std::cout<<checks<<" marker checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+}
+int main() {try {rangeTests();interactionTests();loopTests();playbackTimelineTests();std::cout<<checks<<" marker checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

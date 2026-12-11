@@ -24,6 +24,11 @@ struct Sample {
     std::vector<int> patterns;
     double seconds() const { return double(frames) / rate; }
     double rangeSeconds() const { return start<=end && end<frames?double(end-start+1)/rate:0; }
+    std::optional<std::uint32_t> previewLoopStart() const {
+        if(channels==1 && loop && start<=*loop && *loop<end && end<frames) return *loop-start;
+        return {};
+    }
+    double previewElapsed(double elapsed) const;
     std::string slot() const;
 };
 struct Pattern {
