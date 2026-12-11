@@ -527,7 +527,10 @@ private:
                     items->Add(wave,1,wxEXPAND|wxBOTTOM,10);
                     auto* listen=new wxButton(panel,wxID_ANY,original?wxString::FromUTF8("▶  Ascolta attuale"):wxString::FromUTF8("▶  Ascolta nuovo"));
                     listen->Bind(wxEVT_BUTTON,[&,original](wxCommandEvent&){
-                        try { preview.play(original?doc_->wav(current):audio.encode()); }
+                        try {
+                            auto full=current; full.start=0; full.end=full.frames-1;
+                            preview.play(original?doc_->previewWav(full):audio.encodePreview(current.level));
+                        }
                         catch(const std::exception& e){wxMessageBox(wxString::FromUTF8(e.what()),"Ascolto",wxOK|wxICON_ERROR,&dialog);}
                     });
                     items->Add(listen); panel->SetSizer(items);
@@ -920,7 +923,7 @@ private:
         stretch_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){changeSampleParameter(true);});
         level_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){changeSampleParameter(false);});
         stretch_->SetToolTip("Lunghezza per lo stretch ESX: Off oppure 1–128 sedicesimi. L'anteprima non simula lo stretch.");
-        level_->SetToolTip("Livello di riproduzione salvato nel campione ESX: 0 dB oppure +12 dB. Non modifica il PCM.");
+        level_->SetToolTip("Livello di ascolto e del campione ESX: 0 dB oppure +12 dB. Il PCM originale resta invariato.");
         properties->Add(grid,1,wxEXPAND|wxALL,12); ins->Add(properties,0,wxEXPAND|wxBOTTOM,14);
         usage_=label(inspector,"Assegnazioni nei pattern",11,true); ins->Add(usage_,0,wxBOTTOM,5);
         usageDetail_=label(inspector,wxString::FromUTF8("—"),10,false,true); usageDetail_->SetMinSize(FromDIP(wxSize(300,48))); ins->Add(usageDetail_,0,wxEXPAND);

@@ -1,10 +1,21 @@
 #include "wav.hpp"
+#include <cmath>
 #include "esx.hpp"
 #include <algorithm>
 #include <fstream>
 #include <stdexcept>
 
 namespace esx {
+std::vector<std::uint8_t> WavAudio::encodePreview(int playLevel) const {
+    if(playLevel==1) return encode();
+    auto preview=*this;
+    const double gain=std::pow(10.,-12./20.);
+    for(auto& value:preview.pcm) {
+        const auto amplified=std::lround(double(value)*gain);
+        value=static_cast<std::int16_t>(std::clamp(amplified,-32768L,32767L));
+    }
+    return preview.encode();
+}
 namespace {
 constexpr std::size_t maxWavFileBytes=maxAudioBytes+1024*1024;
 struct Reader {

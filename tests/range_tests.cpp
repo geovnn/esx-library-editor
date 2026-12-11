@@ -52,7 +52,7 @@ void rangeTests() {
     check(d.serialize()==expected && d.originalBytes()==raw,"Range-only edit must change only marker bytes");
     check(d.wav(sample(d,0))==full && d.audioBytes()==48,"Range edits must preserve full exported PCM and memory use");
     auto preview=esx::WavAudio::parse(d.previewWav(sample(d,0)));
-    check(preview.frames()==6 && preview.pcm.front()==-2000 && preview.pcm.back()==3000,"Preview must include both selected endpoints");
+    check(preview.frames()==6 && preview.pcm.front()==-502 && preview.pcm.back()==754,"Preview must include both selected endpoints with ESX 0 dB headroom");
     check(sample(d,0).loop==3,"In-range loop point must be preserved");
     check(d.undo() && d.serialize()==raw && !d.isModified(),"Undo must restore all original bytes");
     check(d.redo() && d.serialize()==expected,"Redo must restore markers");
@@ -73,7 +73,7 @@ void rangeTests() {
     d=esx::Document::parse(raw);d.setSampleRange(1,2,5);expected=raw;be32(expected,0x1b2918,2);be32(expected,0x1b291c,5);
     check(d.serialize()==expected && !sample(d,256).loop,"Stereo markers must use stereo offsets without a mono loop field");
     preview=esx::WavAudio::parse(d.previewWav(sample(d,256)));
-    check(preview.channels==2 && preview.frames()==4 && preview.pcm[0]==-1000 && preview.pcm[1]==1000 && preview.pcm[6]==2000 && preview.pcm[7]==-2000,"Stereo preview must preserve interleaved channel alignment");
+    check(preview.channels==2 && preview.frames()==4 && preview.pcm[0]==-251 && preview.pcm[1]==251 && preview.pcm[6]==502 && preview.pcm[7]==-502,"Stereo preview must preserve channel alignment and ESX 0 dB headroom");
     auto reopened=esx::Document::parse(d.serialize());
     check(sample(reopened,256).start==2 && sample(reopened,256).end==5,"Markers must survive serialization and reopen");
     auto invalid=raw;be32(invalid,0x1b0110,10);auto repair=esx::Document::parse(invalid);
@@ -181,7 +181,7 @@ void parameterTests() {
     check(d.setSampleStretch(0,1) && sample(d,0).stretch==0 && d.isModified(),"Stretch step 1 must encode as raw zero");
     auto expected=raw;expected[0x1b0100+36]=0;
     check(d.serialize()==expected && d.originalBytes()==raw,"Stretch edit must change only its byte");
-    check(d.wav(sample(d,0))==full && d.previewWav(sample(d,0))==preview,"Parameters must preserve PCM and raw preview");
+    check(d.wav(sample(d,0))==full && d.previewWav(sample(d,0))==preview,"Stretch metadata must preserve PCM and unprocessed preview");
     check(d.undo() && d.serialize()==raw && !d.isModified(),"Stretch undo must restore exact original");
     check(d.redo() && d.serialize()==expected,"Stretch redo must restore exact edited bytes");
     d.markSaved();check(!d.isModified() && d.canUndo(),"Parameter save point must be clean with history retained");
@@ -249,5 +249,42 @@ void parameterTests() {
     d=esx::Document::parse(raw);d.setSampleStretch(0,16);d.setSamplePlayLevel(0,12);d.setSampleStretch(0,0);d.setSamplePlayLevel(0,0);
     check(d.serialize()==raw && !d.isModified(),"Returning to original parameter contents must be clean");
 }
+void playLevelPreviewTests() {
+    esx::WavAudio input{44100,1,{0,1,-1,1000,-1000,8000,-8000,10000,-10000,32767,-32768}};
+    const auto pcm=input.pcm;const auto raw=input.encode();
+    auto quieter=esx::WavAudio::parse(input.encodePreview(0));
+    const std::vector<std::int16_t> attenuated={0,0,0,251,-251,2010,-2010,2512,-2512,8231,-8231};
+    check(quieter.pcm==attenuated,"0 dB preview must reserve ESX headroom with symmetric rounding");
+    auto louder=esx::WavAudio::parse(input.encodePreview(1));
+    check(louder.pcm==pcm && input.encodePreview(1)==raw,"+12 dB must restore exact WAV level without clipping or wraparound");
+    check(louder.rate==input.rate && louder.channels==input.channels && louder.frames()==input.frames(),"Gain must preserve rate, channels and duration");
+    check(input.pcm==pcm && input.encode()==raw,"Preview gain must never mutate input PCM");
+    check(input.encodePreview(7)==input.encodePreview(0),"Unrecognized raw Play level must use safe ESX 0 dB headroom");
+    check(input.encodePreview(0)==quieter.encode(),"Returning from +12 to 0 dB must restore exact headroom preview");
+    esx::WavAudio stereo{48000,2,{-1000,2000,3000,-4000,10000,-10000,0,0}};
+    auto stereoPreview=esx::WavAudio::parse(stereo.encodePreview(1));
+    check(stereoPreview.pcm==stereo.pcm,"Stereo +12 dB must preserve both interleaved channels without clipping");
+    const auto bytes=fixture();auto d=esx::Document::parse(bytes);
+    d.setSampleRange(0,1,6);d.setSampleLoop(0,4);
+    const auto quiet=d.previewWav(sample(d,0)),full=d.wav(sample(d,0));const auto memory=d.audioBytes();
+    d.setSamplePlayLevel(0,12);const auto edited=d.serialize();d.markSaved();
+    auto preview=esx::WavAudio::parse(d.previewWav(sample(d,0)));
+    check(preview.pcm==std::vector<std::int16_t>{-2000,-1000,0,1000,2000,3000},"Document preview must crop inclusive markers then restore full WAV level at +12 dB");
+    check(sample(d,0).previewLoopStart()==3 && preview.pcm[3]==1000 && preview.frames()==6,"Gain must preserve intro/loop offsets and both loop endpoints");
+    check(d.wav(sample(d,0))==full && d.audioBytes()==memory,"WAV export and ESX memory use must remain unprocessed");
+    check(d.serialize()==edited && !d.isModified() && d.originalBytes()==bytes,"Audition must not alter ESX bytes, saved state or source snapshot");
+    check(d.previewWav(sample(d,0))==preview.encode(),"Repeated audition must match the first boosted preview without accumulating gain");
+    check(d.undo() && sample(d,0).level==0 && d.previewWav(sample(d,0))==quiet,"One undo must restore 0 dB, without audition history entries");
+    check(d.redo() && d.previewWav(sample(d,0))==preview.encode(),"Redo must restore boosted preview");
+    d.setSamplePlayLevel(0,0);check(d.previewWav(sample(d,0))==quiet,"Changing Play level back to 0 must restore exact quiet preview");
+    d.setSamplePlayLevel(0,12);auto fullSample=sample(d,0);fullSample.start=0;fullSample.end=fullSample.frames-1;
+    auto replacement=esx::WavAudio::parse(full);
+    check(d.previewWav(fullSample)==replacement.encodePreview(fullSample.level),"Replacement comparison must use identical Play level processing for current and new audio");
+    d=esx::Document::parse(bytes);d.setSamplePlayLevel(1,12);d.setSampleRange(1,2,5);
+    preview=esx::WavAudio::parse(d.previewWav(sample(d,256)));
+    check(preview.channels==2 && preview.pcm==std::vector<std::int16_t>{-1000,1000,0,0,1000,-1000,2000,-2000},"Stereo document audition must honor range and Play level together");
+    auto unknown=bytes;unknown[0x1b0100+34]=7;auto legacy=esx::Document::parse(unknown);
+    check(legacy.previewWav(sample(legacy,0))==esx::Document::parse(bytes).previewWav(sample(esx::Document::parse(bytes),0)) && legacy.serialize()==unknown,"Unknown legacy level must remain untouched with default ESX headroom preview");
 }
-int main() {try {rangeTests();interactionTests();loopTests();playbackTimelineTests();parameterTests();std::cout<<checks<<" marker/parameter checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+}
+int main() {try {rangeTests();interactionTests();loopTests();playbackTimelineTests();parameterTests();playLevelPreviewTests();std::cout<<checks<<" marker/parameter checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -49,6 +49,6 @@ std::vector<std::uint8_t> Document::previewWav(const Sample& sample) const {
     audio.pcm.reserve((std::size_t(sample.end)-sample.start+1)*sample.channels);
     for(std::size_t frame=sample.start;frame<=sample.end;++frame)
         for(int ch=0;ch<sample.channels;++ch) audio.pcm.push_back(amplitude(sample,frame,ch));
-    return audio.encode();
+    return audio.encodePreview(sample.level);
 }
 } // namespace esx
