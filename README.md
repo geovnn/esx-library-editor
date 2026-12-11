@@ -29,6 +29,8 @@ Per aprire e salvare una libreria usare il menu File oppure Cmd/Ctrl+O e Cmd/Ctr
 
 «Importa WAV…», «Esporta WAV…» ed «Elimina campioni…» sono nel menu Modifica; i tre pulsanti nella pagina Campioni sono stati rimossi. Importazione: Cmd/Ctrl+I. Esportazione del campione selezionato: Cmd/Ctrl+Shift+E. Esportazione ed eliminazione si abilitano quando la selezione è compatibile con l’operazione.
 
+La pagina Campioni inizia direttamente con ricerca e filtro, senza ripetere l’etichetta della scheda sopra i controlli.
+
 Il tasto destro nell’elenco apre il menu contestuale con Esporta WAV, Elimina campioni, Rinomina campione, Copia campione, Sposta campione e Seleziona tutto. Un clic destro su una riga già selezionata conserva la selezione multipla; su un’altra riga seleziona quel campione. Esportazione, rinomina, copia e spostamento richiedono un solo campione; eliminazione opera anche su più campioni. Seleziona tutto include soltanto i risultati del filtro corrente. Taglia, Copia e Incolla sono presenti ma disabilitati sui campioni: la clipboard dei campioni non è ancora implementata. I comandi restano disponibili anche nel menu Modifica.
 
 La barra inferiore mostra l’indicatore della memoria a sinistra e la versione a destra. I conteggi dei campioni sono nelle voci del filtro accanto alla ricerca. La memoria comprende barra e durata usata/disponibile in secondi mono equivalenti; se lo spazio non basta, etichetta e testo si abbreviano. Il nome della libreria e l’indicatore delle modifiche pendenti restano nel titolo della finestra. Passando il puntatore sulla barra si leggono i testi completi e l’ultimo messaggio dell’operazione.

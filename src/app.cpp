@@ -699,9 +699,7 @@ private:
         } catch(const std::exception& e) { wxMessageBox(wxString::FromUTF8(e.what()),"Nome del campione non valido",wxOK|wxICON_ERROR,this); }
     }
     void makeSamples() {
-        auto* page=new wxPanel(tabs_); auto* outer=new wxBoxSizer(wxVERTICAL); auto* title=new wxBoxSizer(wxHORIZONTAL);
-        title->Add(label(page,"Campioni",17,true),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
-        outer->Add(title,0,wxEXPAND|wxALL,16);
+        auto* page=new wxPanel(tabs_); auto* outer=new wxBoxSizer(wxVERTICAL);
         auto* main=new wxBoxSizer(wxHORIZONTAL); auto* browser=new wxPanel(page); auto* bs=new wxBoxSizer(wxVERTICAL); auto* filters=new wxBoxSizer(wxHORIZONTAL);
         search_=new wxSearchCtrl(browser,wxID_ANY); search_->SetDescriptiveText("Cerca nome o slot campione"); search_->ShowCancelButton(true);
         search_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){populate();});
@@ -764,7 +762,7 @@ private:
         move_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueTransfer(true);});ins->Add(move_,0,wxBOTTOM,12);
         usage_=label(inspector,"Assegnazioni nei pattern",11,true); ins->Add(usage_,0,wxBOTTOM,5);
         usageDetail_=label(inspector,wxString::FromUTF8("—"),10,false,true); usageDetail_->SetMinSize(FromDIP(wxSize(300,48))); ins->Add(usageDetail_,0,wxEXPAND);
-        inspector->SetSizer(ins); inspector->FitInside(); main->Add(inspector,0,wxEXPAND); outer->Add(main,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+        inspector->SetSizer(ins); inspector->FitInside(); main->Add(inspector,0,wxEXPAND); outer->Add(main,1,wxEXPAND|wxALL,16);
         page->SetSizer(outer); tabs_->AddPage(page,"Campioni");
     }
     void makePatterns() {
