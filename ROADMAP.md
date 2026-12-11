@@ -153,3 +153,9 @@ Compilazione e collaudo UI macOS completati: rinomina del campione 001 con Annul
 ## Rimozione del titolo sopra la ricerca
 
 L’11 dicembre 2026 rimossa la label Campioni sopra la ricerca e la relativa riga. Conservati il nome della scheda e il margine superiore dei controlli, recuperando lo spazio del titolo. Verifiche: compilazione macOS e controllo del diff; nessuna modifica al motore ESX, senza ripetere suite core o prove nelle VM.
+
+## Ascolto con clic sulla forma d’onda
+
+L’11 dicembre 2026 collegato il clic sinistro sulla forma d’onda nell’ispettore all’ascolto del campione selezionato dall’inizio. Un secondo clic riavvia l’audio; il pulsante Ascolta/Ferma conserva la funzione di avvio/arresto. Cursore a mano quando è selezionato un solo campione e suggerimento sul clic. Senza selezione il clic non avvia nulla. Riutilizzati player, gestione degli errori, file temporanei e contatore esistenti.
+
+Compilazione e collaudo UI macOS completati: clic senza selezione, avvio di 197 FR1 (8,896 s), avanzamento del contatore e cursore, riavvio al secondo clic (contatore da 0,481 a 0,301 s), arresto tramite Ferma e ritorno a zero; osservato anche il ritorno automatico a riposo al termine. Nessun dato ESX modificato. Suite core e prove nelle VM non ripetute per questa modifica dell’interfaccia; qualità sonora percepita non misurata.
