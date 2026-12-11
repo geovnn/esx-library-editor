@@ -261,7 +261,7 @@ class Editor final : public wxFrame {
     wxTextCtrl *sampleTitle_{},*stretch_{},*level_{};
     std::optional<int> titleSample_;
     bool committingTitle_=false,titleDirty_=false;
-    wxButton *rename_{},*replace_{},*copy_{},*move_{};
+    wxButton *replace_{};
     wxGauge* memory_{};
     WaveView* wave_{};
     wxTimer timer_;
@@ -915,14 +915,8 @@ private:
         };
         stretch_=field("Stretch step"); level_=field("Play level");
         properties->Add(grid,1,wxEXPAND|wxALL,12); ins->Add(properties,0,wxEXPAND|wxBOTTOM,14);
-        rename_=new wxButton(inspector,wxID_ANY,wxString::FromUTF8("Rinomina campione…")); rename_->Disable();
-        rename_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){renameSample();}); ins->Add(rename_,0,wxBOTTOM,12);
         replace_=new wxButton(inspector,wxID_ANY,wxString::FromUTF8("Sostituisci WAV…")); replace_->Disable();
         replace_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueFileDialog(FilePurpose::ReplaceWav);}); ins->Add(replace_,0,wxBOTTOM,12);
-        copy_=new wxButton(inspector,wxID_ANY,wxString::FromUTF8("Copia campione…"));copy_->Disable();
-        copy_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueTransfer(false);});ins->Add(copy_,0,wxBOTTOM,12);
-        move_=new wxButton(inspector,wxID_ANY,wxString::FromUTF8("Sposta campione…"));move_->Disable();
-        move_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueTransfer(true);});ins->Add(move_,0,wxBOTTOM,12);
         usage_=label(inspector,"Assegnazioni nei pattern",11,true); ins->Add(usage_,0,wxBOTTOM,5);
         usageDetail_=label(inspector,wxString::FromUTF8("—"),10,false,true); usageDetail_->SetMinSize(FromDIP(wxSize(300,48))); ins->Add(usageDetail_,0,wxEXPAND);
         inspector->SetSizer(ins); inspector->FitInside(); main->Add(inspector,0,wxEXPAND); outer->Add(main,1,wxEXPAND|wxALL,16);
@@ -1063,7 +1057,7 @@ private:
             auto found=std::find_if(doc_->samples().begin(),doc_->samples().end(),[&](const auto& s){return s.number==numbers[0];});
             select(static_cast<std::size_t>(found-doc_->samples().begin()));
         } else {
-            stop(); cleanup(); selected_.reset(); wave_->clear(); wave_->SetCursor(wxCursor(wxCURSOR_ARROW)); rename_->Disable(); replace_->Disable(); copy_->Disable(); move_->Disable();
+            stop(); cleanup(); selected_.reset(); wave_->clear(); wave_->SetCursor(wxCursor(wxCURSOR_ARROW)); replace_->Disable();
             titleSample_.reset(); titleDirty_=false; sampleSlot_->SetLabel(""); sampleTitle_->Disable();
             sampleTitle_->ChangeValue(numbers.empty()?"Nessun campione selezionato":wxString::Format(wxS("%zu campioni selezionati"),numbers.size()));
             if(numbers.empty()) sampleMeta_->SetLabel(doc_ && doc_->samples().empty()?wxString::FromUTF8("Libreria vuota · usa Modifica → Importa WAV per aggiungere campioni"):"Prova un altro filtro o apri una libreria");
@@ -1083,7 +1077,7 @@ private:
         sampleMeta_->SetLabel((s.channels==1?"Mono":"Stereo")+wxString::FromUTF8(" · ")+wxString::Format(wxS("%u Hz · 16 bit"),s.rate));
         stretch_->ChangeValue(s.stretch==255?"Off":s.stretch<128?wxString::Format(wxS("%d"),s.stretch+1):"Da verificare");
         level_->ChangeValue(s.level==1?"+12 dB":s.level==0?"0 dB":"Da verificare");
-        wave_->set(*doc_,s); wave_->SetCursor(wxCursor(wxCURSOR_HAND)); rename_->Enable(); replace_->Enable(); copy_->Enable(); move_->Enable();
+        wave_->set(*doc_,s); wave_->SetCursor(wxCursor(wxCURSOR_HAND)); replace_->Enable();
         playTime_->SetLabel("0,000 / "+number(s.rangeSeconds(),3)+" s");
         usage_->SetLabel(wxString::Format(wxS("Assegnato in %zu pattern"),s.patterns.size()));
         wxString detail;
