@@ -1,6 +1,6 @@
 # Stato e prossimi passi
 
-Aggiornato il 10 dicembre 2026.
+Aggiornato l’11 dicembre 2026.
 
 ## Collaudo hardware da fare
 
@@ -127,3 +127,9 @@ Compilazione e verifica visiva macOS con il file reale completate nei layout amp
 Il 10 dicembre 2026 spostato il contatore dei risultati nelle quattro voci del filtro accanto alla ricerca: Tutti i campioni (N), Mono (N), Stereo (N), Senza assegnazioni (N). I numeri rispettano la ricerca corrente e si aggiornano con la libreria, conservando il filtro selezionato. Rimossi contatore separato e guida alla multiselezione sotto l’elenco; conservato Seleziona visibili.
 
 Compilazione e verifica UI macOS completate sulla libreria di prova mono/stereo: conteggi 201/200/1/5 confrontati con la CLI, filtro Stereo con il solo DEMO-ST, ricerca BD-19 con conteggi 1/1/0/0 e passaggio a Mono (1) senza perdere la ricerca. Verificata visivamente la rimozione dei testi. Nessuna modifica ai dati ESX; suite core e prove multipiattaforma non ripetute per questa modifica dell’interfaccia.
+
+## Memoria a sinistra nel footer
+
+L’11 dicembre 2026 rimosso il riepilogo dei campioni dal footer e spostato al suo posto l’indicatore della memoria, allineato a sinistra. La versione resta a destra; i conteggi rimangono nel filtro dei campioni. Il gruppo della memoria si abbrevia solo quando lo spazio disponibile lo richiede.
+
+Compilazione e verifica visiva sul Mac completate con ESX-Factory-Data.esx: memoria 207,4 / 285,3 s a sinistra e versione a destra, senza riepilogo dei campioni nel footer. Nessun dato ESX modificato; suite core e prove multipiattaforma non ripetute per questa modifica di layout.

@@ -251,11 +251,10 @@ public:
             if(changed) root->Layout();
             event.Skip();
         });
-        auto* documentBar=CreateStatusBar(3,wxSTB_DEFAULT_STYLE & ~wxSTB_SHOW_TIPS);
+        auto* documentBar=CreateStatusBar(2,wxSTB_DEFAULT_STYLE & ~wxSTB_SHOW_TIPS);
         // These fields contain persistent document information, not menu help.
         SetStatusBarPane(-1);
-        documentBar->SetStatusText("Apri o trascina una libreria .esx",0);
-        documentBar->SetStatusText(wxString::FromUTF8("0.6 · EDITOR LIBRERIE"),2);
+        documentBar->SetStatusText(wxString::FromUTF8("0.6 · EDITOR LIBRERIE"),1);
         memoryPanel_=new wxPanel(documentBar);
         memoryPanel_->SetBackgroundColour(documentBar->GetBackgroundColour());
         auto* ms=new wxBoxSizer(wxHORIZONTAL);
@@ -323,9 +322,6 @@ private:
     }
 private:
     void refreshLibrary(int selectedNumber=-1) {
-        std::size_t mono=0,stereo=0;
-        for(const auto& s:doc_->samples()) (s.channels==1?mono:stereo)++;
-        GetStatusBar()->SetStatusText(wxString::Format(wxS("%zu campioni · %zu mono · %zu stereo"),doc_->samples().size(),mono,stereo),0);
         memory_->SetValue(int(std::round(doc_->audioBytes()*100./esx::maxAudioBytes)));
         layoutMemoryFooter(); fillPatterns(); populate(false);
         if(selectedNumber>=0) selectNumbers({selectedNumber});
@@ -590,30 +586,30 @@ private:
         auto* bar=GetStatusBar();
         const int width=bar->GetClientSize().x;
         if(!memoryPanel_ || width<=0) return;
-        const bool compact=width<FromDIP(1100);
+        const int widths[]={-1,FromDIP(150)};
+        bar->SetStatusWidths(2,widths);
+        wxRect field;
+        if(!bar->GetFieldRect(0,field)) return;
+        const int available=std::max(1,field.width-FromDIP(12));
+        auto fullText=doc_?number(doc_->audioBytes()/88200.,1)+" / 285,3 s mono equivalenti":wxString::FromUTF8("—");
+        const int fullWidth=memoryLabel_->GetBestSize().x+FromDIP(164)+memoryText_->GetTextExtent(fullText).x;
+        const bool compact=available<fullWidth;
         memoryLabel_->Show(!compact);
         memory_->SetMinSize(FromDIP(wxSize(compact?90:140,10)));
         memoryText_->SetLabel(doc_?number(doc_->audioBytes()/88200.,1)+
             (compact?" / 285,3 s":" / 285,3 s mono equivalenti"):wxString::FromUTF8("—"));
         auto wanted=memoryPanel_->GetSizer()->CalcMin();
         // The text has a zero minimum for ellipsizing, so include its natural
-        // width explicitly when calculating the centred group's width.
+        // width explicitly when calculating the memory group's width.
         int groupWidth=std::min(wanted.x+memoryText_->GetTextExtent(memoryText_->GetLabel()).x+FromDIP(4),
-            std::max(1,width-FromDIP(340)));
-        const int widths[]={(width-groupWidth)/2,-1,FromDIP(150)};
-        bar->SetStatusWidths(3,widths);
-        wxRect field;
-        if(bar->GetFieldRect(1,field)) {
-            // Centre the whole memory group on the window, independently of
-            // the different lengths of counts at left and version at right.
-            memoryPanel_->SetSize((width-groupWidth)/2,field.y,groupWidth,field.height);
-            memoryPanel_->Layout();
-        }
+            available);
+        memoryPanel_->SetSize(field.x+FromDIP(8),field.y,groupWidth,field.height);
+        memoryPanel_->Layout();
     }
     void refreshFooterTooltip() {
         auto* bar=GetStatusBar();
         auto memory=doc_?"Memoria campioni: "+number(doc_->audioBytes()/88200.,1)+" / 285,3 s mono equivalenti":"Memoria campioni";
-        auto tip=bar->GetStatusText(0)+"\n"+memory+"\n"+bar->GetStatusText(2)+"\n\n"+activity_;
+        auto tip=memory+"\n"+bar->GetStatusText(1)+"\n\n"+activity_;
         bar->SetToolTip(tip); memoryPanel_->SetToolTip(tip);
         memoryLabel_->SetToolTip(tip); memory_->SetToolTip(tip); memoryText_->SetToolTip(tip);
     }
