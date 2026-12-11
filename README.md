@@ -7,7 +7,7 @@ Editor C++ con interfaccia nativa wxWidgets per librerie Korg ESX-1.
 - Apertura e trascinamento di un file `.esx`, con controlli su firme, dimensioni e indirizzi audio.
 - Elenco dei campioni presenti, ricerca per nome o slot e filtri mono/stereo/senza assegnazioni. Ogni voce del filtro mostra il numero di risultati fra parentesi, aggiornato anche durante la ricerca; il contatore separato, la guida alla multiselezione e il pulsante «Seleziona visibili» sotto la lista sono stati rimossi.
 - Forma d'onda dell'audio reale, con entrambi i canali per i campioni stereo.
-- Ascolto ed esportazione del campione completo in WAV PCM 16 bit, alla frequenza memorizzata nel file.
+- Selettori Inizio/Fine trascinabili sopra la forma d’onda, con ascolto del tratto scelto; esportazione del campione completo in WAV PCM 16 bit, alla frequenza memorizzata nel file.
 - Nomi, tempo, lunghezza e assegnazioni dei 256 slot pattern.
 - Panoramica di nomi, tempo, lunghezza e numero di eventi dei 64 slot song.
 - Indicatore della memoria audio, che considera il costo doppio dei campioni stereo.
@@ -30,7 +30,11 @@ Per aprire e salvare una libreria usare il menu File oppure Cmd/Ctrl+O e Cmd/Ctr
 «Importa WAV…», «Esporta WAV…» ed «Elimina campioni…» sono nel menu Modifica; i tre pulsanti nella pagina Campioni sono stati rimossi. Importazione: Cmd/Ctrl+I. Esportazione del campione selezionato: Cmd/Ctrl+Shift+E. Esportazione ed eliminazione si abilitano quando la selezione è compatibile con l’operazione.
 
 La pagina Campioni inizia direttamente con ricerca e filtro, senza ripetere l’etichetta della scheda sopra i controlli.
-Un clic sulla forma d’onda del campione selezionato avvia l’ascolto dall’inizio; un secondo clic ferma la riproduzione e azzera il contatore. Il clic successivo riparte dall’inizio. Il pulsante Ascolta/Ferma è stato rimosso; il suggerimento sulla forma d’onda indica l’azione disponibile.
+Un clic sulla forma d’onda del campione selezionato avvia l’ascolto dal marker Inizio fino al marker Fine incluso; un secondo clic ferma la riproduzione e azzera il contatore. Il clic successivo riparte dal marker Inizio. Il pulsante Ascolta/Ferma è stato rimosso; il suggerimento sulla forma d’onda indica l’azione disponibile.
+
+Trascinare le etichette Inizio e Fine sopra l’onda per spostare i marker: i numeri indicano le posizioni in frame audio. Le due righe restano distinte anche quando i marker sono vicini; il tratteggio evidenzia l’audio escluso. I marker non possono incrociarsi né superare i limiti dell’audio. Durante il trascinamento l’ascolto si interrompe; al rilascio si registra una sola modifica, annullabile con Cmd/Ctrl+Z. Esc durante il trascinamento lo annulla. Il contatore sotto l’onda mostra la durata del tratto scelto, mentre la lista e l’indicatore della memoria continuano a considerare l’audio completo.
+
+I marker sono salvati con Salva copia ESX e non tagliano il PCM. Un loop mono attivo fuori dal nuovo intervallo viene portato al limite più vicino; un loop disattivato resta disattivato. Gli altri dati loop/stretch/slice restano conservati. La sostituzione con audio diverso reimposta i marker; copia e spostamento conservano il tratto selezionato. L’ascolto nell’ispettore applica solo Inizio/Fine: non simula gli effetti del pattern, il livello, il loop, lo stretch o le slice. Le anteprime nel dialogo di sostituzione confrontano i WAV completi.
 
 Il tasto destro nell’elenco apre il menu contestuale con Esporta WAV, Elimina campioni, Rinomina campione, Copia campione, Sposta campione e Seleziona tutto. Un clic destro su una riga già selezionata conserva la selezione multipla; su un’altra riga seleziona quel campione. Esportazione, rinomina, copia e spostamento richiedono un solo campione; eliminazione opera anche su più campioni. Seleziona tutto include soltanto i risultati del filtro corrente. Taglia, Copia e Incolla sono presenti ma disabilitati sui campioni: la clipboard dei campioni non è ancora implementata. I comandi restano disponibili anche nel menu Modifica.
 
@@ -66,7 +70,7 @@ Il file caricato viene aperto in lettura e mantenuto intatto. Una sola rinomina 
 
 L'importazione supporta WAV RIFF PCM classico a 16 bit. Float, PCM a 24/32 bit, WAV extensible, audio compresso, più di due canali e frequenze fuori da 8–96 kHz vengono rifiutati con un messaggio. I metadati WAV di loop/slice non sono trasferiti: viene importato il campione audio completo. Il controllo della capacità include anche intestazioni e padding dei blocchi, oltre alla memoria PCM.
 
-Non sono ancora implementati copia/spostamento multipli, scambio o sovrascrittura di slot occupati, modifica manuale dei parametri o dei pattern. I WAV esportati contengono l'audio completo, senza gli effetti del pattern, il ritaglio start/end, il play level o i metadati di loop/slice. L'ascolto segue lo stesso criterio.
+Non sono ancora implementati copia/spostamento multipli, scambio o sovrascrittura di slot occupati, modifica manuale degli altri parametri o dei pattern. I WAV esportati contengono l'audio completo, senza gli effetti del pattern, il ritaglio start/end, il play level o i metadati di loop/slice. L’ascolto nell’ispettore rispetta invece i marker Inizio/Fine.
 
 I valori Stretch step non ancora interpretati sono indicati come «Da verificare»; il loro valore originale rimane nel documento caricato. Su macOS l'ascolto usa AVAudioPlayer per supportare anche campioni lunghi e arresto immediato.
 

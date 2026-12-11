@@ -23,6 +23,7 @@ struct Sample {
     bool slice = false;
     std::vector<int> patterns;
     double seconds() const { return double(frames) / rate; }
+    double rangeSeconds() const { return start<=end && end<frames?double(end-start+1)/rate:0; }
     std::string slot() const;
 };
 struct Pattern {
@@ -62,6 +63,8 @@ public:
     std::size_t audioBytes() const;
     std::int16_t amplitude(const Sample& sample, std::size_t frame, int channel) const;
     std::vector<std::uint8_t> wav(const Sample& sample) const;
+    std::vector<std::uint8_t> previewWav(const Sample& sample) const;
+    bool setSampleRange(std::size_t sampleIndex, std::uint32_t start, std::uint32_t end);
     bool renameSample(std::size_t sampleIndex, const std::string& name);
     bool canUndo() const { return historyPosition_ != 0; }
     bool canRedo() const { return historyPosition_ != history_.size(); }
@@ -96,12 +99,20 @@ private:
         std::vector<std::uint8_t> header, slice;
         std::array<std::vector<std::uint8_t>, 2> blocks;
     };
+    struct SampleRange {
+        std::uint32_t start, end;
+        std::optional<std::uint32_t> loop;
+        bool operator==(const SampleRange& other) const { return start==other.start && end==other.end && loop==other.loop; }
+        bool operator!=(const SampleRange& other) const { return !(*this==other); }
+    };
     struct Edit {
         int number;
         std::optional<NameBytes> before, after;
         std::shared_ptr<const WavAudio> beforeAudio, afterAudio;
         bool beforeRemoved = false, afterRemoved = false;
         std::shared_ptr<const StoredSample> beforeCopy, afterCopy;
+        std::optional<SampleRange> beforeRange={}, afterRange={};
+        bool changesRange=false;
     };
     struct AssignmentEdit { std::size_t offset; std::uint16_t before, after; };
     struct HistoryEntry { std::vector<Edit> samples; std::vector<AssignmentEdit> assignments; };
@@ -110,6 +121,7 @@ private:
     void rebuildPatterns();
     void applyAssignments(const std::vector<AssignmentEdit>& changes, bool forward);
     void applyEdit(const Edit& change, bool forward);
+    void captureRangeChange(Edit& change, std::optional<SampleRange> after = {});
     std::vector<std::uint8_t> bytes_;
     std::map<int,NameBytes> names_, savedNames_;
     // Audio overrides for both new and replaced samples, keyed by hardware slot.
@@ -117,6 +129,7 @@ private:
     // Deleted original slots stay distinct from audio newly imported there.
     std::set<int> removed_, savedRemoved_;
     std::map<int,std::shared_ptr<const StoredSample>> copies_, savedCopies_;
+    std::map<int,SampleRange> ranges_, savedRanges_;
     std::map<std::size_t,std::uint16_t> assignmentOverrides_, savedAssignments_;
     std::shared_ptr<const std::vector<std::uint8_t>> savedBytes_;
     std::vector<HistoryEntry> history_;

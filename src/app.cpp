@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <set>
 
@@ -45,21 +46,86 @@ wxStaticText* label(wxWindow* p,const wxString& value,int size=0,bool bold=false
 class WaveView final : public wxPanel {
     std::vector<std::vector<std::pair<float,float>>> peaks_;
     double seconds_=0,position_=0;
+    std::uint32_t frames_=0,start_=0,end_=0,originalStart_=0,originalEnd_=0;
+    int dragMarker_=0,dragOffset_=0;
+    bool bodyPressed_=false;
+    std::function<void()> editBegin_,play_;
+    std::function<void(std::uint32_t,std::uint32_t)> rangeChanged_;
 public:
     explicit WaveView(wxWindow* parent):wxPanel(parent,wxID_ANY,wxDefaultPosition,wxSize(-1,152)) {
         SetMinSize(wxSize(-1,152)); SetBackgroundStyle(wxBG_STYLE_PAINT);
         Bind(wxEVT_PAINT,&WaveView::paint,this);
+        Bind(wxEVT_LEFT_DOWN,&WaveView::mouseDown,this);
+        Bind(wxEVT_LEFT_UP,&WaveView::mouseUp,this);
+        Bind(wxEVT_MOTION,[this](wxMouseEvent& event){if(dragMarker_) dragTo(event.GetX()); else event.Skip();});
+        Bind(wxEVT_MOUSE_CAPTURE_LOST,[this](wxMouseCaptureLostEvent&){cancelDrag();});
+        Bind(wxEVT_KEY_DOWN,[this](wxKeyEvent& event){
+            if(event.GetKeyCode()==WXK_ESCAPE && dragMarker_) {cancelDrag(); if(HasCapture()) ReleaseMouse();}
+            else event.Skip();
+        });
+    }
+    void editRange(std::function<void()> begin,std::function<void(std::uint32_t,std::uint32_t)> changed,std::function<void()> play) {
+        editBegin_=std::move(begin); rangeChanged_=std::move(changed); play_=std::move(play);
+        SetMinSize(wxSize(-1,196));
     }
     void set(const esx::Document& doc,const esx::Sample& s) {
+        cancelDrag(); if(HasCapture()) ReleaseMouse();
+        frames_=s.frames; start_=s.start; end_=s.end;
         buildPeaks(s.channels,s.frames,s.seconds(),[&](std::size_t frame,int ch){return doc.amplitude(s,frame,ch);});
     }
     void set(const esx::WavAudio& audio) {
         buildPeaks(audio.channels,audio.frames(),double(audio.frames())/audio.rate,
             [&](std::size_t frame,int ch){return audio.pcm[frame*audio.channels+ch];});
     }
-    void clear() { peaks_.clear(); seconds_=0; position_=0; Refresh(); }
+    void clear() { cancelDrag(); if(HasCapture()) ReleaseMouse(); peaks_.clear(); frames_=0; seconds_=0; position_=0; Refresh(); }
     void position(double value) { position_=value; Refresh(); }
 private:
+    int markerBand() const {return rangeChanged_?44:0;}
+    int frameX(std::uint32_t frame) const {
+        return 12+int(double(std::min(frame,frames_?frames_-1:0))*std::max(1,GetClientSize().x-24)/std::max<std::uint32_t>(1,frames_?frames_-1:0));
+    }
+    wxString markerText(bool start) const {return (start?"Inizio ":"Fine ")+wxString::Format(wxS("%u"),start?start_:end_);}
+    wxRect markerRect(bool start) const {
+        int width=std::min(GetClientSize().x,GetTextExtent(markerText(start)).x+16);
+        int x=std::clamp(frameX(start?start_:end_)-width/2,0,std::max(0,GetClientSize().x-width));
+        return wxRect(x,start?0:22,width,20);
+    }
+    void cancelDrag() {
+        if(dragMarker_) {start_=originalStart_; end_=originalEnd_;}
+        dragMarker_=0; bodyPressed_=false; Refresh();
+    }
+    void dragTo(int x) {
+        auto value=static_cast<std::uint32_t>(std::llround(std::clamp(double(x-dragOffset_-12)/std::max(1,GetClientSize().x-24),0.,1.)*(frames_-1)));
+        if(dragMarker_==1) start_=std::min(value,end_); else end_=std::max(value,start_);
+        Refresh();
+    }
+    void mouseDown(wxMouseEvent& event) {
+        if(peaks_.empty() || !frames_) return;
+        if(rangeChanged_ && event.GetY()<markerBand()) {
+            if(markerRect(true).Contains(event.GetPosition())) dragMarker_=1;
+            else if(markerRect(false).Contains(event.GetPosition())) dragMarker_=2;
+            if(dragMarker_) {
+                originalStart_=start_; originalEnd_=end_;
+                // Clamp malformed input for display/editing, without changing the document until release.
+                end_=std::min(end_,frames_-1); start_=std::min(start_,end_);
+                dragOffset_=event.GetX()-frameX(dragMarker_==1?start_:end_);
+                SetFocus(); CaptureMouse(); if(editBegin_) editBegin_();
+            }
+            return;
+        }
+        bodyPressed_=event.GetY()>=markerBand();
+    }
+    void mouseUp(wxMouseEvent& event) {
+        if(dragMarker_) {
+            dragTo(event.GetX()); auto start=start_,end=end_;
+            bool changed=start!=originalStart_ || end!=originalEnd_;
+            dragMarker_=0; if(HasCapture()) ReleaseMouse(); Refresh();
+            if(changed && rangeChanged_) rangeChanged_(start,end);
+            return;
+        }
+        bool play=bodyPressed_ && GetClientRect().Contains(event.GetPosition()) && event.GetY()>=markerBand();
+        bodyPressed_=false; if(play && play_) play_();
+    }
     template<class Read> void buildPeaks(int channels,std::size_t frames,double seconds,Read read) {
         seconds_=seconds; position_=0;
         auto buckets=std::min<std::size_t>(2048,frames);
@@ -80,9 +146,10 @@ private:
         auto size=GetClientSize(); int w=size.x,h=size.y;
         dc.SetPen(wxPen(wxColour(49,57,64)));
         for(int i=1;i<8;++i) dc.DrawLine(w*i/8,0,w*i/8,h);
-        int lanes=std::max<int>(1,peaks_.size()),laneHeight=(h-24)/lanes;
+        int top=markerBand();
+        int lanes=std::max<int>(1,peaks_.size()),laneHeight=(h-top-24)/lanes;
         for(int ch=0;ch<lanes;++ch) {
-            int mid=ch*laneHeight+laneHeight/2;
+            int mid=top+ch*laneHeight+laneHeight/2;
             dc.SetPen(wxPen(wxColour(63,73,81))); dc.DrawLine(0,mid,w,mid);
             if(ch<int(peaks_.size())) {
                 dc.SetPen(wxPen(wxColour(109,199,186)));
@@ -95,10 +162,23 @@ private:
                 }
             }
         }
+        if(rangeChanged_ && frames_) {
+            int a=frameX(start_),z=frameX(end_);
+            dc.SetPen(*wxTRANSPARENT_PEN); dc.SetBrush(wxBrush(wxColour(18,23,27),wxBRUSHSTYLE_BDIAGONAL_HATCH));
+            dc.DrawRectangle(0,top,a,std::max(0,h-top-24)); dc.DrawRectangle(z+1,top,w-z-1,std::max(0,h-top-24));
+            for(bool start:{true,false}) {
+                auto color=start?wxColour(109,199,186):wxColour(240,185,100);
+                int x=frameX(start?start_:end_); auto rect=markerRect(start);
+                dc.SetPen(wxPen(color)); dc.DrawLine(x,rect.GetBottom(),x,h-24);
+                dc.SetBrush(wxBrush(color)); dc.DrawRoundedRectangle(rect,3);
+                dc.SetTextForeground(wxColour(18,23,27)); dc.SetFont(GetFont().Smaller());
+                dc.DrawText(markerText(start),rect.x+8,rect.y+2);
+            }
+        }
         dc.SetTextForeground(wxColour(163,177,187)); dc.SetFont(GetFont().Smaller());
         dc.DrawText(peaks_.size()==2?wxString::FromUTF8("L / R · 0 s"):"0 s",12,h-20);
         auto end=number(seconds_,3)+" s"; auto ts=dc.GetTextExtent(end); dc.DrawText(end,w-ts.x-12,h-20);
-        if(position_>0) { int x=12+int(position_*(w-24)); dc.SetPen(*wxWHITE_PEN); dc.DrawLine(x,0,x,h-23); }
+        if(position_>0) { int x=12+int(position_*(w-24)); dc.SetPen(*wxWHITE_PEN); dc.DrawLine(x,top,x,h-23); }
     }
 };
 
@@ -150,7 +230,7 @@ class Editor final : public wxFrame {
     wxChoice* filter_{};
     wxStaticText *sampleTitle_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryLabel_{},*memoryText_{};
     wxPanel* memoryPanel_{};
-    wxTextCtrl *name_{},*start_{},*end_{},*loop_{},*stretch_{},*level_{};
+    wxTextCtrl *name_{},*loop_{},*stretch_{},*level_{};
     wxButton *rename_{},*replace_{},*copy_{},*move_{};
     wxGauge* memory_{};
     WaveView* wave_{};
@@ -311,7 +391,7 @@ private:
             search_->ChangeValue(""); filter_->SetSelection(0);
             fillSongs(); refreshLibrary();
             updateDocumentState();
-            showActivity(wxString::Format(wxS("Libreria caricata · %zu campioni · Audio completo, senza gli effetti del pattern."),doc_->samples().size()));
+            showActivity(wxString::Format(wxS("Libreria caricata · %zu campioni · Ascolto tra Inizio e Fine, senza gli effetti del pattern."),doc_->samples().size()));
             if(!doc_->warnings().empty()) {
                 wxString message;
                 for(const auto& w:doc_->warnings()) message+=text(w)+"\n";
@@ -741,8 +821,18 @@ private:
         sampleTitle_=label(inspector,"Seleziona un campione",15,true); ins->Add(sampleTitle_,0,wxBOTTOM,6);
         sampleMeta_=label(inspector,"Apri una libreria per iniziare",10,false,true); ins->Add(sampleMeta_,0,wxBOTTOM,14);
         wave_=new WaveView(inspector); ins->Add(wave_,0,wxEXPAND|wxBOTTOM,10);
-        wave_->SetToolTip("Fai clic per ascoltare il campione dall'inizio");
-        wave_->Bind(wxEVT_LEFT_UP,[this](wxMouseEvent&){play();});
+        wave_->SetToolTip("Trascina Inizio/Fine per scegliere il tratto. Clic sull'onda per ascoltare.");
+        wave_->editRange([this]{stop(); cleanup();},[this](std::uint32_t start,std::uint32_t end){
+            if(!doc_ || !selected_) return;
+            try {
+                if(doc_->setSampleRange(*selected_,start,end)) {
+                    select(*selected_); updateDocumentState();
+                    showActivity("Marker aggiornati. Salva una copia ESX per conservare la modifica.");
+                }
+            } catch(const std::exception& e) {
+                select(*selected_); wxMessageBox(wxString::FromUTF8(e.what()),"Marker del campione",wxOK|wxICON_ERROR,this);
+            }
+        },[this]{play();});
         auto* playback=new wxBoxSizer(wxHORIZONTAL); playback->AddStretchSpacer();
         playTime_=label(inspector,wxString::FromUTF8("—"),10,false,true); playback->Add(playTime_,0,wxALIGN_CENTER_VERTICAL); ins->Add(playback,0,wxEXPAND|wxBOTTOM,18);
         auto* properties=new wxStaticBoxSizer(wxVERTICAL,inspector,wxString::FromUTF8("Proprietà del campione")); auto* parent=properties->GetStaticBox(); auto* grid=new wxFlexGridSizer(2,10,14); grid->AddGrowableCol(1);
@@ -751,7 +841,7 @@ private:
             auto* control=new wxTextCtrl(parent,wxID_ANY,wxString::FromUTF8("—"),wxDefaultPosition,wxDefaultSize,wxTE_READONLY);
             grid->Add(control,1,wxEXPAND); return control;
         };
-        name_=field("Nome"); start_=field("Inizio"); end_=field("Fine"); loop_=field("Inizio loop"); stretch_=field("Stretch step"); level_=field("Play level");
+        name_=field("Nome"); loop_=field("Inizio loop"); stretch_=field("Stretch step"); level_=field("Play level");
         properties->Add(grid,1,wxEXPAND|wxALL,12); ins->Add(properties,0,wxEXPAND|wxBOTTOM,14);
         rename_=new wxButton(inspector,wxID_ANY,wxString::FromUTF8("Rinomina campione…")); rename_->Disable();
         rename_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){renameSample();}); ins->Add(rename_,0,wxBOTTOM,12);
@@ -907,7 +997,7 @@ private:
                 auto preview=doc_->previewDeletion(numbers);
                 sampleMeta_->SetLabel("Audio: "+number(preview.audioBytes/1048576.,2)+wxString::FromUTF8(" MiB · ")+wxString::Format(wxS("%zu pattern coinvolti"),preview.patterns.size()));
             }
-            for(auto* field:{name_,start_,end_,loop_,stretch_,level_}) field->ChangeValue(wxString::FromUTF8("—"));
+            for(auto* field:{name_,loop_,stretch_,level_}) field->ChangeValue(wxString::FromUTF8("—"));
             playTime_->SetLabel(wxString::FromUTF8("—")); usage_->SetLabel("Assegnazioni nei pattern"); usageDetail_->SetLabel(wxString::FromUTF8("—"));
             sampleTitle_->GetParent()->Layout();
         }
@@ -916,12 +1006,12 @@ private:
         stop(); cleanup(); selected_=i; const auto& s=doc_->samples()[i];
         sampleTitle_->SetLabel(text(s.slot())+wxString::FromUTF8(" · ")+text(s.name));
         sampleMeta_->SetLabel((s.channels==1?"Mono":"Stereo")+wxString::FromUTF8(" · ")+wxString::Format(wxS("%u Hz · 16 bit"),s.rate));
-        name_->ChangeValue(text(s.name)); start_->ChangeValue(wxString::Format(wxS("%u"),s.start)); end_->ChangeValue(wxString::Format(wxS("%u"),s.end));
+        name_->ChangeValue(text(s.name));
         loop_->ChangeValue(s.loop && *s.loop<s.end?wxString::Format(wxS("%u"),*s.loop):"Off");
         stretch_->ChangeValue(s.stretch==255?"Off":s.stretch<128?wxString::Format(wxS("%d"),s.stretch+1):"Da verificare");
         level_->ChangeValue(s.level==1?"+12 dB":s.level==0?"0 dB":"Da verificare");
         wave_->set(*doc_,s); wave_->SetCursor(wxCursor(wxCURSOR_HAND)); rename_->Enable(); replace_->Enable(); copy_->Enable(); move_->Enable();
-        playTime_->SetLabel("0,000 / "+number(s.seconds(),3)+" s");
+        playTime_->SetLabel("0,000 / "+number(s.rangeSeconds(),3)+" s");
         usage_->SetLabel(wxString::Format(wxS("Assegnato in %zu pattern"),s.patterns.size()));
         wxString detail;
         for(std::size_t n=0;n<std::min<std::size_t>(8,s.patterns.size());++n) {
@@ -966,10 +1056,10 @@ private:
         timer_.Stop(); audio_.stop();
         if(wave_) {
             wave_->position(0);
-            wave_->SetToolTip("Fai clic per ascoltare il campione dall'inizio");
+            wave_->SetToolTip("Trascina Inizio/Fine per scegliere il tratto. Clic sull'onda per ascoltare.");
         }
         if(selected_ && doc_ && playTime_) {
-            playTime_->SetLabel("0,000 / "+number(doc_->samples()[*selected_].seconds(),3)+" s");
+            playTime_->SetLabel("0,000 / "+number(doc_->samples()[*selected_].rangeSeconds(),3)+" s");
             playTime_->GetParent()->Layout();
         }
     }
@@ -977,20 +1067,21 @@ private:
         if(timer_.IsRunning()) { stop(); return; }
         if(!selected_ || !doc_) return;
         try {
-            cleanup(); auto bytes=doc_->wav(doc_->samples()[*selected_]);
+            cleanup(); const auto& sample=doc_->samples()[*selected_]; auto bytes=doc_->previewWav(sample);
             auto stem=wxFileName::CreateTempFileName("electribe-"); temp_=stem+".wav"; wxRemoveFile(stem);
             wxFFile f(temp_,"wb"); if(!f.IsOpened() || f.Write(bytes.data(),bytes.size())!=bytes.size()) throw std::runtime_error("Impossibile preparare l'audio per l'ascolto."); f.Close();
             std::string error;
             if(!audio_.play(pathOf(temp_),error)) throw std::runtime_error(error);
             clock_.Start(); timer_.Start(30);
-            wave_->SetToolTip("Fai clic per fermare la riproduzione");
+            wave_->position(double(sample.start)/std::max<std::uint32_t>(1,sample.frames-1));
+            wave_->SetToolTip("Clic sull'onda per fermare. Trascina Inizio/Fine per cambiare il tratto.");
         } catch(const std::exception& e) { stop(); cleanup(); wxMessageBox(wxString::FromUTF8(e.what()),"Ascolto",wxOK|wxICON_ERROR,this); }
     }
     void tick(wxTimerEvent&) {
         if(!selected_ || !doc_) { stop(); return; }
         const auto& s=doc_->samples()[*selected_]; double elapsed=clock_.Time()/1000.;
-        if(elapsed>=s.seconds()) { stop(); return; }
-        wave_->position(elapsed/s.seconds()); playTime_->SetLabel(number(elapsed,3)+" / "+number(s.seconds(),3)+" s");
+        if(elapsed>=s.rangeSeconds()) { stop(); return; }
+        wave_->position((s.start+elapsed*s.rate)/std::max<std::uint32_t>(1,s.frames-1)); playTime_->SetLabel(number(elapsed,3)+" / "+number(s.rangeSeconds(),3)+" s");
         playTime_->GetParent()->Layout();
     }
     void exportWav() {
