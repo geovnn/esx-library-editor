@@ -133,3 +133,7 @@ Compilazione e verifica UI macOS completate sulla libreria di prova mono/stereo:
 L’11 dicembre 2026 rimosso il riepilogo dei campioni dal footer e spostato al suo posto l’indicatore della memoria, allineato a sinistra. La versione resta a destra; i conteggi rimangono nel filtro dei campioni. Il gruppo della memoria si abbrevia solo quando lo spazio disponibile lo richiede.
 
 Compilazione e verifica visiva sul Mac completate con ESX-Factory-Data.esx: memoria 207,4 / 285,3 s a sinistra e versione a destra, senza riepilogo dei campioni nel footer. Nessun dato ESX modificato; suite core e prove multipiattaforma non ripetute per questa modifica di layout.
+
+## Rimozione del pulsante Seleziona visibili
+
+L’11 dicembre 2026 rimosso il pulsante Seleziona visibili e la relativa riga sotto l’elenco, recuperando spazio per i campioni. Seleziona tutto resta nel menu Modifica e con Cmd/Ctrl+A quando l’elenco ha il focus. Modifica limitata all’interfaccia; verifiche: compilazione macOS e controllo del diff, senza ripetere suite core o prove nelle VM.

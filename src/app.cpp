@@ -721,11 +721,6 @@ private:
         });
         list_->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED,[this](wxDataViewEvent&){renameSample();});
         bs->Add(list_,1,wxEXPAND);
-        auto* selectionBar=new wxBoxSizer(wxHORIZONTAL);
-        selectionBar->AddStretchSpacer();
-        auto* selectVisible=new wxButton(browser,wxID_ANY,"Seleziona visibili");
-        selectVisible->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){if(!fileDialogPending_ && !closing_) {list_->SelectAll(); updateSelection();}});
-        selectionBar->Add(selectVisible); bs->Add(selectionBar,0,wxEXPAND|wxTOP,9);
         browser->SetSizer(bs);
         browser->Bind(wxEVT_SIZE,[this,browser,filters](wxSizeEvent& event){
             const bool narrow=event.GetSize().x<browser->FromDIP(420);
