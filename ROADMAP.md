@@ -159,3 +159,9 @@ L’11 dicembre 2026 rimossa la label Campioni sopra la ricerca e la relativa ri
 L’11 dicembre 2026 collegato il clic sinistro sulla forma d’onda nell’ispettore all’ascolto del campione selezionato dall’inizio. Un secondo clic riavvia l’audio; il pulsante Ascolta/Ferma conserva la funzione di avvio/arresto. Cursore a mano quando è selezionato un solo campione e suggerimento sul clic. Senza selezione il clic non avvia nulla. Riutilizzati player, gestione degli errori, file temporanei e contatore esistenti.
 
 Compilazione e collaudo UI macOS completati: clic senza selezione, avvio di 197 FR1 (8,896 s), avanzamento del contatore e cursore, riavvio al secondo clic (contatore da 0,481 a 0,301 s), arresto tramite Ferma e ritorno a zero; osservato anche il ritorno automatico a riposo al termine. Nessun dato ESX modificato. Suite core e prove nelle VM non ripetute per questa modifica dell’interfaccia; qualità sonora percepita non misurata.
+
+## Play e stop sulla forma d’onda
+
+L’11 dicembre 2026 rimosso il pulsante Ascolta/Ferma dall’ispettore. Il clic sulla forma d’onda usa ora la precedente logica alternata del pulsante: avvia dall’inizio quando è ferma e interrompe azzerando cursore e contatore quando è in riproduzione. Il suggerimento cambia fra ascolto e arresto; il contatore resta sotto la forma d’onda. Le anteprime nel dialogo di sostituzione conservano i propri controlli.
+
+Compilazione macOS e controllo del diff completati; assenza del pulsante verificata nella UI con 197 FR1. Il collaudo automatico dei clic alternati non è stato completato: il controllo grafico ha restituito noWindowsAvailable durante gli input a coordinate, anche dopo aver ricollegato e portato in primo piano la finestra. Logica di alternanza verificata nel sorgente, player e stop già collaudati nella modifica precedente. Nessun dato ESX modificato; suite core e prove nelle VM non ripetute.

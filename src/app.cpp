@@ -151,7 +151,7 @@ class Editor final : public wxFrame {
     wxStaticText *sampleTitle_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryLabel_{},*memoryText_{};
     wxPanel* memoryPanel_{};
     wxTextCtrl *name_{},*start_{},*end_{},*loop_{},*stretch_{},*level_{};
-    wxButton *play_{},*rename_{},*replace_{},*copy_{},*move_{};
+    wxButton *rename_{},*replace_{},*copy_{},*move_{};
     wxGauge* memory_{};
     WaveView* wave_{};
     wxTimer timer_;
@@ -742,9 +742,8 @@ private:
         sampleMeta_=label(inspector,"Apri una libreria per iniziare",10,false,true); ins->Add(sampleMeta_,0,wxBOTTOM,14);
         wave_=new WaveView(inspector); ins->Add(wave_,0,wxEXPAND|wxBOTTOM,10);
         wave_->SetToolTip("Fai clic per ascoltare il campione dall'inizio");
-        wave_->Bind(wxEVT_LEFT_UP,[this](wxMouseEvent&){startPlayback();});
-        auto* playback=new wxBoxSizer(wxHORIZONTAL); play_=new wxButton(inspector,wxID_ANY,wxString::FromUTF8("▶  Ascolta"),wxDefaultPosition,wxSize(115,-1)); play_->Disable();
-        play_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){play();}); playback->Add(play_); playback->AddStretchSpacer();
+        wave_->Bind(wxEVT_LEFT_UP,[this](wxMouseEvent&){play();});
+        auto* playback=new wxBoxSizer(wxHORIZONTAL); playback->AddStretchSpacer();
         playTime_=label(inspector,wxString::FromUTF8("—"),10,false,true); playback->Add(playTime_,0,wxALIGN_CENTER_VERTICAL); ins->Add(playback,0,wxEXPAND|wxBOTTOM,18);
         auto* properties=new wxStaticBoxSizer(wxVERTICAL,inspector,wxString::FromUTF8("Proprietà del campione")); auto* parent=properties->GetStaticBox(); auto* grid=new wxFlexGridSizer(2,10,14); grid->AddGrowableCol(1);
         auto field=[&](const wxString& title) {
@@ -901,7 +900,7 @@ private:
             auto found=std::find_if(doc_->samples().begin(),doc_->samples().end(),[&](const auto& s){return s.number==numbers[0];});
             select(static_cast<std::size_t>(found-doc_->samples().begin()));
         } else {
-            stop(); cleanup(); selected_.reset(); wave_->clear(); wave_->SetCursor(wxCursor(wxCURSOR_ARROW)); play_->Disable(); rename_->Disable(); replace_->Disable(); copy_->Disable(); move_->Disable();
+            stop(); cleanup(); selected_.reset(); wave_->clear(); wave_->SetCursor(wxCursor(wxCURSOR_ARROW)); rename_->Disable(); replace_->Disable(); copy_->Disable(); move_->Disable();
             sampleTitle_->SetLabel(numbers.empty()?"Nessun campione selezionato":wxString::Format(wxS("%zu campioni selezionati"),numbers.size()));
             if(numbers.empty()) sampleMeta_->SetLabel(doc_ && doc_->samples().empty()?wxString::FromUTF8("Libreria vuota · usa Modifica → Importa WAV per aggiungere campioni"):"Prova un altro filtro o apri una libreria");
             else {
@@ -921,7 +920,7 @@ private:
         loop_->ChangeValue(s.loop && *s.loop<s.end?wxString::Format(wxS("%u"),*s.loop):"Off");
         stretch_->ChangeValue(s.stretch==255?"Off":s.stretch<128?wxString::Format(wxS("%d"),s.stretch+1):"Da verificare");
         level_->ChangeValue(s.level==1?"+12 dB":s.level==0?"0 dB":"Da verificare");
-        wave_->set(*doc_,s); wave_->SetCursor(wxCursor(wxCURSOR_HAND)); play_->Enable(); rename_->Enable(); replace_->Enable(); copy_->Enable(); move_->Enable();
+        wave_->set(*doc_,s); wave_->SetCursor(wxCursor(wxCURSOR_HAND)); rename_->Enable(); replace_->Enable(); copy_->Enable(); move_->Enable();
         playTime_->SetLabel("0,000 / "+number(s.seconds(),3)+" s");
         usage_->SetLabel(wxString::Format(wxS("Assegnato in %zu pattern"),s.patterns.size()));
         wxString detail;
@@ -965,8 +964,10 @@ private:
     }
     void stop() {
         timer_.Stop(); audio_.stop();
-        if(play_) play_->SetLabel(wxString::FromUTF8("▶  Ascolta"));
-        if(wave_) wave_->position(0);
+        if(wave_) {
+            wave_->position(0);
+            wave_->SetToolTip("Fai clic per ascoltare il campione dall'inizio");
+        }
         if(selected_ && doc_ && playTime_) {
             playTime_->SetLabel("0,000 / "+number(doc_->samples()[*selected_].seconds(),3)+" s");
             playTime_->GetParent()->Layout();
@@ -974,18 +975,15 @@ private:
     }
     void play() {
         if(timer_.IsRunning()) { stop(); return; }
-        startPlayback();
-    }
-    void startPlayback() {
         if(!selected_ || !doc_) return;
-        stop();
         try {
             cleanup(); auto bytes=doc_->wav(doc_->samples()[*selected_]);
             auto stem=wxFileName::CreateTempFileName("electribe-"); temp_=stem+".wav"; wxRemoveFile(stem);
             wxFFile f(temp_,"wb"); if(!f.IsOpened() || f.Write(bytes.data(),bytes.size())!=bytes.size()) throw std::runtime_error("Impossibile preparare l'audio per l'ascolto."); f.Close();
             std::string error;
             if(!audio_.play(pathOf(temp_),error)) throw std::runtime_error(error);
-            clock_.Start(); play_->SetLabel(wxString::FromUTF8("■  Ferma")); timer_.Start(30);
+            clock_.Start(); timer_.Start(30);
+            wave_->SetToolTip("Fai clic per fermare la riproduzione");
         } catch(const std::exception& e) { stop(); cleanup(); wxMessageBox(wxString::FromUTF8(e.what()),"Ascolto",wxOK|wxICON_ERROR,this); }
     }
     void tick(wxTimerEvent&) {

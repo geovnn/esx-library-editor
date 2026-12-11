@@ -30,7 +30,7 @@ Per aprire e salvare una libreria usare il menu File oppure Cmd/Ctrl+O e Cmd/Ctr
 «Importa WAV…», «Esporta WAV…» ed «Elimina campioni…» sono nel menu Modifica; i tre pulsanti nella pagina Campioni sono stati rimossi. Importazione: Cmd/Ctrl+I. Esportazione del campione selezionato: Cmd/Ctrl+Shift+E. Esportazione ed eliminazione si abilitano quando la selezione è compatibile con l’operazione.
 
 La pagina Campioni inizia direttamente con ricerca e filtro, senza ripetere l’etichetta della scheda sopra i controlli.
-Un clic sulla forma d’onda del campione selezionato avvia l’ascolto dall’inizio, anche se è già in riproduzione. Il pulsante Ascolta/Ferma consente di avviare o interrompere l’audio.
+Un clic sulla forma d’onda del campione selezionato avvia l’ascolto dall’inizio; un secondo clic ferma la riproduzione e azzera il contatore. Il clic successivo riparte dall’inizio. Il pulsante Ascolta/Ferma è stato rimosso; il suggerimento sulla forma d’onda indica l’azione disponibile.
 
 Il tasto destro nell’elenco apre il menu contestuale con Esporta WAV, Elimina campioni, Rinomina campione, Copia campione, Sposta campione e Seleziona tutto. Un clic destro su una riga già selezionata conserva la selezione multipla; su un’altra riga seleziona quel campione. Esportazione, rinomina, copia e spostamento richiedono un solo campione; eliminazione opera anche su più campioni. Seleziona tutto include soltanto i risultati del filtro corrente. Taglia, Copia e Incolla sono presenti ma disabilitati sui campioni: la clipboard dei campioni non è ancora implementata. I comandi restano disponibili anche nel menu Modifica.
 
