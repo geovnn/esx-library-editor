@@ -150,7 +150,7 @@ class Editor final : public wxFrame {
     wxStaticText *sampleTitle_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryLabel_{},*memoryText_{};
     wxPanel* memoryPanel_{};
     wxTextCtrl *name_{},*start_{},*end_{},*loop_{},*stretch_{},*level_{};
-    wxButton *play_{},*export_{},*rename_{},*import_{},*replace_{},*delete_{},*copy_{},*move_{};
+    wxButton *play_{},*rename_{},*replace_{},*copy_{},*move_{};
     wxGauge* memory_{};
     WaveView* wave_{};
     wxTimer timer_;
@@ -172,8 +172,6 @@ public:
         file->Append(idRenameLibrary,wxString::FromUTF8("Rinomina libreria…"));
         file->Append(idMoveLibrary,wxString::FromUTF8("Sposta libreria…"));
 #endif
-        file->Append(idExportWav,wxString::FromUTF8("Esporta campione WAV…\tCtrl+Shift+E"));
-        file->Append(idImportWav,wxString::FromUTF8("Importa campione WAV…\tCtrl+I"));
         file->Append(idReplaceWav,wxString::FromUTF8("Sostituisci campione WAV…\tCtrl+Shift+I"));
         file->AppendSeparator(); file->Append(wxID_EXIT,"Chiudi\tCtrl+W");
         menu->Append(file,"File");
@@ -184,8 +182,11 @@ public:
 #else
         edit->Append(wxID_REDO,"Ripristina modifica\tCtrl+Y");
 #endif
-        edit->AppendSeparator(); edit->Append(idRenameSample,wxString::FromUTF8("Rinomina campione…\tF2"));
+        edit->AppendSeparator();
+        edit->Append(idImportWav,wxString::FromUTF8("Importa WAV…\tCtrl+I"));
+        edit->Append(idExportWav,wxString::FromUTF8("Esporta WAV…\tCtrl+Shift+E"));
         edit->Append(idDeleteSamples,wxString::FromUTF8("Elimina campioni…"));
+        edit->AppendSeparator(); edit->Append(idRenameSample,wxString::FromUTF8("Rinomina campione…\tF2"));
         edit->Append(idCopySample,wxString::FromUTF8("Copia campione…\tCtrl+Shift+C"));
         edit->Append(idMoveSample,wxString::FromUTF8("Sposta campione…\tCtrl+Shift+M"));
         edit->AppendSeparator();
@@ -308,7 +309,7 @@ private:
             doc_=std::move(next); source_=path; savedPath_.clear(); selected_.reset();
             search_->ChangeValue(""); filter_->SetSelection(0);
             fillSongs(); refreshLibrary();
-            import_->Enable(); updateDocumentState();
+            updateDocumentState();
             showActivity(wxString::Format(wxS("Libreria caricata · %zu campioni · Audio completo, senza gli effetti del pattern."),doc_->samples().size()));
             if(!doc_->warnings().empty()) {
                 wxString message;
@@ -699,10 +700,6 @@ private:
     void makeSamples() {
         auto* page=new wxPanel(tabs_); auto* outer=new wxBoxSizer(wxVERTICAL); auto* title=new wxBoxSizer(wxHORIZONTAL);
         title->Add(label(page,"Campioni",17,true),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
-        title->AddStretchSpacer();
-        import_=new wxButton(page,wxID_ANY,wxString::FromUTF8("Importa WAV…")); import_->Disable(); import_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueFileDialog(FilePurpose::OpenWav);}); title->Add(import_,0,wxLEFT,8);
-        export_=new wxButton(page,wxID_ANY,wxString::FromUTF8("Esporta WAV…")); export_->Disable(); export_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueFileDialog(FilePurpose::SaveWav);}); title->Add(export_,0,wxLEFT,8);
-        delete_=new wxButton(page,wxID_ANY,wxString::FromUTF8("Elimina campioni…")); delete_->Disable(); delete_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueDeletion();}); title->Add(delete_,0,wxLEFT,8);
         outer->Add(title,0,wxEXPAND|wxALL,16);
         auto* main=new wxBoxSizer(wxHORIZONTAL); auto* browser=new wxPanel(page); auto* bs=new wxBoxSizer(wxVERTICAL); auto* filters=new wxBoxSizer(wxHORIZONTAL);
         search_=new wxSearchCtrl(browser,wxID_ANY); search_->SetDescriptiveText("Cerca nome o slot campione"); search_->ShowCancelButton(true);
@@ -859,14 +856,13 @@ private:
     }
     void updateSelection() {
         auto numbers=selectedNumbers();
-        delete_->Enable(!numbers.empty());
         if(numbers.size()==1) {
             auto found=std::find_if(doc_->samples().begin(),doc_->samples().end(),[&](const auto& s){return s.number==numbers[0];});
             select(static_cast<std::size_t>(found-doc_->samples().begin()));
         } else {
-            stop(); cleanup(); selected_.reset(); wave_->clear(); play_->Disable(); export_->Disable(); rename_->Disable(); replace_->Disable(); copy_->Disable(); move_->Disable();
+            stop(); cleanup(); selected_.reset(); wave_->clear(); play_->Disable(); rename_->Disable(); replace_->Disable(); copy_->Disable(); move_->Disable();
             sampleTitle_->SetLabel(numbers.empty()?"Nessun campione selezionato":wxString::Format(wxS("%zu campioni selezionati"),numbers.size()));
-            if(numbers.empty()) sampleMeta_->SetLabel(doc_ && doc_->samples().empty()?wxString::FromUTF8("Libreria vuota · usa Importa WAV per aggiungere campioni"):"Prova un altro filtro o apri una libreria");
+            if(numbers.empty()) sampleMeta_->SetLabel(doc_ && doc_->samples().empty()?wxString::FromUTF8("Libreria vuota · usa Modifica → Importa WAV per aggiungere campioni"):"Prova un altro filtro o apri una libreria");
             else {
                 auto preview=doc_->previewDeletion(numbers);
                 sampleMeta_->SetLabel("Audio: "+number(preview.audioBytes/1048576.,2)+wxString::FromUTF8(" MiB · ")+wxString::Format(wxS("%zu pattern coinvolti"),preview.patterns.size()));
@@ -884,7 +880,7 @@ private:
         loop_->ChangeValue(s.loop && *s.loop<s.end?wxString::Format(wxS("%u"),*s.loop):"Off");
         stretch_->ChangeValue(s.stretch==255?"Off":s.stretch<128?wxString::Format(wxS("%d"),s.stretch+1):"Da verificare");
         level_->ChangeValue(s.level==1?"+12 dB":s.level==0?"0 dB":"Da verificare");
-        wave_->set(*doc_,s); play_->Enable(); export_->Enable(); rename_->Enable(); replace_->Enable(); copy_->Enable(); move_->Enable();
+        wave_->set(*doc_,s); play_->Enable(); rename_->Enable(); replace_->Enable(); copy_->Enable(); move_->Enable();
         playTime_->SetLabel("0,000 / "+number(s.seconds(),3)+" s");
         usage_->SetLabel(wxString::Format(wxS("Assegnato in %zu pattern"),s.patterns.size()));
         wxString detail;

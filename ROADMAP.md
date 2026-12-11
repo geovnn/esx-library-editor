@@ -137,3 +137,9 @@ Compilazione e verifica visiva sul Mac completate con ESX-Factory-Data.esx: memo
 ## Rimozione del pulsante Seleziona visibili
 
 L’11 dicembre 2026 rimosso il pulsante Seleziona visibili e la relativa riga sotto l’elenco, recuperando spazio per i campioni. Seleziona tutto resta nel menu Modifica e con Cmd/Ctrl+A quando l’elenco ha il focus. Modifica limitata all’interfaccia; verifiche: compilazione macOS e controllo del diff, senza ripetere suite core o prove nelle VM.
+
+## Comandi WAV ed eliminazione nel menu Modifica
+
+L’11 dicembre 2026 rimossi dalla pagina Campioni i pulsanti Importa WAV, Esporta WAV ed Elimina campioni. Le tre voci sono raccolte nel menu Modifica; importazione ed esportazione sono state spostate dal menu File, senza duplicare Elimina campioni già presente. Conservati gestori, condizioni di abilitazione e scorciatoie Cmd/Ctrl+I e Cmd/Ctrl+Shift+E. Rimossi i riferimenti ai pulsanti durante caricamento e aggiornamento della selezione.
+
+Compilazione macOS e verifica UI delle tre voci nel menu Modifica e dell’assenza dei pulsanti completate. I gestori e le condizioni del menu sono stati controllati nel sorgente; i dialoghi operativi non sono stati nuovamente collaudati. Nessun dato ESX modificato; suite core e prove multipiattaforma non ripetute per questa modifica dell’interfaccia.
