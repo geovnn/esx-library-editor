@@ -174,5 +174,80 @@ void playbackTimelineTests() {
     s.start=100;s.end=1001;s.loop=400;
     check(!s.previewLoopStart() && s.previewElapsed(10)==0,"Out-of-range markers must not create a playback loop");
 }
+void parameterTests() {
+    const auto raw=fixture();auto d=esx::Document::parse(raw);
+    auto full=d.wav(sample(d,0)),preview=d.previewWav(sample(d,0));
+    check(!d.setSampleStretch(0,0) && !d.setSamplePlayLevel(0,0) && !d.canUndo(),"Unchanged parameters must not create history");
+    check(d.setSampleStretch(0,1) && sample(d,0).stretch==0 && d.isModified(),"Stretch step 1 must encode as raw zero");
+    auto expected=raw;expected[0x1b0100+36]=0;
+    check(d.serialize()==expected && d.originalBytes()==raw,"Stretch edit must change only its byte");
+    check(d.wav(sample(d,0))==full && d.previewWav(sample(d,0))==preview,"Parameters must preserve PCM and raw preview");
+    check(d.undo() && d.serialize()==raw && !d.isModified(),"Stretch undo must restore exact original");
+    check(d.redo() && d.serialize()==expected,"Stretch redo must restore exact edited bytes");
+    d.markSaved();check(!d.isModified() && d.canUndo(),"Parameter save point must be clean with history retained");
+    check(d.undo() && d.isModified() && d.redo() && !d.isModified(),"Parameter undo/redo must track save point");
+    d.setSamplePlayLevel(0,12);expected[0x1b0100+34]=1;
+    check(d.serialize()==expected && sample(d,0).level==1,"Play level +12 must encode only raw level one");
+    check(d.undo() && sample(d,0).level==0 && sample(d,0).stretch==0,"Level undo must retain stretch edit");
+    check(d.redo() && d.serialize()==expected,"Level redo must retain stretch edit");
+    auto both=d.serialize();check(!d.setSamplePlayLevel(0,12) && !d.setSampleStretch(0,1) && d.serialize()==both,"Repeated parameter values must be no-ops");
+    bool encodings=true;
+    for(int steps=0;steps<=128;++steps) {
+        auto item=esx::Document::parse(raw);item.setSampleStretch(0,steps);
+        auto bytes=item.serialize();auto reopened=esx::Document::parse(bytes);
+        auto value=steps==0?255:steps-1;
+        auto exact=raw;exact[0x1b0100+36]=value;
+        encodings&=bytes==exact && sample(reopened,0).stretch==value;
+    }
+    check(encodings,"All 129 stretch choices must serialize and reopen without altering other bytes");
+    d=esx::Document::parse(raw);d.setSampleStretch(1,128);d.setSamplePlayLevel(1,12);
+    expected=raw;expected[0x1b2900+40]=127;expected[0x1b2900+38]=1;
+    check(d.serialize()==expected && !sample(d,256).loop,"Stereo parameters must use stereo offsets only");
+    check(d.wav(sample(d,256))==esx::Document::parse(raw).wav(sample(esx::Document::parse(raw),256)),"Stereo parameter edits must preserve both PCM channels");
+    both=d.serialize();
+    for(int bad:{-1,129,255}) reject([&]{d.setSampleStretch(0,bad);},"Invalid stretch accepted");
+    for(int bad:{-12,1,6,24}) reject([&]{d.setSamplePlayLevel(0,bad);},"Invalid Play level accepted");
+    reject([&]{d.setSampleStretch(999,16);},"Stretch on missing sample accepted");
+    reject([&]{d.setSamplePlayLevel(999,12);},"Level on missing sample accepted");
+    check(d.serialize()==both,"Invalid parameter edits must be atomic");
+    auto unusual=raw;unusual[0x1b0100+36]=128;unusual[0x1b0100+34]=7;d=esx::Document::parse(unusual);
+    check(d.serialize()==unusual && !d.isModified(),"Unrecognized raw parameter values must be preserved untouched");
+    d.setSamplePlayLevel(0,0);expected=unusual;expected[0x1b0100+34]=0;
+    check(d.serialize()==expected && sample(d,0).stretch==128,"Changing level must preserve unrecognized stretch");
+    check(d.undo() && d.serialize()==unusual,"Undo must restore unrecognized level and stretch");
+    d.setSampleStretch(0,16);expected=unusual;expected[0x1b0100+36]=15;
+    check(d.serialize()==expected && sample(d,0).level==7,"Changing stretch must preserve unrecognized level");
+    check(d.undo() && d.serialize()==unusual,"Undo stretch must restore raw reserved value");
+    d=esx::Document::parse(raw);d.setSampleStretch(0,16);d.setSamplePlayLevel(0,12);auto parameters=d.serialize();
+    d.setSampleRange(0,1,6);d.setSampleLoop(0,4);d.renameSample(0,"PARAM");
+    check(sample(d,0).stretch==15 && sample(d,0).level==1,"Marker and name edits must preserve parameters");
+    check(d.undo() && d.undo() && d.undo() && d.serialize()==parameters,"Interleaved marker/name history must return to parameter snapshot");
+    d.transferSample(0,1,false);check(sample(d,1).stretch==15 && sample(d,1).level==1,"Copy must retain effective parameters");
+    d.setSampleStretch(index(d,1),8);d.setSamplePlayLevel(index(d,1),0);
+    check(sample(d,0).stretch==15 && sample(d,0).level==1,"Copied parameter edits must not change source");
+    check(d.undo() && d.undo() && sample(d,1).stretch==15 && sample(d,1).level==1,"Undo copied edits must restore snapshot parameters");
+    check(d.undo() && d.serialize()==parameters,"Undo copy must preserve source parameter overlays");
+    d.transferSample(0,1,true);check(sample(d,1).stretch==15 && sample(d,1).level==1,"Move must retain effective parameters");
+    check(d.undo() && d.serialize()==parameters && d.redo() && d.undo() && d.serialize()==parameters,"Move undo/redo must restore parameters exactly");
+    d.deleteSamples({0});esx::WavAudio audio{44100,1,{1,2,3,4,5,6,7,8,9,10}};d.importWav(audio,"NEW",0);
+    check(sample(d,0).stretch==255 && sample(d,0).level==0,"Reused slot must not inherit deleted parameters");
+    check(d.undo() && d.undo() && d.serialize()==parameters,"Undo import/delete must restore prior parameters");
+    d=esx::Document::parse(raw);d.setSampleStretch(0,16);d.setSamplePlayLevel(0,12);d.setSampleRange(0,1,6);both=d.serialize();
+    d.replaceWav(0,audio);
+    check(sample(d,0).stretch==255 && sample(d,0).level==1 && sample(d,0).start==0,"Replacement must reset stretch and markers while retaining edited level");
+    check(d.undo() && d.serialize()==both && d.redo() && sample(d,0).level==1,"Replacement undo/redo must retain and restore parameter overlays");
+    for(bool copied:{false,true}) {
+        d=esx::Document::parse(raw);d.importWav(audio,"NEW",1);
+        if(copied) d.transferSample(1,2,true);
+        int n=copied?2:1;d.setSampleStretch(index(d,n),64);d.setSamplePlayLevel(index(d,n),12);both=d.serialize();
+        auto replacement=audio;replacement.pcm.push_back(11);d.replaceWav(n,replacement);
+        check(sample(d,n).stretch==255 && sample(d,n).level==1,"Replacing imported/copied audio must reset stretch but preserve level");
+        check(d.undo() && d.serialize()==both,"Undo imported/copied replacement must restore exact parameters");
+    }
+    d=esx::Document::parse(raw);d.setSampleStretch(0,16);d.setSamplePlayLevel(0,12);d.setSampleStretch(1,128);d.setSamplePlayLevel(1,12);both=d.serialize();
+    d.deleteSamples({0,256});check(d.samples().empty() && d.undo() && d.serialize()==both,"Batch deletion undo must restore parameters in both banks");
+    d=esx::Document::parse(raw);d.setSampleStretch(0,16);d.setSamplePlayLevel(0,12);d.setSampleStretch(0,0);d.setSamplePlayLevel(0,0);
+    check(d.serialize()==raw && !d.isModified(),"Returning to original parameter contents must be clean");
 }
-int main() {try {rangeTests();interactionTests();loopTests();playbackTimelineTests();std::cout<<checks<<" marker checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+}
+int main() {try {rangeTests();interactionTests();loopTests();playbackTimelineTests();parameterTests();std::cout<<checks<<" marker/parameter checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

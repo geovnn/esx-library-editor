@@ -258,10 +258,10 @@ class Editor final : public wxFrame {
     wxChoice* filter_{};
     wxStaticText *sampleSlot_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryLabel_{},*memoryText_{};
     wxPanel* memoryPanel_{};
-    wxTextCtrl *sampleTitle_{},*stretch_{},*level_{};
+    wxTextCtrl *sampleTitle_{};
+    wxChoice *stretch_{},*level_{};
     std::optional<int> titleSample_;
     bool committingTitle_=false,titleDirty_=false;
-    wxButton *replace_{};
     wxGauge* memory_{};
     WaveView* wave_{};
     wxTimer timer_;
@@ -908,15 +908,20 @@ private:
         auto* playback=new wxBoxSizer(wxHORIZONTAL); playback->AddStretchSpacer();
         playTime_=label(inspector,wxString::FromUTF8("—"),10,false,true); playback->Add(playTime_,0,wxALIGN_CENTER_VERTICAL); ins->Add(playback,0,wxEXPAND|wxBOTTOM,18);
         auto* properties=new wxStaticBoxSizer(wxVERTICAL,inspector,wxString::FromUTF8("Proprietà del campione")); auto* parent=properties->GetStaticBox(); auto* grid=new wxFlexGridSizer(2,10,14); grid->AddGrowableCol(1);
-        auto field=[&](const wxString& title) {
+        auto field=[&](const wxString& title,const wxArrayString& values) {
             grid->Add(label(parent,title,11),0,wxALIGN_CENTER_VERTICAL);
-            auto* control=new wxTextCtrl(parent,wxID_ANY,wxString::FromUTF8("—"),wxDefaultPosition,wxDefaultSize,wxTE_READONLY);
+            auto* control=new wxChoice(parent,wxID_ANY,wxDefaultPosition,wxDefaultSize,values); control->Disable();
             grid->Add(control,1,wxEXPAND); return control;
         };
-        stretch_=field("Stretch step"); level_=field("Play level");
+        wxArrayString stretchValues; stretchValues.Add("Off");
+        for(int step=1;step<=128;++step) stretchValues.Add(wxString::Format(wxS("%d"),step));
+        wxArrayString levelValues; levelValues.Add("0 dB"); levelValues.Add("+12 dB");
+        stretch_=field("Stretch step",stretchValues); level_=field("Play level",levelValues);
+        stretch_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){changeSampleParameter(true);});
+        level_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){changeSampleParameter(false);});
+        stretch_->SetToolTip("Lunghezza per lo stretch ESX: Off oppure 1–128 sedicesimi. L'anteprima non simula lo stretch.");
+        level_->SetToolTip("Livello di riproduzione salvato nel campione ESX: 0 dB oppure +12 dB. Non modifica il PCM.");
         properties->Add(grid,1,wxEXPAND|wxALL,12); ins->Add(properties,0,wxEXPAND|wxBOTTOM,14);
-        replace_=new wxButton(inspector,wxID_ANY,wxString::FromUTF8("Sostituisci WAV…")); replace_->Disable();
-        replace_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){queueFileDialog(FilePurpose::ReplaceWav);}); ins->Add(replace_,0,wxBOTTOM,12);
         usage_=label(inspector,"Assegnazioni nei pattern",11,true); ins->Add(usage_,0,wxBOTTOM,5);
         usageDetail_=label(inspector,wxString::FromUTF8("—"),10,false,true); usageDetail_->SetMinSize(FromDIP(wxSize(300,48))); ins->Add(usageDetail_,0,wxEXPAND);
         inspector->SetSizer(ins); inspector->FitInside(); main->Add(inspector,0,wxEXPAND); outer->Add(main,1,wxEXPAND|wxALL,16);
@@ -981,6 +986,7 @@ private:
         wxMenu menu;
         auto add=[&](int id,const wxString& title,bool enabled){menu.Append(id,title);menu.Enable(id,enabled);};
         add(idExportWav,wxString::FromUTF8("Esporta WAV…"),single);
+        add(idReplaceWav,wxString::FromUTF8("Sostituisci WAV…"),single);
         add(idDeleteSamples,wxString::FromUTF8("Elimina campioni…"),!numbers.empty());
         menu.AppendSeparator();
         add(idRenameSample,wxString::FromUTF8("Rinomina campione…"),single);
@@ -1057,7 +1063,7 @@ private:
             auto found=std::find_if(doc_->samples().begin(),doc_->samples().end(),[&](const auto& s){return s.number==numbers[0];});
             select(static_cast<std::size_t>(found-doc_->samples().begin()));
         } else {
-            stop(); cleanup(); selected_.reset(); wave_->clear(); wave_->SetCursor(wxCursor(wxCURSOR_ARROW)); replace_->Disable();
+            stop(); cleanup(); selected_.reset(); wave_->clear(); wave_->SetCursor(wxCursor(wxCURSOR_ARROW));
             titleSample_.reset(); titleDirty_=false; sampleSlot_->SetLabel(""); sampleTitle_->Disable();
             sampleTitle_->ChangeValue(numbers.empty()?"Nessun campione selezionato":wxString::Format(wxS("%zu campioni selezionati"),numbers.size()));
             if(numbers.empty()) sampleMeta_->SetLabel(doc_ && doc_->samples().empty()?wxString::FromUTF8("Libreria vuota · usa Modifica → Importa WAV per aggiungere campioni"):"Prova un altro filtro o apri una libreria");
@@ -1065,7 +1071,7 @@ private:
                 auto preview=doc_->previewDeletion(numbers);
                 sampleMeta_->SetLabel("Audio: "+number(preview.audioBytes/1048576.,2)+wxString::FromUTF8(" MiB · ")+wxString::Format(wxS("%zu pattern coinvolti"),preview.patterns.size()));
             }
-            for(auto* field:{stretch_,level_}) field->ChangeValue(wxString::FromUTF8("—"));
+            for(auto* field:{stretch_,level_}) {field->SetSelection(wxNOT_FOUND);field->Disable();}
             playTime_->SetLabel(wxString::FromUTF8("—")); usage_->SetLabel("Assegnazioni nei pattern"); usageDetail_->SetLabel(wxString::FromUTF8("—"));
             sampleTitle_->GetParent()->Layout();
         }
@@ -1075,9 +1081,14 @@ private:
         titleSample_=s.number; sampleSlot_->SetLabel(text(s.slot())+wxString::FromUTF8(" ·"));
         sampleTitle_->Enable(); sampleTitle_->ChangeValue(text(s.name)); sampleTitle_->DiscardEdits(); titleDirty_=false;
         sampleMeta_->SetLabel((s.channels==1?"Mono":"Stereo")+wxString::FromUTF8(" · ")+wxString::Format(wxS("%u Hz · 16 bit"),s.rate));
-        stretch_->ChangeValue(s.stretch==255?"Off":s.stretch<128?wxString::Format(wxS("%d"),s.stretch+1):"Da verificare");
-        level_->ChangeValue(s.level==1?"+12 dB":s.level==0?"0 dB":"Da verificare");
-        wave_->set(*doc_,s); wave_->SetCursor(wxCursor(wxCURSOR_HAND)); replace_->Enable();
+        while(stretch_->GetCount()>129) stretch_->Delete(stretch_->GetCount()-1);
+        if(s.stretch==255) stretch_->SetSelection(0);
+        else if(s.stretch<128) stretch_->SetSelection(s.stretch+1);
+        else stretch_->SetSelection(stretch_->Append(wxString::Format(wxS("Valore esistente (%d)"),s.stretch)));
+        while(level_->GetCount()>2) level_->Delete(level_->GetCount()-1);
+        level_->SetSelection(s.level<=1?s.level:level_->Append(wxString::Format(wxS("Valore esistente (%d)"),s.level)));
+        stretch_->Enable();level_->Enable();
+        wave_->set(*doc_,s); wave_->SetCursor(wxCursor(wxCURSOR_HAND));
         playTime_->SetLabel("0,000 / "+number(s.rangeSeconds(),3)+" s");
         usage_->SetLabel(wxString::Format(wxS("Assegnato in %zu pattern"),s.patterns.size()));
         wxString detail;
@@ -1087,6 +1098,22 @@ private:
         if(s.patterns.size()>8) detail+=wxString::FromUTF8(" · …");
         usageDetail_->SetLabel(detail.empty()?"Nessuna assegnazione nei 256 slot":detail); usageDetail_->Wrap(FromDIP(300));
         sampleTitle_->GetParent()->Layout();
+    }
+    void changeSampleParameter(bool stretch) {
+        if(fileDialogPending_ || closing_ || !doc_ || !selected_) return;
+        const int value=(stretch?stretch_:level_)->GetSelection();
+        if((stretch && (value<0 || value>128)) || (!stretch && (value<0 || value>1))) return;
+        if(!commitSampleTitle(false)) {select(*selected_);return;}
+        stop(); cleanup();
+        try {
+            bool changed=stretch?doc_->setSampleStretch(*selected_,value):doc_->setSamplePlayLevel(*selected_,value==1?12:0);
+            if(changed) {
+                select(*selected_); updateDocumentState();
+                showActivity("Parametro del campione aggiornato. Salva una copia ESX per conservare la modifica.");
+            }
+        } catch(const std::exception& e) {
+            select(*selected_); wxMessageBox(wxString::FromUTF8(e.what()),"Parametro del campione",wxOK|wxICON_ERROR,this);
+        }
     }
     void queueFileDialog(FilePurpose purpose) {
         if(fileDialogPending_ || closing_) return;

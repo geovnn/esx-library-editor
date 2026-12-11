@@ -72,6 +72,8 @@ public:
     bool setSampleRange(std::size_t sampleIndex, std::uint32_t start, std::uint32_t end);
     // Mono only. A loop point equal to End is the ESX loop-off sentinel.
     bool setSampleLoop(std::size_t sampleIndex, std::uint32_t loop);
+    bool setSampleStretch(std::size_t sampleIndex, int steps); // 0 = Off, 1..128
+    bool setSamplePlayLevel(std::size_t sampleIndex, int decibels); // 0 or +12 dB
     bool renameSample(std::size_t sampleIndex, const std::string& name);
     bool canUndo() const { return historyPosition_ != 0; }
     bool canRedo() const { return historyPosition_ != history_.size(); }
@@ -112,6 +114,11 @@ private:
         bool operator==(const SampleRange& other) const { return start==other.start && end==other.end && loop==other.loop; }
         bool operator!=(const SampleRange& other) const { return !(*this==other); }
     };
+    struct SampleParameters {
+        std::optional<std::uint8_t> stretch,level;
+        bool operator==(const SampleParameters& other) const {return stretch==other.stretch && level==other.level;}
+        bool operator!=(const SampleParameters& other) const {return !(*this==other);}
+    };
     struct Edit {
         int number;
         std::optional<NameBytes> before, after;
@@ -120,6 +127,8 @@ private:
         std::shared_ptr<const StoredSample> beforeCopy, afterCopy;
         std::optional<SampleRange> beforeRange={}, afterRange={};
         bool changesRange=false;
+        std::optional<SampleParameters> beforeParameters={},afterParameters={};
+        bool changesParameters=false;
     };
     struct AssignmentEdit { std::size_t offset; std::uint16_t before, after; };
     struct HistoryEntry { std::vector<Edit> samples; std::vector<AssignmentEdit> assignments; };
@@ -130,6 +139,8 @@ private:
     void applyEdit(const Edit& change, bool forward);
     void captureRangeChange(Edit& change, std::optional<SampleRange> after = {});
     bool commitRange(const Sample& sample, SampleRange range);
+    void captureParameterChange(Edit& change, std::optional<SampleParameters> after = {});
+    bool commitParameters(const Sample& sample, SampleParameters parameters);
     std::vector<std::uint8_t> bytes_;
     std::map<int,NameBytes> names_, savedNames_;
     // Audio overrides for both new and replaced samples, keyed by hardware slot.
@@ -138,6 +149,7 @@ private:
     std::set<int> removed_, savedRemoved_;
     std::map<int,std::shared_ptr<const StoredSample>> copies_, savedCopies_;
     std::map<int,SampleRange> ranges_, savedRanges_;
+    std::map<int,SampleParameters> parameters_, savedParameters_;
     std::map<std::size_t,std::uint16_t> assignmentOverrides_, savedAssignments_;
     std::shared_ptr<const std::vector<std::uint8_t>> savedBytes_;
     std::vector<HistoryEntry> history_;

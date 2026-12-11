@@ -58,6 +58,7 @@ bool Document::transferSample(int source,int destination,bool move,bool allowAss
     HistoryEntry change;
     Edit target{destination,{},names_.at(source),{},{},removed_.count(destination)!=0,removed_.count(destination)!=0,{},{}};
     captureRangeChange(target);
+    captureParameterChange(target);
     target.afterCopy=std::move(copy); change.samples.push_back(std::move(target));
     if(move) {
         auto imported=imports_.find(source); auto copied=copies_.find(source);
@@ -65,6 +66,7 @@ bool Document::transferSample(int source,int destination,bool move,bool allowAss
         Edit removal{source,names_.at(source),{},imported==imports_.end()?nullptr:imported->second,{},removed_.count(source)!=0,original,{},{}};
         if(copied!=copies_.end()) removal.beforeCopy=copied->second;
         captureRangeChange(removal);
+        captureParameterChange(removal);
         change.samples.push_back(std::move(removal));
         for(const auto& pattern:patterns_) for(int part=0;part<14;++part)
             if(pattern.assignments[part]==source)
@@ -78,6 +80,7 @@ bool Document::transferSample(int source,int destination,bool move,bool allowAss
     names_=std::move(next.names_); imports_=std::move(next.imports_); copies_=std::move(next.copies_);
     removed_=std::move(next.removed_); assignmentOverrides_=std::move(next.assignmentOverrides_);
     ranges_=std::move(next.ranges_);
+    parameters_=std::move(next.parameters_);
     samples_=std::move(next.samples_); patterns_=std::move(next.patterns_);
     return true;
 }
