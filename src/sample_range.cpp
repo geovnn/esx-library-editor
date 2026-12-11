@@ -15,8 +15,20 @@ bool Document::setSampleRange(std::size_t index,std::uint32_t start,std::uint32_
     if(start==sample.start && end==sample.end) return false;
     auto loop=sample.loop;
     if(loop) loop=*loop<sample.end?std::clamp(*loop,start,end):end;
+    return commitRange(sample,SampleRange{start,end,loop});
+}
+bool Document::setSampleLoop(std::size_t index,std::uint32_t loop) {
+    if(index>=samples_.size()) throw std::runtime_error("Campione non trovato.");
+    const auto& sample=samples_[index];
+    if(sample.channels!=1 || !sample.loop) throw std::runtime_error("Inizio loop è disponibile solo per i campioni mono.");
+    if(sample.start>sample.end || sample.end>=sample.frames || loop<sample.start || loop>sample.end)
+        throw std::runtime_error("Inizio loop deve essere compreso fra Inizio e Fine. Alla posizione Fine il loop è disattivato.");
+    if(loop==*sample.loop) return false;
+    return commitRange(sample,SampleRange{sample.start,sample.end,loop});
+}
+bool Document::commitRange(const Sample& sample,SampleRange range) {
     Edit edit{sample.number,names_.at(sample.number),names_.at(sample.number),{},{},false,false,{},{}};
-    captureRangeChange(edit,SampleRange{start,end,loop});
+    captureRangeChange(edit,range);
     history_.resize(historyPosition_); history_.push_back({{edit},{}}); ++historyPosition_;
     applyEdit(edit,true); rebuildSamples();
     return true;

@@ -108,5 +108,48 @@ void interactionTests() {
     d.deleteSamples({0,256});check(d.samples().empty(),"Batch delete both marked banks");
     check(d.undo() && d.serialize()==both,"Batch deletion undo must restore both marker overrides");
 }
+void loopTests() {
+    const auto raw=fixture();auto d=esx::Document::parse(raw);
+    const auto full=d.wav(sample(d,0)),preview=d.previewWav(sample(d,0));
+    check(!d.setSampleLoop(0,3) && !d.canUndo() && !d.isModified(),"Unchanged loop must be a no-op");
+    check(d.setSampleLoop(0,5) && d.isModified(),"Loop edit must mark the document dirty");
+    auto expected=raw;be32(expected,0x1b0118,5);
+    check(d.serialize()==expected && d.originalBytes()==raw,"Loop-only edit must change only the mono loop field");
+    check(d.wav(sample(d,0))==full && d.previewWav(sample(d,0))==preview,"Loop edit must not change PCM or one-shot preview");
+    check(d.undo() && d.serialize()==raw && !d.isModified(),"Loop undo must restore every original byte");
+    check(d.redo() && d.serialize()==expected,"Loop redo must restore exact bytes");
+    check(sample(esx::Document::parse(expected),0).loop==5,"Loop must survive serialization and reopen");
+    d.markSaved();check(!d.isModified() && d.canUndo(),"Saving loop edits must retain clean history");
+    check(d.undo() && d.isModified(),"Loop undo past save point must be dirty");
+    check(d.redo() && !d.isModified(),"Loop redo to save point must be clean");
+    check(d.setSampleLoop(0,7) && sample(d,0).loop==sample(d,0).end,"Loop at End must disable looping");
+    check(d.setSampleLoop(0,0) && sample(d,0).loop==sample(d,0).start,"Loop at Start must be allowed");
+    d.setSampleRange(0,1,6);check(sample(d,0).loop==1,"Moving Start past an edited loop must clamp the loop");
+    const auto marked=d.serialize();
+    reject([&]{d.setSampleLoop(0,0);},"Loop before Start accepted");
+    reject([&]{d.setSampleLoop(0,7);},"Loop after End accepted");
+    reject([&]{d.setSampleLoop(1,3);},"Stereo loop accepted");
+    reject([&]{d.setSampleLoop(999,3);},"Loop on missing sample accepted");
+    reject([&]{d.setSampleLoop(0,0xffffffff);},"Overflowed loop accepted");
+    check(d.serialize()==marked,"Rejected loop edits must preserve all bytes");
+    d=esx::Document::parse(raw);d.setSampleLoop(0,5);const auto looped=d.serialize();
+    d.transferSample(0,1,false);check(sample(d,1).loop==5 && sample(d,0).loop==5,"Copy must preserve edited loop");
+    d.setSampleLoop(index(d,1),2);check(sample(d,0).loop==5 && sample(d,1).loop==2,"Editing copied loop must not change source");
+    check(d.undo() && sample(d,1).loop==5,"Undo copied loop must restore snapshot");
+    check(d.undo() && d.serialize()==looped,"Undo copy must preserve source loop edit");
+    d.transferSample(0,1,true);check(sample(d,1).loop==5,"Move must preserve edited loop");
+    check(d.undo() && d.serialize()==looped,"Undo move must restore source loop override");
+    d.deleteSamples({0});check(d.undo() && d.serialize()==looped,"Undo delete must restore loop override");
+    esx::WavAudio audio{44100,1,{1,2,3,4,5,6,7,8,9,10}};
+    d.replaceWav(0,audio);check(sample(d,0).loop==9,"Replacement must disable previous loop");
+    check(d.undo() && d.serialize()==looped,"Undo replacement must restore edited loop");
+    d.importWav(audio,"NEW",1);d.setSampleLoop(index(d,1),4);auto imported=d.serialize();
+    check(sample(esx::Document::parse(imported),1).loop==4,"Imported sample loop must survive repacking");
+    d.transferSample(1,2,true);check(sample(d,2).loop==4,"Move must preserve edited imported loop");
+    check(d.undo() && d.serialize()==imported,"Undo imported move must restore edited loop");
+    auto invalid=raw;be32(invalid,0x1b0110,8);auto bad=esx::Document::parse(invalid);
+    reject([&]{bad.setSampleLoop(0,3);},"Loop edit with invalid Start/End accepted");
+    check(bad.serialize()==invalid && !bad.canUndo(),"Invalid range loop rejection must be atomic");
 }
-int main() {try {rangeTests();interactionTests();std::cout<<checks<<" marker checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+}
+int main() {try {rangeTests();interactionTests();loopTests();std::cout<<checks<<" marker checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

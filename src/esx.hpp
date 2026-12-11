@@ -65,6 +65,8 @@ public:
     std::vector<std::uint8_t> wav(const Sample& sample) const;
     std::vector<std::uint8_t> previewWav(const Sample& sample) const;
     bool setSampleRange(std::size_t sampleIndex, std::uint32_t start, std::uint32_t end);
+    // Mono only. A loop point equal to End is the ESX loop-off sentinel.
+    bool setSampleLoop(std::size_t sampleIndex, std::uint32_t loop);
     bool renameSample(std::size_t sampleIndex, const std::string& name);
     bool canUndo() const { return historyPosition_ != 0; }
     bool canRedo() const { return historyPosition_ != history_.size(); }
@@ -122,6 +124,7 @@ private:
     void applyAssignments(const std::vector<AssignmentEdit>& changes, bool forward);
     void applyEdit(const Edit& change, bool forward);
     void captureRangeChange(Edit& change, std::optional<SampleRange> after = {});
+    bool commitRange(const Sample& sample, SampleRange range);
     std::vector<std::uint8_t> bytes_;
     std::map<int,NameBytes> names_, savedNames_;
     // Audio overrides for both new and replaced samples, keyed by hardware slot.
