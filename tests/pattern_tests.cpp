@@ -296,5 +296,60 @@ void partStatusTests() {
     e.setPatternParameter(20,esx::PatternParameter::Swing,60);
     check(e.undo() && e.undo() && e.undo() && e.serialize()==raw,"Mixed part-status history unwinds exactly");
 }
+void stepTests() {
+    auto raw=fixture();const auto h=0x200+12*4280;
+    // Pattern 12: Drum 1 four on the floor (0x11), Drum 7B step 128, Stretch 2 step 3,
+    // Slice step 16, Audio In step 9, Accent on 8ths (0x55); Keyboard 2 notes on steps 1 and 17.
+    for(int b=0;b<16;++b) {raw[h+24+18+b]=0x11;raw[h+1130+2+b]=0x55;}
+    raw[h+24+8*34+18+15]=0x80;raw[h+910+16]=0x04;raw[h+942+16+1]=0x80;raw[h+974+12+1]=0x01;
+    for(int s=0;s<128;++s) raw[h+330+18+s]=raw[h+604+18+s]=0xbc;raw[h+604+18]=60;raw[h+604+18+16]=0x7f; // 0xbc: no note, C4 kept
+    raw[h+24+3*34+18+15]=0xaa;raw[h+24+3*34+17]=0x02; // Drum 4: last byte set, neighbour motion status
+    auto d=esx::Document::parse(raw);
+    auto steps=d.patternSteps(12,0);
+    check(steps.count()==32 && steps[0] && steps[4] && steps[124] && !steps[1],"Drum step bits: byte 0 bit 0 is step 1");
+    check(d.patternSteps(12,8).count()==1 && d.patternSteps(12,8)[127],"Last step of the last page");
+    check(d.patternSteps(12,12)[2] && d.patternSteps(12,13)[15] && d.patternSteps(12,14)[8],"Stretch, Slice and Audio In step offsets");
+    check(d.patternSteps(12,15).count()==64 && d.patternSteps(12,15)[0] && !d.patternSteps(12,15)[1],"Accent step offset");
+    check(d.patternSteps(12,10).count()==2 && d.patternSteps(12,10)[0] && d.patternSteps(12,10)[16] && d.patternSteps(12,9).none(),"Keyboard rows report steps holding a note");
+    check(esx::patternStepRowName(15)=="Accent" && esx::patternStepRowName(14)=="Audio In" && esx::patternStepRowName(9)=="Keyboard 1","Step row names");
+    check(!esx::patternStepRowEditable(9) && !esx::patternStepRowEditable(10) && esx::patternStepRowEditable(15),"Keyboard rows are read-only in the grid");
+    // A single step toggles exactly one bit, as one undo step.
+    struct Case {int row,step;bool on;std::size_t offset;std::uint8_t expected;};
+    for(const auto& c:std::vector<Case>{{0,1,true,24+18,0x13},{0,0,false,24+18,0x10},{8,127,false,24+8*34+18+15,0x00},{11,0,true,878+16,0x01},
+                                        {12,2,false,910+16,0x00},{13,15,false,942+16+1,0x00},{14,127,true,974+12+15,0x80},{15,9,true,1130+2+1,0x57},{3,120,true,24+3*34+18+15,0xab}}) {
+        auto e=d;check(e.setPatternStep(12,c.row,c.step,c.on),"Step change recorded");
+        auto expected=raw;expected[h+c.offset]=c.expected;
+        check(e.serialize()==expected && e.patternSteps(12,c.row)[c.step]==c.on,"A step change flips exactly its bit");
+        check(esx::Document::parse(expected).patternSteps(12,c.row)[c.step]==c.on,"Step survives serialization");
+        check(e.undo() && e.serialize()==raw && !e.isModified() && e.redo() && e.serialize()==expected,"Step undo and redo");
+    }
+    auto e=d;check(!e.setPatternStep(12,0,0,true) && !e.canUndo(),"Setting the current step is a no-op");
+    check(!e.setPatternSteps(12,0,d.patternSteps(12,0)) && !e.canUndo(),"Writing an unchanged row is a no-op");
+    // Whole-row edits: one undo step, only the row bytes change, neighbours preserved.
+    esx::PatternSteps row;for(int s=0;s<128;s+=2) row[s]=true;
+    check(e.setPatternSteps(12,3,row) && e.patternSteps(12,3)==row,"Row replacement");
+    auto expected=raw;for(int b=0;b<16;++b) expected[h+24+3*34+18+b]=0x55;
+    check(e.serialize()==expected && e.patterns()[12].assignments==d.patterns()[12].assignments,"Row edit changes only the 16 step bytes");
+    check(e.setPatternSteps(12,3,{}) && e.patternSteps(12,3).none(),"Row clear");
+    check(e.undo() && e.serialize()==expected && e.undo() && e.serialize()==raw,"Row edits undo one at a time");
+    // Masked steps (past Length or Last step) stay editable and untouched by parameter changes.
+    e=d;e.setPatternParameter(12,esx::PatternParameter::Length,2);e.setPatternParameter(12,esx::PatternParameter::LastStep,12);
+    check(e.patternSteps(12,0)==d.patternSteps(12,0),"Length and Last step keep step data");
+    // Keyboard rows and invalid inputs are refused atomically.
+    reject([&]{e.setPatternStep(12,9,0,true);},"Keyboard step edit accepted");
+    reject([&]{e.setPatternSteps(12,10,{});},"Keyboard row edit accepted");
+    reject([&]{e.setPatternStep(12,0,128,true);},"Step 129 accepted");
+    reject([&]{e.setPatternStep(12,0,-1,true);},"Negative step accepted");
+    reject([&]{e.setPatternStep(12,16,0,true);},"Row 16 accepted");
+    reject([&]{e.patternSteps(256,0);},"Invalid pattern accepted");
+    check(e.undo() && e.undo() && e.serialize()==raw,"Refused step edits leave history untouched");
+    // Steps travel with pattern and part clipboards, and mix with other history.
+    e=d;e.setPatternStep(12,5,7,true);e.pastePattern(30,e.copyPattern(12));
+    check(e.patternSteps(30,5)[7] && e.patternSteps(30,15)==d.patternSteps(12,15),"Pasted pattern carries its steps");
+    e.pastePatternPart(30,1,e.copyPatternPart(12,0));
+    check(e.patternSteps(30,1)==d.patternSteps(12,0),"Pasted Drum part carries its steps");
+    e.setPatternPartFlag(30,esx::PatternPartFlag::Accent,1,true);
+    check(e.undo() && e.undo() && e.undo() && e.undo() && e.serialize()==raw,"Mixed step history unwinds exactly");
 }
-int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+}
+int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

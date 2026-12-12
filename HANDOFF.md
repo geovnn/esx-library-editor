@@ -37,8 +37,9 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 - 256 slot, ricerca nome/slot, filtro per banco A–D.
 - Ispettore con nome editabile e BPM 20,0–300,0 con un decimale.
 - Parametri del pattern modificabili (byte 10–15 dell’intestazione): lunghezza, beat, last step, swing, roll type, catena FX, scala e nota centrale dell’arpeggiatore. API `setPatternParameter`/`patternParameter`; mappa ricavata dall’editor skratchdot (`PatternImpl.java`) e verificata sul manuale Korg e sui 256 pattern factory.
-- Tabella delle 14 parti con campione: slot, nome, stato.
+- Una riga per ognuna delle 14 parti con campione: menu del campione, ▶ ascolto, ↗ apertura nella scheda Campioni e avviso sotto la riga solo quando serve.
 - Tabella «Stato delle parti» con le maschere dei byte 16–23 (mute, swing, uscita L/R–3/4, accent) per 15 parti, ordine dei bit secondo la [MIDI Implementation ufficiale Korg](https://github.com/juvation/esx/blob/master/doc/ESX1midiimp.txt); nei pattern in modalità Solo il mute è in sola lettura.
+- Griglia degli step (`src/step_grid.hpp`) sotto l’elenco: 16 righe per 16 step di una delle 8 battute, clic, trascinamento, tastiera e menu contestuale; battute/step mascherati non modificabili; Keyboard in sola lettura.
 - Cambio assegnazione e Off; gestione dei riferimenti mancanti o sconosciuti senza normalizzarli automaticamente.
 - Selezioni compatibili Stretch/Slice e indicazioni sulle coppie stereo.
 - Ascolto/stop del campione assegnato e apertura nella scheda Campioni.
@@ -46,7 +47,7 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 - Clipboard Pattern (copia/taglia/incolla dell’intero blocco da 4280 byte) e ripristino Init.
 - Copia, spostamento e scambio Pattern tra i 256 slot con anteprima e aggiornamento dei riferimenti nelle Song attive.
 - Clipboard Parti (copia/taglia/incolla tra parti della stessa famiglia: Drum, Keyboard, Stretch, Slice), scambio tra parti compatibili e inizializzazione parte.
-- Comandi disponibili nel menu `Pattern`, nel menu `Modifica` (in base al focus) e nei menu contestuali di elenco pattern e tabella parti.
+- Comandi disponibili nel menu `Pattern`, nel menu `Modifica` (in base al focus) e nei menu contestuali di elenco pattern e righe delle parti.
 
 ### Song
 
@@ -66,6 +67,7 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 
 - `src/esx.*` e `src/pattern_transfer.cpp`: modello, parsing, serializzazione, cronologia, Pattern, clipboard e trasferimenti Pattern/Parti con riferimenti Song.
 - `src/pattern_panel.hpp`: interfaccia del tab Pattern.
+- `src/step_grid.hpp`: griglia degli step del pattern.
 - `src/app.cpp`: integrazione, menu, schede e ascolto.
 - `src/wave_view.hpp` e `src/waveform.hpp`: forma d’onda e navigazione.
 - `src/sample_*.cpp`: operazioni e parametri dei campioni.
@@ -76,7 +78,7 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 
 ## Verifiche
 
-Passati **829 controlli in 9 suite CTest**, inclusi 225 sui Pattern (`esx_pattern`) e 64 su operazioni multiple, scambio e appunti dei campioni (`esx_sample_batch`). Passati **55 controlli del pannello Pattern** e **40 controlli della forma d’onda** con eventi wx sintetici su macOS (`ESX_BUILD_GUI_TESTS=ON`). Questi ultimi verificano anche le richieste di ascolto/stop, ma non costituiscono una misura della qualità sonora.
+Passati **889 controlli in 9 suite CTest**, inclusi 285 sui Pattern (`esx_pattern`) e 64 su operazioni multiple, scambio e appunti dei campioni (`esx_sample_batch`). Passati **67 controlli del pannello Pattern** e **40 controlli della forma d’onda** con eventi wx sintetici su macOS (`ESX_BUILD_GUI_TESTS=ON`). Questi ultimi verificano anche le richieste di ascolto/stop, ma non costituiscono una misura della qualità sonora.
 
 La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 
@@ -117,7 +119,7 @@ I test nativi facoltativi richiedono `ESX_BUILD_GUI_TESTS=ON`, una sessione desk
 
 ## Backlog da valutare con l’utente
 
-- Griglia e modifica degli step.
+- Editor delle note Keyboard (nota e gate per step) e gate Audio In.
 - Altri parametri delle parti, effetti e motion sequence.
 - Sequencer e mixer per la riproduzione completa dei pattern.
 - Simulazione dello stretch nell’ascolto.

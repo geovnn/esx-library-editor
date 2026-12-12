@@ -368,6 +368,48 @@ bool Document::setPatternPartFlag(std::size_t index,PatternPartFlag flag,int par
     auto mask=static_cast<std::uint16_t>(patterns_[index].partStatus[int(flag)]^(1u<<part));
     return commitPatternHeader(index,field,{static_cast<std::uint8_t>(mask>>8),static_cast<std::uint8_t>(mask&255)});
 }
+std::string patternStepRowName(int row) {
+    if(row==15) return "Accent";
+    if(row<0 || row>15) throw std::runtime_error("Riga step non valida.");
+    return patternStatusPartName(row);
+}
+bool patternStepRowEditable(int row) {
+    if(row<0 || row>=patternStepRows) throw std::runtime_error("Riga step non valida.");
+    return row!=9 && row!=10;
+}
+// Offset inside the pattern of the 16-byte step bitmap (or, for Keyboard rows,
+// of the 128 per-step note bytes).
+static std::size_t patternStepOffset(int row) {
+    if(row<0 || row>=patternStepRows) throw std::runtime_error("Riga step non valida.");
+    if(row<9) return 24+std::size_t(row)*34+18;
+    if(row<11) return 330+std::size_t(row-9)*274+18;
+    if(row<14) return 878+std::size_t(row-11)*32+16;
+    return row==14?974+12:1130+2;
+}
+PatternSteps Document::patternSteps(std::size_t index,int row) const {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    const auto base=0x200+index*4280+patternStepOffset(row);PatternSteps steps;
+    if(!patternStepRowEditable(row)) {
+        for(int s=0;s<patternStepCount;++s) steps[s]=!(effectiveRawByte(base+s)&0x80);
+        return steps;
+    }
+    for(int b=0;b<16;++b) {const auto value=effectiveRawByte(base+b);for(int bit=0;bit<8;++bit) steps[b*8+bit]=(value>>bit)&1;}
+    return steps;
+}
+bool Document::setPatternSteps(std::size_t index,int row,const PatternSteps& steps) {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(!patternStepRowEditable(row)) throw std::runtime_error("Gli step delle parti Keyboard contengono note: non sono modificabili dalla griglia.");
+    std::vector<std::uint8_t> bytes(16,0);
+    for(int s=0;s<patternStepCount;++s) if(steps[s]) bytes[s/8]|=std::uint8_t(1u<<(s%8));
+    return commitPatternHeader(index,int(patternStepOffset(row)),bytes);
+}
+bool Document::setPatternStep(std::size_t index,int row,int step,bool on) {
+    if(step<0 || step>=patternStepCount) throw std::runtime_error("Step non valido.");
+    auto steps=patternSteps(index,row);
+    if(!patternStepRowEditable(row)) throw std::runtime_error("Gli step delle parti Keyboard contengono note: non sono modificabili dalla griglia.");
+    if(steps[step]==on) return false;
+    steps[step]=on;return setPatternSteps(index,row,steps);
+}
 bool Document::undo() {
     if(!canUndo()) return false;
     const auto& batch=history_[historyPosition_-1];

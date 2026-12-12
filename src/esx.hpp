@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -73,6 +74,18 @@ enum class PatternTransferMode { Copy, Move, Swap };
 constexpr int patternStatusParts = 15;
 std::string patternStatusPartName(int part);
 enum class PatternPartFlag { Mute, Swing, OutputLR, Accent };
+// Step sequencer rows: 0..13 as patternPartName, 14 = Audio In, 15 = Accent.
+// Each row holds 128 steps as 8 pages of 16 (Korg MIDI Implementation
+// TABLE23: byte 0 bit 0 = step 1). Pages past Length and steps past Last step
+// are masked by the ESX-1 but kept in the file.
+constexpr int patternStepRows = 16;
+constexpr int patternStepCount = 128;
+constexpr int patternStepsPerPage = 16;
+using PatternSteps = std::bitset<patternStepCount>;
+std::string patternStepRowName(int row);
+// Keyboard rows store one note per step (TABLE7, MSB set = no note): they are
+// shown as steps but edited by a note editor, so they are read-only here.
+bool patternStepRowEditable(int row);
 enum class PatternParameter { Length, Beat, RollType, Swing, FxChain, LastStep, ArpScale, ArpCenterNote };
 // Valid range of the user-facing value of each parameter.
 std::pair<int,int> patternParameterRange(PatternParameter parameter);
@@ -160,6 +173,10 @@ public:
     bool patternPartFlag(std::size_t patternIndex, PatternPartFlag flag, int part) const;
     bool patternPartSoloed(std::size_t patternIndex, int part) const;
     bool setPatternPartFlag(std::size_t patternIndex, PatternPartFlag flag, int part, bool on);
+    PatternSteps patternSteps(std::size_t patternIndex, int row) const;
+    // Replaces a whole row in one undo step; only changed bytes are recorded.
+    bool setPatternSteps(std::size_t patternIndex, int row, const PatternSteps& steps);
+    bool setPatternStep(std::size_t patternIndex, int row, int step, bool on);
     std::vector<SongReference> patternSongReferences(int patternIndex) const;
     bool isInitPattern(std::size_t patternIndex) const;
     PatternData copyPattern(std::size_t patternIndex) const;
