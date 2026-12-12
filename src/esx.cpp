@@ -132,6 +132,7 @@ Document Document::parse(std::vector<std::uint8_t> bytes) {
             s.start = r.u32(p+16); s.end = r.u32(p+20); s.loop = r.u32(p+24); s.rate = r.u32(p+28);
             s.level = d.bytes_[p+34]; s.stretch = d.bytes_[p+36];
             s.slice = d.bytes_[p+37] || d.bytes_[p+38] || d.bytes_[p+39];
+            s.slices = d.bytes_[p+37];
         }
         if (s.rate < 1000 || s.rate > 384000) throw std::runtime_error("Frequenza audio non valida nello slot " + s.slot() + ".");
         if (s.start>s.end || s.end>=s.frames)
@@ -560,6 +561,35 @@ bool Document::setPatternPartParameter(std::size_t index,int row,PartParameter p
     const int mask=((1<<field->bits)-1)<<field->shift;
     const auto next=std::uint8_t((current&~mask)|(value<<field->shift));
     return commitPatternHeader(index,int(field->offset),{next});
+}
+bool patternPartHasSlice(int row) {return row>=0 && row<11;}
+namespace {
+std::size_t sliceOffset(int row) {
+    if(!patternPartHasSlice(row)) throw std::runtime_error(patternStepRowName(row)+" non ha il numero di slice.");
+    return patternPartOffset(row)+2;
+}
+}
+int Document::patternPartSlice(std::size_t index,int row) const {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    const auto value=effectiveRawByte(0x200+index*4280+sliceOffset(row));
+    return value&0x80?-1:int(value);
+}
+int Document::patternPartSliceCount(std::size_t index,int row) const {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    sliceOffset(row);
+    const int number=patterns_[index].assignments[std::size_t(row)];
+    for(const auto& sample:samples_) if(sample.number==number) return sample.channels==1 && sample.slice?sample.slices:0;
+    return 0;
+}
+bool Document::setPatternPartSlice(std::size_t index,int row,int slice) {
+    const auto offset=sliceOffset(row);
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    const int count=patternPartSliceCount(index,row);
+    if(count<=0) throw std::runtime_error(patternStepRowName(row)+": il numero di slice richiede un campione Slice assegnato alla parte.");
+    if(slice<-1 || slice>=count) throw std::runtime_error("Il campione ha "+std::to_string(count)+" slice: scegli All o una slice da 1 a "+std::to_string(count)+".");
+    const auto current=effectiveRawByte(0x200+index*4280+offset);
+    const auto next=slice<0?std::uint8_t(current|0x80):std::uint8_t(slice);
+    return commitPatternHeader(index,int(offset),{next});
 }
 std::string patternEffectTypeName(int type) {
     static const char* names[]={"Reverb","BPM Sync Delay","Short Delay","Mod Delay","Grain Shifter","Cho/Flg","Phaser","Ring Mod",

@@ -188,6 +188,18 @@ class TestApp final : public wxApp {
          check(title->GetLabel().EndsWith("Accent") && motion->GetCount()==2 && !cutoff->IsShown() && find<wxSlider>("Parte Livello")->IsShown(),"Accent shows level and Off/TrigHold motion only");
          choose(motion,1);check(onlyByte(0x200+1130+1,2),"Accent TrigHold must store 2");doc_->undo();panel_->refresh(doc_.get());
          check(doc_->serialize()==base && panel_->selectedPart()==9,"Parameter edits undo exactly; Audio In and Accent leave the sample part selection");}
+        // Slice number on A.03 House3: Drum 5 plays slice 10 of GtrLP-1 (14 slices).
+        {search_->SetValue("A.03");choose(bank_,0);select(list_,0);
+         const auto base=doc_->serialize();const std::size_t byte=0x200+2*4280+24+4*34+2;
+         auto* slice=find<wxChoice>("Parte Slice");
+         part(4);check(slice->IsShown() && slice->IsEnabled() && slice->GetCount()==15 && slice->GetSelection()==10 && slice->GetString(10)=="10","Drum 5 must offer All and 14 slices, showing slice 10");
+         choose(slice,0);{const auto now=doc_->serialize();check(changedBytes(base,now).size()==1 && now[byte]==0x89,"All must set only the MSB of the slice byte");}
+         choose(slice,1);check(doc_->serialize()[byte]==0,"Slice 1 must store 0");
+         doc_->undo();doc_->undo();panel_->refresh(doc_.get());check(doc_->serialize()==base && slice->GetSelection()==10,"Slice edits are single undo steps");
+         part(0);check(slice->IsShown() && !slice->IsEnabled(),"A part without a slice sample shows the slice disabled");
+         part(11);check(!slice->IsShown(),"Stretch parts have no slice number");
+         part(9);check(slice->IsShown(),"Keyboard parts have a slice number");
+         search_->SetValue("A.01");choose(bank_,0);select(list_,0);}
         // Pattern effects on A.01 House1.
         {const auto base=doc_->serialize();const std::size_t fx=0x200+1148;
          auto* type=find<wxChoice>("Tipo FX2");auto* edit1=find<wxSlider>("FX2 Edit 1");auto* motion=find<wxCheckBox>("FX2 Motion");

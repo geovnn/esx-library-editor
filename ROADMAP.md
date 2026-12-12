@@ -48,7 +48,8 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] Effetti del pattern FX1–FX3: tipo, Edit 1/2 con i nomi della ESX-1, interruttore della motion sequence.
 - [x] Motion sequence: visualizzazione e modifica dei valori delle registrazioni esistenti.
 - [x] Creazione ed eliminazione delle registrazioni di motion sequence.
-- [ ] Riproduzione del pattern, numero di slice, song e impostazioni globali.
+- [x] Numero di slice delle parti Drum e Keyboard.
+- [ ] Riproduzione del pattern, song e impostazioni globali.
 
 ## Collaudo UI 0.3
 
@@ -307,7 +308,7 @@ Verifiche: 451 controlli del motore Pattern (166 nuovi: tabella dei gate, nomi d
 
 ## Parametri delle parti e divisore
 
-Motore: `PartParameter` con 21 parametri e mappa per famiglia secondo le tabelle TABLE6 (Drum), TABLE7 (Keyboard), TABLE8 (Stretch/Slice), TABLE9 (Audio In) e TABLE10 (Accent) della MIDI Implementation Korg; la mappa è stata confrontata con i 256 pattern factory: tutti i valori sono negli intervalli previsti (tipo filtro 0–3, forma 0–4, effetto 0–2, motion 0–2, destinazioni Audio In solo 1–3). I dati factory hanno bit riservati non nulli (bit 6–7 dei flag, bit 3 del byte di modulazione, byte 3 a 0xff) e il bit 5 dei flag Audio In, che la tabella non assegna a Reverse, è attivo in 55 pattern: le scritture toccano solo i bit del parametro. Slice No. resta da fare (numerazione da confermare).
+Motore: `PartParameter` con 21 parametri e mappa per famiglia secondo le tabelle TABLE6 (Drum), TABLE7 (Keyboard), TABLE8 (Stretch/Slice), TABLE9 (Audio In) e TABLE10 (Accent) della MIDI Implementation Korg; la mappa è stata confrontata con i 256 pattern factory: tutti i valori sono negli intervalli previsti (tipo filtro 0–3, forma 0–4, effetto 0–2, motion 0–2, destinazioni Audio In solo 1–3). I dati factory hanno bit riservati non nulli (bit 6–7 dei flag, bit 3 del byte di modulazione, byte 3 a 0xff) e il bit 5 dei flag Audio In, che la tabella non assegna a Reverse, è attivo in 55 pattern: le scritture toccano solo i bit del parametro. Slice No. aggiunto in seguito (vedi «Numero di slice»).
 
 Interfaccia: sezione «Parte» nell’ispettore per la riga selezionata (righe dei campioni, Audio In e Accent), con cursori, menu e caselle; parametri assenti nascosti; valori fuori intervallo mostrati come «Valore esistente» e conservati. I cursori scrivono al rilascio, o dopo 0,4 s senza movimento a pulsante rilasciato, e prima di Annulla, salvataggio o cambio di pattern.
 
@@ -338,3 +339,11 @@ Motore: `patternMotionOperations` elenca i 289 numeri di operazione registrabili
 Interfaccia: pulsanti «+» e «−» accanto al menu della corsia. Il menu di «+» propone i parametri della parte selezionata, poi i sottomenu «Altre parti» ed «Effetti» (Edit con i nomi del tipo scelto); i parametri già registrati sono disattivati. «+» è disattivato con 24 registrazioni, «−» senza registrazioni.
 
 Verifiche: 3866 controlli del motore Pattern (29 nuovi: inserimento ordinato, attivazione della Motion, rifiuti, limite di 24, eliminazione con compattazione, Annulla/Ripristina); 133 controlli nativi del pannello (aggiunta di un parametro di parte e di un Edit di effetto, rifiuto del doppione, disegno sulla nuova registrazione, eliminazione, Annulla). 9 suite CTest superate. Collaudo interattivo macOS con mouse reale su copia della fixture: in A.04 aggiunta di «Drum 1 · Pitch» dal menu «+» (corsia vuota, Motion di Drum 1 da Off a Smooth), rampa disegnata su 7 step, eliminazione con «−» (selettore tornato a «Drum 4 · Cutoff», Motion di Drum 1 rimasta Smooth), tre Annulla dal menu fino allo stato iniziale con Motion Off. File su disco invariato. Non verificati: riproduzione sulla ESX-1 delle registrazioni create, Windows/Linux.
+
+## Numero di slice
+
+Formato: byte 2 dei parametri Drum (TABLE6) e Keyboard (TABLE7), MSB = All, altrimenti la slice a partire da 0. Il manuale ESX-1 (Pattern mode, «Slice No.») indica All oppure 1–128, numerate come i tasti degli step: l’interfaccia mostra quindi slice + 1. Il numero di slice di un campione mono è il byte 37 dell’intestazione: nei 200 campioni factory coincide sempre con le voci usate della tabella delle slice (16 byte per slice a 0x1b4200 + 2048 × campione; massimo factory 43). Nei 256 pattern factory i valori sono 0 (1628 parti, quasi tutte senza campione Slice), 0x80 o 0xff per All, e slice inferiori al numero di slice del campione assegnato salvo 5 parti con valore 1 su campioni senza slice, conservate come lette.
+
+Motore: `Sample::slices`, `patternPartHasSlice`, `patternPartSlice`, `patternPartSliceCount`, `setPatternPartSlice`; rifiuta Stretch/Slice/Audio In/Accent, parti senza campione Slice (come lo strumento) e slice inesistenti; All imposta solo l’MSB. Interfaccia: voce «Slice» in cima alla sezione «Suono» dei parametri della parte, disattivata senza campione Slice; valori fuori dal campione mostrati come «N (non nel campione)» e conservati.
+
+Verifiche: 3889 controlli del motore Pattern (23 nuovi: lettura, conteggio, scrittura di un solo byte, MSB per All, Annulla/Ripristina, rifiuti atomici, assegnazione di un campione Slice, appunti delle parti); 140 controlli nativi del pannello (A.03 Drum 5 con GtrLP-1: 14 slice, slice 10, All, slice 1, Annulla, parti senza slice). Collaudo interattivo macOS con mouse reale su copia della fixture: A.03 Drum 5 da 10 ad All dal menu e Annulla dal menu. Non verificato sullo strumento che la numerazione corrisponda al display.

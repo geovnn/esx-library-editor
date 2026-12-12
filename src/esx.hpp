@@ -22,6 +22,7 @@ struct Sample {
     std::array<std::size_t, 2> pcmOffset{};
     int channels = 1, stretch = 255, level = 0;
     bool slice = false;
+    int slices = 0; // Mono header byte 37: slices used in the slice table.
     std::vector<int> patterns;
     double seconds() const { return double(frames) / rate; }
     double rangeSeconds() const { return start<=end && end<frames?double(end-start+1)/rate:0; }
@@ -120,6 +121,10 @@ constexpr int partParameterCount = 21;
 bool patternPartHasParameter(int row, PartParameter parameter);
 std::pair<int,int> patternPartParameterRange(int row, PartParameter parameter);
 bool patternPartParameterValid(int row, PartParameter parameter, int value);
+// Slice number of Drum and Keyboard parts (TABLE6/TABLE7 byte 2): -1 = All
+// (MSB set: the whole slice sample plays as one shot), otherwise the slice
+// 0..127, shown as 1..128 on the ESX-1.
+bool patternPartHasSlice(int row);
 // Pattern effects FX1..FX3 (TABLE11 at pattern bytes 1148, 1152, 1156): type
 // 0..15 (TABLE24), Edit 1 and Edit 2 0..127, motion sequence switch 0..1.
 constexpr int patternEffectCount = 3;
@@ -267,6 +272,13 @@ public:
     bool removePatternMotion(std::size_t patternIndex, int slot);
     bool setPatternEffectParameter(std::size_t patternIndex, int effect, EffectParameter parameter, int value);
     bool setPatternPartParameter(std::size_t patternIndex, int row, PartParameter parameter, int value);
+    int patternPartSlice(std::size_t patternIndex, int row) const;
+    // Slices of the sample assigned to a Drum or Keyboard part; 0 when it is
+    // not a slice sample (or Off, stereo, missing).
+    int patternPartSliceCount(std::size_t patternIndex, int row) const;
+    // Needs a slice sample on the part, as on the ESX-1; a slice must exist in
+    // it. All sets only the MSB, keeping the low bits.
+    bool setPatternPartSlice(std::size_t patternIndex, int row, int slice);
     // Applies all edits as one undo step; only changed bytes are recorded.
     bool editPatternSteps(std::size_t patternIndex, int row, const std::vector<PatternStepEdit>& edits);
     std::vector<SongReference> patternSongReferences(int patternIndex) const;

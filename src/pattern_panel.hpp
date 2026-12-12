@@ -44,6 +44,8 @@ class PatternPanel final : public wxPanel {
     std::array<ParamControl,esx::partParameterCount> params_{};
     std::vector<std::pair<wxStaticText*,std::vector<int>>> paramGroups_;
     wxStaticText* partTitle_{};
+    // Slice number of Drum and Keyboard parts: items -1 (All) and 0-based slices.
+    wxStaticText* sliceCaption_{};wxChoice* sliceChoice_{};std::vector<int> sliceValues_;
     // Motion sequence shown in the lane under the sequencer: slots in the
     // order of motionChoice_ items.
     wxChoice* motionChoice_{};std::vector<int> motionSlots_;wxButton *motionAdd_{},*motionRemove_{};std::optional<int> motionPattern_;
@@ -284,6 +286,21 @@ class PatternPanel final : public wxPanel {
                 c.choice->SetSelection(int(std::find(values.begin(),values.end(),value)-values.begin()));
             }
         }
+        if(sliceChoice_) {
+            const bool has=valid && esx::patternPartHasSlice(row);
+            if(sliceChoice_->IsShown()!=has) {sliceCaption_->Show(has);sliceChoice_->Show(has);layout=true;}
+            if(has) {
+                const auto index=static_cast<std::size_t>(*selected_);
+                const int value=doc_->patternPartSlice(index,row),count=doc_->patternPartSliceCount(index,row);
+                std::vector<int> values{-1};wxArrayString labels;labels.Add("All");
+                for(int s=0;s<count;++s) {values.push_back(s);labels.Add(wxString::Format(wxS("%d"),s+1));}
+                // Kept as read: slices past the sample's end, or any number when no slice sample is assigned.
+                if(std::find(values.begin(),values.end(),value)==values.end()) {values.push_back(value);labels.Add(count>0?wxString::Format(wxS("%d (non nel campione)"),value+1):wxString::Format(wxS("%d"),value+1));}
+                if(values!=sliceValues_ || int(sliceChoice_->GetCount())!=int(labels.size())) {sliceChoice_->Set(labels);sliceValues_=values;}
+                sliceChoice_->SetSelection(int(std::find(values.begin(),values.end(),value)-values.begin()));
+                sliceChoice_->Enable(count>0);
+            }
+        }
         for(auto& [heading,members]:paramGroups_) {
             bool any=false;for(int i:members) any|=params_[std::size_t(i)].caption->IsShown();
             if(heading->IsShown()!=any) {heading->Show(any);layout=true;}
@@ -324,6 +341,22 @@ class PatternPanel final : public wxPanel {
         else {const int item=c.choice->GetSelection();if(item<0 || std::size_t(item)>=c.values.size()) return;value=c.values[std::size_t(item)];}
         if(c.choice && !esx::patternPartParameterValid(paramRow_,c.parameter,value)) {updatePartParameters();return;} // "Valore esistente" kept as is
         writePartParameter(*selected_,paramRow_,c.parameter,value);
+    }
+    void chooseSlice() {
+        if(updating_ || !doc_ || !selected_ || !commit()) return;
+        const int item=sliceChoice_->GetSelection();const int row=paramRow_;
+        if(item<0 || std::size_t(item)>=sliceValues_.size()) return;
+        const int slice=sliceValues_[std::size_t(item)];
+        const auto index=static_cast<std::size_t>(*selected_);
+        if(slice>=doc_->patternPartSliceCount(index,row)) {updatePartParameters();return;} // existing value kept as is
+        try {
+            if(doc_->setPatternPartSlice(index,row,slice)) {
+                const auto shown=slice<0?wxString("All"):wxString::Format(wxS("%d"),slice+1);
+                if(changed_) changed_();
+                notifyActivity((text(esx::patternStepRowName(row))+": slice "+shown+wxString::FromUTF8(". Salva una copia ESX per conservare la modifica.")).utf8_string());
+            }
+        } catch(const std::exception& e) {report(e.what());}
+        updatePartParameters();
     }
     static wxString effectValueText(int type,int edit,int value) {
         return wxString::FromUTF8(esx::patternEffectEditText(type,edit,value)); // divisions and signed values as on the ESX-1
@@ -434,6 +467,15 @@ class PatternPanel final : public wxPanel {
             right->Add(heading,0,wxTOP|wxBOTTOM,4);
             auto* grid=new wxFlexGridSizer(3,4,6);grid->AddGrowableCol(1);
             std::vector<int> indices;
+            if(!sliceChoice_) {
+                const auto tip=wxString::FromUTF8("Slice del campione Slice suonata dalla parte: All suona tutto il campione come un colpo unico, 1–N una sola slice (numerate come i tasti degli step). Richiede un campione Slice assegnato alla parte.");
+                sliceCaption_=label(inspector,"Slice");sliceCaption_->SetMinSize(wxSize(FromDIP(84),-1));sliceCaption_->SetToolTip(tip);
+                sliceChoice_=new wxChoice(inspector,wxID_ANY);sliceChoice_->SetMinSize(wxSize(0,-1));sliceChoice_->SetName("Parte Slice");sliceChoice_->SetToolTip(tip);
+                sliceChoice_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){chooseSlice();});
+                auto* spacer=label(inspector,"");spacer->SetMinSize(wxSize(FromDIP(34),-1));
+                for(wxWindow* w:{static_cast<wxWindow*>(sliceCaption_),static_cast<wxWindow*>(sliceChoice_),static_cast<wxWindow*>(spacer)}) w->SetWindowVariant(wxWINDOW_VARIANT_SMALL);
+                grid->Add(sliceCaption_,0,wxALIGN_CENTER_VERTICAL);grid->Add(sliceChoice_,1,wxEXPAND|wxALIGN_CENTER_VERTICAL);grid->Add(spacer,0,wxALIGN_CENTER_VERTICAL);
+            }
             for(const auto parameter:members) {
                 const auto i=static_cast<std::size_t>(parameter);auto& c=params_[i];c.parameter=parameter;indices.push_back(int(i));
                 const auto title=wxString::FromUTF8(parameterTitle(parameter)),tip=wxString::FromUTF8(parameterTip(parameter));

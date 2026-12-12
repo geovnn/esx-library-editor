@@ -420,6 +420,42 @@ void partParameterTests() {
     {auto e=d;e.setPatternPartParameter(50,2,P::Cutoff,33);e.pastePatternPart(51,4,e.copyPatternPart(50,2));
      check(e.patternPartParameter(51,4,P::Cutoff)==33 && e.patternPartParameter(51,4,P::ModType)==d.patternPartParameter(50,2,P::ModType),"Pasted Drum part carries its parameters");}
 }
+void sliceTests() {
+    auto raw=fixture();raw[0x1b0100+40+37]=4; // sample 001 SLICE: 4 slices
+    const auto h=0x200+70*4280;
+    // Pattern 70: Drum 2 slice 3 of SLICE, Keyboard 1 All (low bits 5) of SLICE,
+    // Drum 3 slice 4 of PLAIN (not a slice sample), Drum 4 Off with All.
+    be16(raw,offset(70,1),1);raw[offset(70,1)+2]=2;raw[offset(70,1)+3]=0xff;
+    be16(raw,offset(70,9),1);raw[offset(70,9)+2]=0x85;
+    be16(raw,offset(70,2),2);raw[offset(70,2)+2]=3;
+    raw[offset(70,3)+2]=0x80;
+    auto d=esx::Document::parse(raw);
+    check(esx::patternPartHasSlice(0) && esx::patternPartHasSlice(10) && !esx::patternPartHasSlice(11) && !esx::patternPartHasSlice(13) && !esx::patternPartHasSlice(14) && !esx::patternPartHasSlice(15),"Slice number on Drum and Keyboard rows only");
+    check(d.samples()[1].slices==4 && d.samples()[2].slices==0,"Slice count from mono header byte 37");
+    check(d.patternPartSlice(70,1)==2 && d.patternPartSlice(70,9)==-1 && d.patternPartSlice(70,2)==3 && d.patternPartSlice(70,3)==-1 && d.patternPartSlice(70,0)==0,"Slice numbers read, MSB = All");
+    check(d.patternPartSliceCount(70,1)==4 && d.patternPartSliceCount(70,9)==4 && d.patternPartSliceCount(70,2)==0 && d.patternPartSliceCount(70,3)==0,"Slices of the assigned sample");
+    {auto e=d;check(e.setPatternPartSlice(70,1,0) && e.patternPartSlice(70,1)==0,"Slice 1 chosen");
+     auto expected=raw;expected[offset(70,1)+2]=0;check(e.serialize()==expected,"A slice write changes exactly one byte");
+     check(e.undo() && e.serialize()==raw && e.redo() && e.serialize()==expected,"Slice undo and redo");
+     check(e.setPatternPartSlice(70,1,-1) && e.patternPartSlice(70,1)==-1,"All chosen");
+     expected[offset(70,1)+2]=0x80;check(e.serialize()==expected,"All sets the MSB");}
+    {auto e=d;check(e.setPatternPartSlice(70,9,3) && e.serialize()[offset(70,9)+2]==3,"Keyboard slice 4");
+     check(!e.setPatternPartSlice(70,9,3),"Unchanged slice is a no-op");
+     check(e.undo() && e.serialize()==raw,"Keyboard slice undo");
+     check(!e.setPatternPartSlice(70,9,-1) && e.canRedo() && e.serialize()==raw,"All on All keeps the low bits and is a no-op");}
+    auto e=d;
+    reject([&]{e.setPatternPartSlice(70,1,4);},"Slice past the sample accepted");
+    reject([&]{e.setPatternPartSlice(70,1,-2);},"Slice -2 accepted");
+    reject([&]{e.setPatternPartSlice(70,2,0);},"Slice on a sample without slices accepted");
+    reject([&]{e.setPatternPartSlice(70,3,-1);},"Slice on an Off part accepted");
+    reject([&]{e.setPatternPartSlice(70,11,0);},"Slice on Stretch accepted");
+    reject([&]{e.patternPartSlice(70,14);},"Slice read on Audio In accepted");
+    reject([&]{e.setPatternPartSlice(256,1,0);},"Invalid pattern accepted");
+    check(!e.canUndo() && e.serialize()==raw,"Refused slice writes are atomic");
+    // Assigning a sliced sample makes the slice editable; the part clipboard carries the byte.
+    check(e.setPatternSample(70,2,1) && e.patternPartSliceCount(70,2)==4 && e.setPatternPartSlice(70,2,1),"Slice after assigning a slice sample");
+    check(e.pastePatternPart(70,4,e.copyPatternPart(70,2)) && e.patternPartSlice(70,4)==1,"Slice travels with the part clipboard");
+}
 void effectTests() {
     using E=esx::EffectParameter;
     auto raw=fixture();const auto h=0x200+60*4280;
@@ -604,4 +640,4 @@ void noteTests() {
     check(e.patternStep(41,10,5).on && e.patternStep(41,10,5).note==72 && e.patternStep(41,10,5).gate==255,"Pasted Keyboard part carries notes and gates");
 }
 }
-int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();partParameterTests();effectTests();motionTests();motionSlotTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();partParameterTests();sliceTests();effectTests();motionTests();motionSlotTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
