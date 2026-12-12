@@ -1,6 +1,7 @@
 #include "esx.hpp"
 #include "audio.hpp"
 #include "wave_view.hpp"
+#include "pattern_panel.hpp"
 #include "file_dialog.hpp"
 #include <wx/wx.h>
 #ifdef __WXMAC__
@@ -54,16 +55,17 @@ public:
         player_.stop();
         if(!path_.empty()) { wxRemoveFile(path_); path_.clear(); }
     }
-    void play(const std::vector<std::uint8_t>& bytes) {
+    bool playing() const {return player_.isPlaying();}
+    void play(const std::vector<std::uint8_t>& bytes,std::optional<std::uint32_t> loop={}) {
         stop();
         auto stem=wxFileName::CreateTempFileName("electribe-preview-");
         path_=stem+".wav"; wxRemoveFile(stem);
         wxFFile file(path_,"wb");
         if(!file.IsOpened() || file.Write(bytes.data(),bytes.size())!=bytes.size())
-            throw std::runtime_error("Impossibile preparare l'audio di confronto.");
+            throw std::runtime_error("Impossibile preparare l'audio per l'ascolto.");
         file.Close();
         std::string error;
-        if(!player_.play(pathOf(path_),error)) throw std::runtime_error(error);
+        if(!player_.play(pathOf(path_),error,loop)) throw std::runtime_error(error);
     }
 };
 
@@ -86,7 +88,9 @@ class Editor final : public wxFrame {
     std::vector<std::size_t> visible_;
     std::optional<std::size_t> selected_;
     wxNotebook* tabs_{};
-    wxDataViewListCtrl *list_{},*patterns_{},*songs_{};
+    wxDataViewListCtrl *list_{},*songs_{};
+    PatternPanel* patternPanel_{};
+    PreviewPlayer patternPreview_;
     wxSearchCtrl* search_{};
     wxChoice* filter_{};
     wxStaticText *sampleSlot_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryLabel_{},*memoryText_{};
@@ -159,10 +163,10 @@ public:
         Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && doc_ && doc_->canUndo());},wxID_UNDO);
         Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && doc_ && doc_->canRedo());},wxID_REDO);
         for(int id:std::vector<int>{wxID_SAVE,wxID_SAVEAS,idImportWav}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && bool(doc_));},id);
-        for(int id:{idExportWav,idRenameSample,idReplaceWav,idCopySample,idMoveSample}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && bool(selected_));},id);
-        Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && !selectedNumbers().empty());},idDeleteSamples);
+        for(int id:{idExportWav,idRenameSample,idReplaceWav,idCopySample,idMoveSample}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && tabs_ && tabs_->GetSelection()==0 && bool(selected_));},id);
+        Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && tabs_ && tabs_->GetSelection()==0 && !selectedNumbers().empty());},idDeleteSamples);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){Close();},wxID_EXIT);
-        Bind(wxEVT_MENU,[this](wxCommandEvent&){wxMessageBox(wxString::FromUTF8("Open Electribe 0.6\nC++ e wxWidgets\n\nImportazione, sostituzione, eliminazione, copia e spostamento campioni.\nRinomina, annulla/ripristina e salvataggio di copie ESX.\nIl collaudo hardware è ancora da effettuare."),"Open Electribe",wxOK|wxICON_INFORMATION,this);},wxID_ABOUT);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){wxMessageBox(wxString::FromUTF8("Open Electribe 0.7\nC++ e wxWidgets\n\nImportazione, sostituzione, eliminazione, copia e spostamento campioni.\nEditor Pattern: nome, BPM e campioni assegnati.\nAnnulla/ripristina e salvataggio di copie ESX.\nIl collaudo hardware è ancora da effettuare."),"Open Electribe",wxOK|wxICON_INFORMATION,this);},wxID_ABOUT);
         Bind(wxEVT_TIMER,&Editor::tick,this);
         Bind(wxEVT_CLOSE_WINDOW,[this](wxCloseEvent& e){
             if(!e.CanVeto()) { stop(); cleanup(); Destroy(); return; }
@@ -181,6 +185,8 @@ public:
         titles->Add(label(header,"Librerie e campioni per Korg ESX-1",0,false,true)); hs->Add(titles,1,wxALIGN_CENTER_VERTICAL);
         header->SetSizer(hs); box->Add(header,0,wxEXPAND|wxALL,20);
         tabs_=new wxNotebook(root,wxID_ANY); makeSamples(); makePatterns(); makeSongs();
+        tabs_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGING,[this](wxBookCtrlEvent& e){if(!commitEdits()) {e.Veto();return;}stop();e.Skip();});
+        tabs_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED,[this](wxBookCtrlEvent& e){if(patternPanel_ && tabs_->GetSelection()==1) fillPatterns();e.Skip();});
         auto* tabsItem=box->Add(tabs_,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20);
         root->Bind(wxEVT_SIZE,[root,header,tabsItem](wxSizeEvent& event){
             // The title bar already identifies the app and document. Reclaim
@@ -198,7 +204,7 @@ public:
         auto* documentBar=CreateStatusBar(2,wxSTB_DEFAULT_STYLE & ~wxSTB_SHOW_TIPS);
         // These fields contain persistent document information, not menu help.
         SetStatusBarPane(-1);
-        documentBar->SetStatusText(wxString::FromUTF8("0.6 · EDITOR LIBRERIE"),1);
+        documentBar->SetStatusText(wxString::FromUTF8("0.7 · EDITOR LIBRERIE"),1);
         memoryPanel_=new wxPanel(documentBar);
         memoryPanel_->SetBackgroundColour(documentBar->GetBackgroundColour());
         auto* ms=new wxBoxSizer(wxHORIZONTAL);
@@ -250,6 +256,7 @@ private:
             auto next=std::make_unique<esx::Document>(esx::Document::load(pathOf(path)));
             stop(); cleanup();
             titleSample_.reset(); titleDirty_=false;
+            patternPanel_->refresh(nullptr);
             doc_=std::move(next); source_=path; savedPath_.clear(); selected_.reset();
             search_->ChangeValue(""); filter_->SetSelection(0);
             fillSongs(); refreshLibrary();
@@ -273,7 +280,7 @@ private:
     }
     void undoEdit(bool redo) {
         if(fileDialogPending_ || closing_) return;
-        if(!commitSampleTitle(false)) return;
+        if(!commitEdits()) return;
         if(!doc_ || (redo?!doc_->canRedo():!doc_->canUndo())) return;
         auto selection=selectedNumbers();
         std::set<int> before;
@@ -400,7 +407,7 @@ private:
     }
     void queueDeletion() {
         if(fileDialogPending_ || closing_ || !doc_) return;
-        if(!commitSampleTitle(false)) return;
+        if(!commitEdits()) return;
         auto targets=selectedNumbers();
         if(targets.empty()) return;
         fileDialogPending_=true;
@@ -463,7 +470,7 @@ private:
     }
     void queueTransfer(bool move) {
         if(fileDialogPending_ || closing_ || !doc_ || !selected_) return;
-        if(!commitSampleTitle(false)) return;
+        if(!commitEdits()) return;
         int source=doc_->samples()[*selected_].number;
         fileDialogPending_=true;
         CallAfter([this,source,move] {
@@ -588,7 +595,7 @@ private:
         refreshFooterTooltip();
     }
     void confirmAbandon(std::function<void(bool)> done) {
-        if(!commitSampleTitle(false)) {done(false);return;}
+        if(!commitEdits()) {done(false);return;}
         flushMetadata([this,done](bool ok){if(ok) confirmSampleChanges(done); else done(false);});
     }
     void flushMetadata(std::function<void(bool)> done) {
@@ -639,6 +646,7 @@ private:
         if(!doc_ || !selected_) return;
         sampleTitle_->SetFocus(); sampleTitle_->SelectAll();
     }
+    bool commitEdits() {return commitSampleTitle(false) && (!patternPanel_ || patternPanel_->commit());}
     bool commitSampleTitle(bool refresh=true) {
         if(committingTitle_ || !titleDirty_ || !doc_ || !titleSample_ || !sampleTitle_) return true;
         auto found=std::find_if(doc_->samples().begin(),doc_->samples().end(),[this](const auto& s){return s.number==*titleSample_;});
@@ -765,13 +773,19 @@ private:
         page->SetSizer(outer); tabs_->AddPage(page,"Campioni");
     }
     void makePatterns() {
-        auto* page=new wxPanel(tabs_); auto* s=new wxBoxSizer(wxVERTICAL);
-        s->Add(label(page,"Pattern",18,true),0,wxALL,20);
-        s->Add(label(page,wxString::FromUTF8("Nomi, tempo e assegnazioni letti dalla libreria · 256 slot"),0,false,true),0,wxLEFT|wxBOTTOM,20);
-        patterns_=new wxDataViewListCtrl(page,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_ROW_LINES|wxBORDER_THEME);
-        for(const auto& col:std::vector<std::pair<wxString,int>>{{"Slot",80},{"Nome",240},{"Tempo",120},{"Battute",90},{"Campioni assegnati",330}})
-            patterns_->AppendTextColumn(col.first,wxDATAVIEW_CELL_INERT,col.second);
-        s->Add(patterns_,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20); page->SetSizer(s); tabs_->AddPage(page,"Pattern");
+        patternPanel_=new PatternPanel(tabs_);
+        patternPanel_->callbacks([this]{
+            stop();cleanup();const auto selection=selectedNumbers();refreshLibrary();selectNumbers(selection);updateDocumentState();
+            showActivity("Pattern aggiornato. Salva una copia ESX per conservare la modifica.");
+        },[this](int number){
+            if(!doc_) return;stop();cleanup();
+            const auto found=std::find_if(doc_->samples().begin(),doc_->samples().end(),[&](const auto& s){return s.number==number;});
+            if(found!=doc_->samples().end()) patternPreview_.play(doc_->previewWav(*found),found->previewLoopStart());
+        },[this]{patternPreview_.stop();},[this]{return patternPreview_.playing();},[this](int number){
+            if(!commitEdits()) return;
+            search_->ChangeValue("");filter_->SetSelection(0);populate(false);selectNumbers({number});tabs_->SetSelection(0);
+        });
+        tabs_->AddPage(patternPanel_,"Pattern");
     }
     void makeSongs() {
         auto* page=new wxPanel(tabs_); auto* s=new wxBoxSizer(wxVERTICAL);
@@ -782,21 +796,7 @@ private:
             songs_->AppendTextColumn(col.first,wxDATAVIEW_CELL_INERT,col.second);
         s->Add(songs_,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20); page->SetSizer(s); tabs_->AddPage(page,"Song");
     }
-    void fillPatterns() {
-        patterns_->DeleteAllItems();
-        for(const auto& p:doc_->patterns()) {
-            wxVector<wxVariant> row;
-            row.push_back(text(p.slot())); row.push_back(text(p.name)); row.push_back(number(p.tempo,1)+" BPM"); row.push_back(wxString::Format(wxS("%d"),p.bars));
-            wxString names;
-            for(auto n:p.samples) {
-                auto i=std::find_if(doc_->samples().begin(),doc_->samples().end(),[n](const auto& s){return s.number==n;});
-                if(!names.empty()) names+=wxString::FromUTF8(" · ");
-                esx::Sample slot; slot.number=n; slot.channels=n>=256?2:1;
-                names+=i!=doc_->samples().end()?text(i->slot()):text(slot.slot())+" (vuoto)";
-            }
-            row.push_back(names.empty()?wxString::FromUTF8("—"):names); patterns_->AppendItem(row);
-        }
-    }
+    void fillPatterns() {patternPanel_->refresh(doc_.get());}
     void fillSongs() {
         songs_->DeleteAllItems();
         for(const auto& s:doc_->songs()) {
@@ -940,7 +940,7 @@ private:
         if(fileDialogPending_ || closing_ || !doc_ || !selected_) return;
         const int value=(stretch?stretch_:level_)->GetSelection();
         if((stretch && (value<0 || value>128)) || (!stretch && (value<0 || value>1))) return;
-        if(!commitSampleTitle(false)) {select(*selected_);return;}
+        if(!commitEdits()) {select(*selected_);return;}
         stop(); cleanup();
         try {
             bool changed=stretch?doc_->setSampleStretch(*selected_,value):doc_->setSamplePlayLevel(*selected_,value==1?12:0);
@@ -953,8 +953,9 @@ private:
         }
     }
     void queueFileDialog(FilePurpose purpose) {
+        if((purpose==FilePurpose::SaveWav || purpose==FilePurpose::ReplaceWav) && tabs_->GetSelection()!=0) return;
         if(fileDialogPending_ || closing_) return;
-        if(!commitSampleTitle(false)) return;
+        if(!commitEdits()) return;
         fileDialogPending_=true;
         // Finish the native button/menu accessibility action before presenting
         // a file panel. Pending work belongs to this wx handler.
@@ -985,7 +986,7 @@ private:
         if(!temp_.empty()) { wxRemoveFile(temp_); temp_.clear(); }
     }
     void stop() {
-        timer_.Stop(); audio_.stop();
+        timer_.Stop(); audio_.stop();patternPreview_.stop();
         if(wave_) {
             wave_->position(0);
             wave_->playbackHint(false);

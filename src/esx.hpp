@@ -39,6 +39,10 @@ struct Pattern {
     std::array<std::uint16_t, 14> assignments{};
     std::string slot() const;
 };
+std::string patternPartName(int part);
+bool patternSampleCompatible(int part,const Sample& sample);
+// Paired parts retain their assignments when their partner uses stereo.
+int patternStereoMaster(const Pattern& pattern,int part);
 struct Song {
     int number = 0, length = 1, events = 0;
     std::string name;
@@ -75,6 +79,9 @@ public:
     bool setSampleStretch(std::size_t sampleIndex, int steps); // 0 = Off, 1..128
     bool setSamplePlayLevel(std::size_t sampleIndex, int decibels); // 0 or +12 dB
     bool renameSample(std::size_t sampleIndex, const std::string& name);
+    bool renamePattern(std::size_t patternIndex,const std::string& name);
+    bool setPatternTempo(std::size_t patternIndex,int tenthsBpm); // 200..3000
+    bool setPatternSample(std::size_t patternIndex,int part,int sampleNumber); // -1 = Off
     bool canUndo() const { return historyPosition_ != 0; }
     bool canRedo() const { return historyPosition_ != history_.size(); }
     bool undo();
@@ -131,7 +138,10 @@ private:
         bool changesParameters=false;
     };
     struct AssignmentEdit { std::size_t offset; std::uint16_t before, after; };
-    struct HistoryEntry { std::vector<Edit> samples; std::vector<AssignmentEdit> assignments; };
+    struct PatternByteEdit {std::size_t offset;std::uint8_t before,after;};
+    struct HistoryEntry { std::vector<Edit> samples; std::vector<AssignmentEdit> assignments;std::vector<PatternByteEdit> patternBytes={}; };
+    bool commitPatternHeader(std::size_t index,int field,const std::vector<std::uint8_t>& value);
+    void applyPatternBytes(const std::vector<PatternByteEdit>& changes,bool forward);
     void applyName(int number, const NameBytes& value);
     void rebuildSamples();
     void rebuildPatterns();
@@ -151,6 +161,7 @@ private:
     std::map<int,SampleRange> ranges_, savedRanges_;
     std::map<int,SampleParameters> parameters_, savedParameters_;
     std::map<std::size_t,std::uint16_t> assignmentOverrides_, savedAssignments_;
+    std::map<std::size_t,std::uint8_t> patternOverrides_,savedPatternOverrides_;
     std::shared_ptr<const std::vector<std::uint8_t>> savedBytes_;
     std::vector<HistoryEntry> history_;
     std::size_t historyPosition_ = 0;

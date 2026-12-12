@@ -38,7 +38,8 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] Build e test automatici Windows 11 ARM64: 246 controlli, sei verificatori indipendenti e smoke di processo in sessione 0; corretti i percorsi Unicode della CLI e incluse risorse/manifest nativi wxMSW.
 - [ ] Collaudo interattivo UI/audio Windows. Il controllo grafico di UTM attualmente va in timeout.
 - [ ] Build e collaudo su architetture Intel/x86_64, non coperte dalle VM ARM64.
-- [ ] Modifica di pattern, parti, effetti, motion sequence, song e impostazioni globali.
+- [x] 0.7: elenco/ispettore Pattern, ricerca e banchi, nome/BPM, assegnazione campioni alle parti, ascolto e collegamento alla scheda Campioni, cronologia comune e salvataggio su copia verificato.
+- [ ] Sequencer Pattern, altri parametri delle parti, effetti, motion sequence, song e impostazioni globali.
 
 ## Collaudo UI 0.3
 
@@ -213,3 +214,14 @@ Implementati nell’ispettore zoom sul puntatore con Cmd/Ctrl+rotella, controlli
 Marker selezionabile con clic o su/giù, bordo bianco, spostamento di un frame con sinistra/destra e dieci con Maiusc. Vincoli, loop Off e indisponibilità del loop stereo conservati. Marker fuori vista indicati ai bordi e raggiungibili cliccando l’etichetta, senza modificarli. Trascinamento in coordinate della vista ingrandita con un solo commit al rilascio, senza arrotondare i marker su un clic fermo. Lo zoom si conserva dopo modifiche e Annulla/Ripristina sullo stesso campione; si reimposta cambiando campione. Navigazione separata da PCM, marker, stato modificato e riproduzione, senza riavviare l’audio o cambiare intervallo e loop.
 
 Compilazione macOS completata e 540 controlli superati in sette suite, inclusi 45 nuovi su viewport, limiti, sequenze di gesti, canali e picchi confrontati con scansioni indipendenti. Aggiunto un test nativo facoltativo del componente wxWidgets (`ESX_BUILD_GUI_TESTS=ON`), eseguito in una finestra propria sulla fixture factory usata soltanto in lettura: 40 verifiche con eventi wx sintetici su wheel, scrollbar, pan, click, Esc, cattura persa, tastiera, trascinamento ingrandito con Annulla, stereo, vuoto, singolo frame e larghezza 320. Verificati PCM esportato, anteprima, offset loop e stato ESX invariati durante la navigazione. Non è un collaudo manuale con mouse reale e non misura la qualità sonora; backend audio invariato e 13 test audio precedenti non ripetuti. SHA256 della fixture originale invariato; hardware rimandato e VM non ripetute.
+
+
+## Pattern 0.7: elenco, ispettore e assegnazioni
+
+Implementate le fasi 1 e 2: ricerca nome/slot e filtro per banco A–D, titolo editabile, BPM 20,0–300,0 con un decimale e lunghezza in lettura. Tabella delle 14 parti con campione: slot, nome, riferimenti mancanti o sconosciuti e stato stereo; selettore dei campioni compatibili e Off. Ascolto/stop del campione con marker, loop e Play level e collegamento allo slot nella scheda Campioni, rimuovendo i filtri. L’ascolto non simula i parametri della parte o il sequencer. Vincoli Stretch/Slice e stato delle coppie stereo rappresentati senza cancellare assegnazioni esistenti. Audio In/Accent non assegnabili; lunghezza, sequenze e altri parametri restano in lettura.
+
+Cronologia unica per modifiche a pattern e campioni, con metadati preservati durante importazione, sostituzione, eliminazione e rimappatura dei campioni spostati. Nome e BPM vengono confermati anche prima di salvataggio, cambio scheda e chiusura. Salva copia mantiene la cronologia e protegge il file caricato. Nessun autosalvataggio dei dati musicali. Modifiche puntuali ai byte del nome, ai bit del tempo e ai puntatori delle parti; tutti gli altri dati sono conservati.
+
+Compilazione macOS e 606 controlli superati in otto suite: 66 nuovi sul motore, incluso il round-trip di tutti i 2801 tempi ammessi, limiti/errori atomici, valori esistenti, parti stereo/Stretch/Slice, riferimenti inversi, cronologia mista e punti salvati. Pannello verificato su macOS con 38 controlli ed eventi wx sintetici in una finestra propria, compresi ricerca/banchi, selezione durante una modifica pendente, validazione, assegnazioni, richieste di ascolto/stop e apertura del campione, vuoti/stereo, layout 760×520, salvataggio e riapertura. Il test audio del pannello verifica le chiamate, senza misurare la qualità sonora; backend audio invariato e test nativi audio precedenti non ripetuti.
+
+Confronto indipendente della copia ESX-Pattern-UI.esx con la fixture factory: B.02 rinominato PATUI07, tempo 128,7 BPM, Drum 1 assegnato a 001. Soltanto dieci byte differenti, tutti nei tre campi previsti; PCM e metadati dei campioni, altri pattern, step, effetti, motion sequence, Song, globali e dati riservati identici. SHA256 copia b1ec8931c063b88abed6f234e591978cca86ed9744aa2f2934896725bf959867. Originale invariato. Preview 0.7 separata dalla 0.6; hardware rimandato e VM non ripetute come richiesto.

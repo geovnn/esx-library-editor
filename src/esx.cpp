@@ -174,7 +174,7 @@ void Document::applyName(int number, const NameBytes& value) {
     throw std::runtime_error("Campione non trovato nella cronologia.");
 }
 bool Document::isModified() const {
-    bool changed=parameters_!=savedParameters_ || ranges_!=savedRanges_ || copies_!=savedCopies_ || assignmentOverrides_!=savedAssignments_ ||
+    bool changed=patternOverrides_!=savedPatternOverrides_ || parameters_!=savedParameters_ || ranges_!=savedRanges_ || copies_!=savedCopies_ || assignmentOverrides_!=savedAssignments_ ||
         names_!=savedNames_ || removed_!=savedRemoved_ || imports_.size()!=savedImports_.size();
     for(const auto& item:imports_) {
         auto saved=savedImports_.find(item.first);
@@ -189,6 +189,7 @@ void Document::markSaved() {
     auto snapshot=std::make_shared<const std::vector<std::uint8_t>>(serialize());
     savedNames_=names_;savedImports_=imports_;savedRemoved_=removed_;
     savedCopies_=copies_;savedRanges_=ranges_;savedParameters_=parameters_;savedAssignments_=assignmentOverrides_;savedBytes_=std::move(snapshot);
+    savedPatternOverrides_=patternOverrides_;
 }
 bool Document::renameSample(std::size_t index, const std::string& input) {
     if(index >= samples_.size()) throw std::runtime_error("Campione non trovato.");
@@ -202,10 +203,71 @@ bool Document::renameSample(std::size_t index, const std::string& input) {
     ++historyPosition_; applyName(number,next);
     return true;
 }
+std::string patternPartName(int part) {
+    static const char* names[]={"Drum 1","Drum 2","Drum 3","Drum 4","Drum 5","Drum 6A","Drum 6B","Drum 7A","Drum 7B","Keyboard 1","Keyboard 2","Stretch 1","Stretch 2","Slice"};
+    if(part<0 || part>=14) throw std::runtime_error("Parte del pattern non valida.");
+    return names[part];
+}
+bool patternSampleCompatible(int part,const Sample& sample) {
+    if(part<0 || part>=14) return false;
+    if(part==11 || part==12) return sample.stretch>=0 && sample.stretch<128;
+    if(part==13) return sample.channels==1 && sample.slice;
+    return true;
+}
+int patternStereoMaster(const Pattern& pattern,int part) {
+    const int master=part==1?0:part==3?2:part==12?11:-1;
+    return master>=0 && pattern.assignments[master]>=256 && pattern.assignments[master]<384?master:-1;
+}
+bool Document::commitPatternHeader(std::size_t index,int field,const std::vector<std::uint8_t>& value) {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    const auto offset=0x200+index*4280+field;HistoryEntry entry;
+    for(std::size_t i=0;i<value.size();++i) {
+        const auto it=patternOverrides_.find(offset+i);const auto before=it==patternOverrides_.end()?bytes_.at(offset+i):it->second;
+        if(before!=value[i]) entry.patternBytes.push_back({offset+i,before,value[i]});
+    }
+    if(entry.patternBytes.empty()) return false;
+    history_.resize(historyPosition_);history_.push_back(std::move(entry));++historyPosition_;
+    applyPatternBytes(history_.back().patternBytes,true);rebuildPatterns();return true;
+}
+void Document::applyPatternBytes(const std::vector<PatternByteEdit>& changes,bool forward) {
+    for(const auto& change:changes) {
+        const auto value=forward?change.after:change.before;
+        if(value==bytes_.at(change.offset)) patternOverrides_.erase(change.offset);
+        else patternOverrides_[change.offset]=value;
+    }
+}
+bool Document::renamePattern(std::size_t index,const std::string& name) {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    const auto encoded=encodeName(name);if(decodeName(encoded)==patterns_[index].name) return false;
+    return commitPatternHeader(index,0,{encoded.begin(),encoded.end()});
+}
+bool Document::setPatternTempo(std::size_t index,int tenths) {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(tenths<200 || tenths>3000) throw std::runtime_error("Il tempo deve essere fra 20,0 e 300,0 BPM, con un solo decimale.");
+    if(std::abs(patterns_[index].tempo-tenths/10.)<.00001) return false;
+    const auto p=0x200+index*4280;
+    const auto packed=std::uint16_t(((tenths/10)<<7)|(tenths%10)|(bytes_.at(p+9)&0x70));
+    return commitPatternHeader(index,8,{static_cast<std::uint8_t>(packed>>8),static_cast<std::uint8_t>(packed&255)});
+}
+bool Document::setPatternSample(std::size_t index,int part,int number) {
+    if(index>=patterns_.size() || part<0 || part>=14) throw std::runtime_error("Pattern o parte non validi.");
+    if(number < -1 || number>=384) throw std::runtime_error("Slot campione non valido.");
+    const auto value=static_cast<std::uint16_t>(number<0?65535:number),before=patterns_[index].assignments[part];
+    if(value==before) return false;
+    if(number>=0) {
+        const auto sample=std::find_if(samples_.begin(),samples_.end(),[&](const auto& s){return s.number==number;});
+        if(sample==samples_.end()) throw std::runtime_error("Lo slot scelto non contiene un campione.");
+        if(!patternSampleCompatible(part,*sample)) throw std::runtime_error("La parte richiede un campione Stretch o Slice compatibile.");
+    }
+    std::vector<AssignmentEdit> changes{{assignmentOffset(static_cast<int>(index),part),before,value}};
+    history_.resize(historyPosition_);history_.push_back({{},changes});++historyPosition_;
+    applyAssignments(changes,true);rebuildSamples();return true;
+}
 bool Document::undo() {
     if(!canUndo()) return false;
     const auto& batch=history_[historyPosition_-1];
     for(auto i=batch.samples.rbegin();i!=batch.samples.rend();++i) applyEdit(*i,false);
+    applyPatternBytes(batch.patternBytes,false);
     applyAssignments(batch.assignments,false);
     rebuildSamples(); --historyPosition_; return true;
 }
@@ -213,6 +275,7 @@ bool Document::redo() {
     if(!canRedo()) return false;
     const auto& batch=history_[historyPosition_];
     for(const auto& edit:batch.samples) applyEdit(edit,true);
+    applyPatternBytes(batch.patternBytes,true);
     applyAssignments(batch.assignments,true);
     rebuildSamples(); ++historyPosition_; return true;
 }
@@ -246,6 +309,10 @@ void Document::applyAssignments(const std::vector<AssignmentEdit>& changes,bool 
 void Document::rebuildPatterns() {
     Reader r{bytes_};
     for(auto& pattern:patterns_) {
+        const auto header=0x200+std::size_t(pattern.number)*4280;
+        std::vector<std::uint8_t> fields(bytes_.begin()+header,bytes_.begin()+header+10);
+        for(int i=0;i<10;++i) {auto it=patternOverrides_.find(header+i);if(it!=patternOverrides_.end()) fields[i]=it->second;}
+        pattern.name=Reader{fields}.name(0);pattern.tempo=tempo(Reader{fields}.u16(8));
         pattern.samples.clear();
         for(int part=0;part<14;++part) {
             auto offset=assignmentOffset(pattern.number,part);
@@ -407,6 +474,7 @@ bool Document::deleteSamples(const std::vector<int>& numbers,bool allowAssigned)
 }
 std::vector<std::uint8_t> Document::serialize() const {
     auto result = bytes_;
+    for(const auto& entry:patternOverrides_) result.at(entry.first)=entry.second;
     for(const auto& entry:names_)
         std::copy(entry.second.begin(),entry.second.end(),result.begin()+nameOffset(entry.first));
     for(const auto& entry:assignmentOverrides_) be16(result,entry.first,entry.second);

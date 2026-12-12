@@ -1,4 +1,4 @@
-# Open Electribe · 0.6
+# Open Electribe · 0.7
 
 Editor C++ con interfaccia nativa wxWidgets per librerie Korg ESX-1.
 
@@ -10,7 +10,7 @@ Editor C++ con interfaccia nativa wxWidgets per librerie Korg ESX-1.
 - Selettori Inizio/Fine trascinabili sopra la forma d’onda, con ascolto del tratto scelto; esportazione del campione completo in WAV PCM 16 bit, alla frequenza memorizzata nel file.
 - Stretch step e Play level modificabili con menu di scelta, salvati nella copia ESX con Annulla/Ripristina.
 - Zoom della forma d’onda fino ai singoli frame, scorrimento e regolazione dei marker con le frecce.
-- Nomi, tempo, lunghezza e assegnazioni dei 256 slot pattern.
+- Editor dei 256 pattern: ricerca per nome/slot, filtro A–D, titolo e BPM modificabili, lunghezza in lettura, dettaglio e assegnazione dei campioni per le parti, ascolto e collegamento alla scheda Campioni.
 - Panoramica di nomi, tempo, lunghezza e numero di eventi dei 64 slot song.
 - Indicatore della memoria audio, che considera il costo doppio dei campioni stereo.
 - Rinomina dei campioni presenti, con nomi da 1 a 8 caratteri ASCII stampabili, senza accenti e non composti solo da spazi.
@@ -72,6 +72,20 @@ Per copiare o spostare: selezionare un solo campione e scegliere «Copia campion
 
 Il numero nella colonna Pattern indica le assegnazioni dei campioni nei 256 slot, inclusi quelli Init. Non indica quanti pattern li fanno effettivamente suonare: i passi, i mute e gli effetti non vengono ancora simulati.
 
+## Pattern 0.7
+
+L’elenco a sinistra offre ricerca per nome o slot e filtro per banco A–D. Selezionare un pattern per aprire l’ispettore a destra: il titolo è editabile (1–8 caratteri ASCII stampabili) e il tempo accetta 20,0–300,0 BPM con un decimale, usando virgola o punto. Invio o cambio focus confermano, Esc scarta il testo non confermato. La lunghezza resta in lettura. Il documento e il titolo della finestra segnalano le modifiche in memoria; Salva copia ESX le conserva su un nuovo file protetto dalla sovrascrittura dell’originale. Anche Salva, cambio scheda e chiusura confermano prima i campi ancora in modifica.
+
+La tabella delle 14 parti con campione mostra parte, slot, nome e stato. Selezionare una riga e usare il menu Campione per assegnare un campione presente e compatibile oppure Off. I riferimenti mancanti o sconosciuti già nel file sono mostrati e conservati finché non vengono cambiati. Stretch propone campioni con Stretch step attivo, Slice campioni mono con dati Slice; Audio In e Accent non hanno un’assegnazione campione e non compaiono nella tabella. Non si modificano note, step, effetti, motion sequence o lunghezza.
+
+Come documentato nel [manuale Korg, pagina 46](https://cdn.korg.com/us/support/download/files/9115fd92cd0b3ba561c37b07703f94a9.pdf#page=46), uno stereo su Drum 1/3 o Stretch 1 rende silenziosa la parte abbinata 2/4 o Stretch 2: l’ispettore lo segnala e ne conserva l’assegnazione. Le altre parti che ricevono uno stereo usano solo il canale sinistro sullo strumento, indicato nella colonna Stato.
+
+«Ascolta campione» riproduce il campione assegnato con Inizio/Fine, loop e Play level; il secondo clic ferma. Cambiare parte, pattern o scheda interrompe l’ascolto. L’anteprima non applica intonazione, inviluppi, filtri, effetti o stretch della parte e non riproduce il pattern completo. «Mostra in Campioni» apre lo slot nella scheda Campioni, rimuovendo eventuali filtri che lo nasconderebbero.
+
+Nome, BPM e assegnazioni entrano nella stessa cronologia delle operazioni sui campioni. Annulla/Ripristina aggiornano entrambe le schede e i conteggi delle assegnazioni; il salvataggio conserva la cronologia della sessione. Spostare un campione rimappa anche le assegnazioni appena modificate. Le modifiche ai pattern scrivono soltanto i byte del campo scelto; PCM, step, effetti, motion sequence, Song e dati riservati restano intatti. Clipboard pattern/parti e riproduzione del sequencer restano da implementare.
+
+Verifiche macOS: 606 controlli in otto suite, inclusi 66 nuovi sul motore Pattern e tutte le 2801 scelte BPM; 38 verifiche con eventi wx sintetici in una finestra nativa separata, comprese ricerca, banchi, campi pendenti, errori, assegnazioni, richieste di ascolto/stop e apertura del campione, salvataggio, riapertura e cronologia. Copia UI verificata confrontando tutti i byte: B.02 con PATUI07, 128,7 BPM e Drum 1 sul campione 001; cambiati solo i campi previsti. Fixture originale invariata. Il test del pannello verifica le chiamate audio, non la qualità sonora; backend audio invariato, prove hardware rimandate e VM non ripetute. Il test nativo facoltativo si compila con `-DESX_BUILD_GUI_TESTS=ON` e richiede una sessione desktop e la fixture factory verificata.
+
 ## Finestra compatta
 
 All’avvio la finestra viene dimensionata e posizionata nell’area utile del monitor, tenendo conto di barra menu e Dock. Un controllo dopo la visualizzazione mantiene l’intero riquadro sullo schermo, con un margine di sicurezza; i successivi spostamenti manuali restano liberi. Su schermi più piccoli anche il limite minimo si adatta allo spazio disponibile.
@@ -86,11 +100,11 @@ Il file caricato viene aperto in lettura e mantenuto intatto. Una sola rinomina 
 
 L'importazione supporta WAV RIFF PCM classico a 16 bit. Float, PCM a 24/32 bit, WAV extensible, audio compresso, più di due canali e frequenze fuori da 8–96 kHz vengono rifiutati con un messaggio. I metadati WAV di loop/slice non sono trasferiti: viene importato il campione audio completo. Il controllo della capacità include anche intestazioni e padding dei blocchi, oltre alla memoria PCM.
 
-Non sono ancora implementati copia/spostamento multipli, scambio o sovrascrittura di slot occupati, modifica manuale degli altri parametri o dei pattern. I WAV esportati contengono l'audio completo, senza gli effetti del pattern, il ritaglio start/end, il play level o i metadati di loop/slice. L’ascolto nell’ispettore rispetta invece i marker Inizio/Fine.
+Non sono ancora implementati copia/spostamento multipli, scambio o sovrascrittura di slot occupati, modifica degli step e degli altri parametri delle parti. I WAV esportati contengono l'audio completo, senza gli effetti del pattern, il ritaglio start/end, il play level o i metadati di loop/slice. L’ascolto del campione rispetta invece Inizio/Fine, loop e Play level.
 
 Su macOS l’ascolto singolo usa AVAudioPlayer; quello in loop usa AVAudioEngine/AVAudioPlayerNode con l’introduzione e il buffer ripetuto accodati prima dell’avvio. Il cursore segue il tempo del player. Windows/Linux riutilizzano wxSound con ripetizione nativa del tratto in loop e timer per il primo passaggio: quel passaggio può avere un’interruzione dipendente dal backend audio. Il fallback ha superato il controllo sintattico con gli header locali; le prove nelle VM non sono state ripetute.
 
-La build 0.6 è compilata e collaudata su macOS 14 o successivi, Apple Silicon, con wxWidgets statico: non richiede Python né un’installazione di wxWidgets. Le build e le verifiche Windows/Kali documentate più avanti riguardano la 0.5. Le prove multipiattaforma non sono state ripetute per la 0.6, su richiesta dell’utente.
+La build 0.7 è compilata e verificata su macOS 14 o successivi, Apple Silicon, con wxWidgets statico: non richiede Python né un’installazione di wxWidgets. Le build e le verifiche Windows/Kali documentate più avanti riguardano la 0.5. Le prove multipiattaforma non sono state ripetute, su richiesta dell’utente. La Preview 0.7 usa `-DESX_BUNDLE_ID=local.openelectribe.editor.preview07` e resta separata dalla 0.6.
 
 ## Compilazione
 
