@@ -5,6 +5,7 @@
 #include <wx/scrolwin.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -28,6 +29,7 @@ public:
     using RowHandler=std::function<void(int row)>;
     using NotesHandler=std::function<bool(int row,const std::vector<esx::PatternStepEdit>& edits,const std::string& message)>;
     using CellHandler=std::function<void()>;
+    using MotionHandler=std::function<bool(int slot,const std::vector<esx::PatternMotionEdit>& edits,const std::string& message)>;
     static constexpr esx::PatternPartFlag statusFlags[4]={esx::PatternPartFlag::Mute,esx::PatternPartFlag::Swing,esx::PatternPartFlag::Accent,esx::PatternPartFlag::OutputLR};
 private:
     const esx::Document* doc_=nullptr;
@@ -35,7 +37,12 @@ private:
     int page_=0,focusRow_=0,focusStep_=0,hoverRow_=-1,hoverStep_=-1,hoverStatus_=-1;
     int dragRow_=-1;bool dragValue_=false;esx::PatternSteps dragSteps_;
     int rowHeight_=0;
-    EditHandler edit_;StatusHandler status_;RowHandler rowClicked_;NotesHandler notes_;CellHandler cell_;
+    EditHandler edit_;StatusHandler status_;RowHandler rowClicked_;NotesHandler notes_;CellHandler cell_;MotionHandler motion_;
+    // Motion lane under the Accent row: the values of one recorded motion
+    // sequence for the current page. Drawing sets values, Alt+drawing clears them.
+    int motionSlot_=-1;bool laneFocused_=false;
+    bool motionDragging_=false,motionClearing_=false;int motionLastStep_=-1,motionLastValue_=0;
+    std::array<int,esx::patternStepCount> motionDrag_{};
     bool transparent_=false;
     // Layout in DIP, scaled with FromDIP.
     int statusCell() const {return FromDIP(25);}
@@ -50,7 +57,41 @@ private:
     }
     int gridTop() const {return stripHeight()+headerHeight();}
     int rowTop(int row) const {return gridTop()+row*rowHeight()+(row==15?accentGap():0);}
-    int contentHeight() const {return rowTop(15)+rowHeight()+FromDIP(2);}
+    int laneTop() const {return rowTop(15)+rowHeight()+motionGap();}
+    int contentHeight() const {return laneTop()+motionHeight()+FromDIP(2);}
+    std::optional<esx::PatternMotion> motion() const {
+        if(!valid() || motionSlot_<0) return std::nullopt;
+        for(const auto& m:doc_->patternMotions(std::size_t(*pattern_))) if(m.slot==motionSlot_) return m;
+        return std::nullopt;
+    }
+    std::array<int,esx::patternStepCount> motionValues() const {
+        if(motionDragging_) return motionDrag_;
+        if(const auto m=motion()) return m->values;
+        std::array<int,esx::patternStepCount> none{};none.fill(-1);return none;
+    }
+    // Value 0..127 for a y position in the lane, and back.
+    int laneInnerTop() const {return laneTop()+FromDIP(4);}
+    int laneInnerHeight() const {return motionHeight()-FromDIP(8);}
+    int motionValueAt(int y) const {return std::clamp(int(std::lround((laneInnerTop()+laneInnerHeight()-y)*127.0/laneInnerHeight())),0,127);}
+    int motionY(int value) const {return laneInnerTop()+laneInnerHeight()-int(std::lround(value*laneInnerHeight()/127.0));}
+    std::string motionValueText(int operation,int value) const {
+        const int fx=esx::patternMotionEffect(operation);
+        if(fx>=0 && valid()) {
+            const int type=doc_->patternEffectParameter(std::size_t(*pattern_),fx,esx::EffectParameter::Type);
+            if(type<esx::patternEffectTypes) return esx::patternEffectEditText(type,(operation-0x1e4)%4,value);
+        }
+        try {return esx::patternMotionValueText(operation,value);} catch(const std::runtime_error&) {return std::to_string(value);}
+    }
+    static std::string motionName(int operation) {
+        try {return esx::patternMotionName(operation);} catch(const std::runtime_error&) {char b[32];std::snprintf(b,sizeof b,"Parametro %03X",operation);return b;}
+    }
+    // Whether the instrument plays this motion: the part's Motion status or the effect switch.
+    bool motionPlayed(int operation) const {
+        const int fx=esx::patternMotionEffect(operation),row=esx::patternMotionRow(operation);const auto index=std::size_t(*pattern_);
+        if(fx>=0) return doc_->patternEffectParameter(index,fx,esx::EffectParameter::Motion)!=0;
+        if(row>=0) return doc_->patternPartParameter(index,row,esx::PartParameter::MotionStatus)!=0;
+        return true;
+    }
     int length() const {return valid()?doc_->patternParameter(std::size_t(*pattern_),esx::PatternParameter::Length):8;}
     int lastStep() const {return valid()?doc_->patternParameter(std::size_t(*pattern_),esx::PatternParameter::LastStep):16;}
     bool triplet() const {return valid() && doc_->patternParameter(std::size_t(*pattern_),esx::PatternParameter::Beat)>=2;}
@@ -77,7 +118,9 @@ private:
             return h;
         }
         for(int row=0;row<esx::patternStepRows;++row) if(p.y>=rowTop(row) && p.y<rowTop(row)+rowHeight()) h.row=row;
+        if(p.y>=laneTop() && p.y<laneTop()+motionHeight()) h.row=16;
         if(p.x>=0 && p.x<statusWidth() && h.row>=0 && h.row<esx::patternStatusParts) h.status=p.x/statusCell();
+        if(h.row==16 && p.x>=left && p.x<left+cw*esx::patternStepsPerPage) {h.step=(p.x-left)/cw;return h;}
         if(p.x>=left && p.x<left+cw*esx::patternStepsPerPage) h.step=(p.x-left)/cw;
         return h;
     }
@@ -142,6 +185,17 @@ private:
         if(!valid()) {UnsetToolTip();return;}
         if(h.row==-2) {SetToolTip(wxString::Format(wxS("Battuta %d%s"),h.page+1,h.page>=length()?wxString::FromUTF8(": oltre la Lunghezza, mascherata sulla ESX-1"):wxString()));return;}
         if(h.row>=0 && h.status>=0) {SetToolTip(statusTip(h.row,h.status));return;}
+        if(h.row==16) {
+            const auto m=motion();
+            if(!m) {SetToolTip(wxString::FromUTF8("Motion sequence: nessuna registrazione scelta."));return;}
+            wxString tip=wxString::FromUTF8(motionName(m->operation));
+            if(h.step>=0) {
+                const int v=m->values[std::size_t(page_*esx::patternStepsPerPage+h.step)];
+                tip+=wxString::Format(wxS(" · battuta %d · step %d: "),page_+1,h.step+1)+(v<0?wxString::FromUTF8("nessun valore"):wxString::FromUTF8(motionValueText(m->operation,v)));
+            }
+            tip+=wxString::FromUTF8("\nTrascina per disegnare i valori, Alt+trascina per cancellarli. Da tastiera: Alt+↑/↓ cambia il valore, Canc lo cancella.");
+            SetToolTip(tip);return;
+        }
         if(h.row<0 || h.step<0) {
             SetToolTip(wxString::FromUTF8("Stato: Mute, Swing, Accent e uscita (L/R o 3/4) di ogni parte.\nStep: clic per attivare o disattivare, trascina lungo una riga per ripetere. Frecce e Spazio da tastiera; Alt+frecce cambiano nota e gate; tasto destro per svuotare, ripetere o trasporre."));
             return;
@@ -229,12 +283,86 @@ private:
                     if(size.x<=r.width-FromDIP(2)) {dc.SetTextForeground(hidden?shade(*wxWHITE,0.7):wxColour(*wxWHITE));dc.DrawText(label,r.x+(r.width-size.x)/2,r.y+(r.height-size.y)/2-FromDIP(1));}
                 }
                 // Selected step for the note editor: shown even without keyboard focus.
-                if(row==focusRow_ && s==focusStep_ && (HasFocus() || gates)) {
+                if(!laneFocused_ && row==focusRow_ && s==focusStep_ && (HasFocus() || gates)) {
                     dc.SetBrush(*wxTRANSPARENT_BRUSH);dc.SetPen(wxPen(HasFocus()?fg:gray,FromDIP(HasFocus()?2:1)));dc.DrawRoundedRectangle(wxRect(r).Inflate(FromDIP(1)),FromDIP(3));
                 }
             }
             if(gates) paintGates(dc,row,y,cellPad,shade);
         }
+        paintMotion(dc,shade);
+    }
+    template<class Shade> void paintMotion(wxDC& dc,const Shade& shade) {
+        const auto fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT),gray=wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT);
+        const wxColour teal(58,158,148);const bool dark=wxSystemSettings::GetAppearance().IsDark();
+        const int cw=cellWidth(),left=stepsLeft(),pad=FromDIP(2),top=laneTop(),height=motionHeight(),width=cw*esx::patternStepsPerPage;
+        dc.SetPen(*wxTRANSPARENT_PEN);dc.SetBrush(wxBrush(shade(fg,dark?0.07:0.05)));dc.DrawRoundedRectangle(left+pad,top,width-2*pad,height,FromDIP(4));
+        const auto m=motion();
+        if(!m) {
+            dc.SetTextForeground(gray);
+            const auto message=valid() && doc_->patternMotions(std::size_t(*pattern_)).empty()?wxString::FromUTF8("Nessuna motion sequence registrata in questo pattern"):wxString::FromUTF8("Scegli una motion sequence");
+            dc.DrawText(message,left+FromDIP(10),top+(height-dc.GetCharHeight())/2);return;
+        }
+        // Centre line for values centred on 64 (pitch, pan, EG int., depth).
+        dc.SetPen(wxPen(shade(fg,0.12),1,wxPENSTYLE_DOT));dc.DrawLine(left+pad,motionY(64),left+width-pad,motionY(64));
+        const auto values=motionValues();const bool played=motionPlayed(m->operation);
+        for(int s=0;s<esx::patternStepsPerPage;++s) {
+            const int v=values[std::size_t(page_*esx::patternStepsPerPage+s)];const bool hidden=masked(page_,s);
+            const int x=left+s*cw+pad+FromDIP(1),w=cw-2*pad-FromDIP(2);
+            if(v<0) {dc.SetPen(*wxTRANSPARENT_PEN);dc.SetBrush(wxBrush(shade(gray,0.35)));dc.DrawRectangle(x+w/2-FromDIP(1),motionY(0)-FromDIP(2),FromDIP(2),FromDIP(2));continue;}
+            const double opacity=(played?0.9:0.45)*(hidden?0.5:1.0);
+            dc.SetPen(*wxTRANSPARENT_PEN);dc.SetBrush(wxBrush(shade(teal,opacity*0.45)));
+            const int y=motionY(v);dc.DrawRectangle(x,y,w,motionY(0)-y+1);
+            dc.SetBrush(wxBrush(shade(teal,opacity)));dc.DrawRectangle(x,y-FromDIP(1),w,FromDIP(3));
+        }
+        if(laneFocused_ && HasFocus()) {
+            dc.SetBrush(*wxTRANSPARENT_BRUSH);dc.SetPen(wxPen(fg,FromDIP(2)));
+            dc.DrawRoundedRectangle(left+focusStep_*cw+pad,top+FromDIP(1),cw-2*pad,height-FromDIP(2),FromDIP(3));
+        }
+        if(!played) {
+            dc.SetTextForeground(gray);
+            dc.DrawText(wxString::FromUTF8("Motion disattivata: la ESX-1 non la riproduce"),left+FromDIP(10),top+FromDIP(3));
+        }
+    }
+    void applyMotion(const std::vector<esx::PatternMotionEdit>& edits,const std::string& message) {
+        if(!motion_ || edits.empty() || motionSlot_<0) return;
+        motion_(motionSlot_,edits,message);Refresh();
+    }
+    // Edits turning the current values into next, for the steps that differ.
+    std::vector<esx::PatternMotionEdit> motionDiff(const std::array<int,esx::patternStepCount>& next) const {
+        std::vector<esx::PatternMotionEdit> edits;const auto m=motion();if(!m) return edits;
+        for(int s=0;s<esx::patternStepCount;++s) if(next[std::size_t(s)]!=m->values[std::size_t(s)]) edits.push_back({s,next[std::size_t(s)]});
+        return edits;
+    }
+    void motionPaint(int step,int value) {
+        // Fill the steps skipped by a fast drag, interpolating the value.
+        const int from=motionLastStep_<0?step:motionLastStep_,dir=step>=from?1:-1;
+        for(int s=from;;s+=dir) {
+            const int v=from==step?value:motionLastValue_+int(std::lround(double(value-motionLastValue_)*(s-from)/(step-from)));
+            if(!masked(page_,s)) motionDrag_[std::size_t(page_*esx::patternStepsPerPage+s)]=motionClearing_?-1:v;
+            if(s==step) break;
+        }
+        motionLastStep_=step;motionLastValue_=value;focusStep_=step;
+    }
+    void finishMotion(bool apply) {
+        if(!motionDragging_) return;
+        motionDragging_=false;if(HasCapture()) ReleaseMouse();
+        if(apply) {
+            const auto edits=motionDiff(motionDrag_);
+            if(!edits.empty()) applyMotion(edits,motionName(motion()->operation)+": "+std::to_string(edits.size())+(motionClearing_?" valori cancellati.":" valori disegnati."));
+        }
+        Refresh();
+    }
+    void changeFocusedMotion(int delta) {
+        const auto m=motion();const int index=page_*esx::patternStepsPerPage+focusStep_;
+        if(!m || masked(page_,focusStep_)) {wxBell();return;}
+        const int current=m->values[std::size_t(index)];const int next=std::clamp(current<0?64:current+delta,0,127);
+        if(next==current) {wxBell();return;}
+        applyMotion({{index,next}},motionName(m->operation)+": step "+std::to_string(index+1)+" = "+motionValueText(m->operation,next)+".");
+    }
+    void clearFocusedMotion() {
+        const auto m=motion();const int index=page_*esx::patternStepsPerPage+focusStep_;
+        if(!m || masked(page_,focusStep_) || m->values[std::size_t(index)]<0) {wxBell();return;}
+        applyMotion({{index,-1}},motionName(m->operation)+": step "+std::to_string(index+1)+" cancellato.");
     }
     // Gate bars along the bottom of the row: one step wide for gate 1,00, so a
     // bar reaching the next note means legato. Notes from earlier pages that
@@ -267,6 +395,16 @@ private:
         SetFocus();const auto h=hit(e.GetPosition());
         if(h.row==-2) {setPage(h.page);return;}
         if(h.row<0) return;
+        if(h.row==16) {
+            if(h.step<0) return;
+            laneFocused_=true;focusStep_=h.step;
+            const auto m=motion();if(!m || masked(page_,h.step)) {Refresh();return;}
+            motionDragging_=true;motionClearing_=e.AltDown();motionDrag_=m->values;motionLastStep_=-1;
+            motionPaint(h.step,motionValueAt(e.GetPosition().y));
+            if(!HasCapture()) CaptureMouse();
+            Refresh();return;
+        }
+        laneFocused_=false;
         if(rowClicked_) rowClicked_(h.row);
         if(h.status>=0) {toggleStatus(h.row,h.status);return;}
         if(h.step<0) return;
@@ -283,12 +421,17 @@ private:
     }
     void onMove(wxMouseEvent& e) {
         const auto h=hit(e.GetPosition());updateTip(h);
+        if(motionDragging_ && e.LeftIsDown()) {
+            const int step=std::clamp((e.GetPosition().x-stepsLeft())/cellWidth(),0,esx::patternStepsPerPage-1);
+            motionPaint(step,motionValueAt(e.GetPosition().y));Refresh();return;
+        }
         if(dragRow_<0 || !e.LeftIsDown()) return;
         const int cw=cellWidth();const int x=e.GetPosition().x-stepsLeft();
         const int step=std::clamp(x/cw,0,esx::patternStepsPerPage-1);
         if(!masked(page_,step)) {const int index=page_*esx::patternStepsPerPage+step;if(dragSteps_[index]!=dragValue_) {dragSteps_[index]=dragValue_;focusStep_=step;focusChanged();Refresh();}}
     }
     void finishDrag(bool apply) {
+        if(motionDragging_) {finishMotion(apply);return;}
         if(HasCapture()) ReleaseMouse();
         if(dragRow_<0) return;
         const int row=dragRow_;const auto next=dragSteps_;dragRow_=-1;
@@ -307,6 +450,22 @@ private:
     void onKey(wxKeyEvent& e) {
         if(!valid()) {e.Skip();return;}
         const int key=e.GetKeyCode();
+        if(laneFocused_) {
+            const bool alt=e.AltDown() && !e.ControlDown() && !e.CmdDown();
+            switch(key) {
+                case WXK_UP: if(alt) {changeFocusedMotion(e.ShiftDown()?8:1);return;}laneFocused_=false;focusRow_=15;break;
+                case WXK_DOWN: if(alt) {changeFocusedMotion(e.ShiftDown()?-8:-1);return;}return;
+                case WXK_DELETE: case WXK_BACK: clearFocusedMotion();return;
+                case WXK_LEFT: if(focusStep_>0) --focusStep_;else if(page_>0) {--page_;focusStep_=esx::patternStepsPerPage-1;}Refresh();focusChanged();return;
+                case WXK_RIGHT: if(focusStep_<esx::patternStepsPerPage-1) ++focusStep_;else if(page_<7) {++page_;focusStep_=0;}Refresh();focusChanged();return;
+                case WXK_PAGEUP: setPage(page_-1);return;
+                case WXK_PAGEDOWN: setPage(page_+1);return;
+                default: e.Skip();return;
+            }
+            if(rowClicked_) rowClicked_(focusRow_);
+            ensureVisible(focusRow_);Refresh();focusChanged();return;
+        }
+        if(key==WXK_DOWN && focusRow_==15 && !e.AltDown() && motion()) {laneFocused_=true;Refresh();focusChanged();return;}
         if(e.AltDown() && !e.ControlDown() && !e.CmdDown()) switch(key) {
             case WXK_UP: transposeFocused(e.ShiftDown()?12:1);return;
             case WXK_DOWN: transposeFocused(e.ShiftDown()?-12:-1);return;
@@ -340,8 +499,10 @@ private:
     }
     void onContext(wxContextMenuEvent& e) {
         auto pos=e.GetPosition();pos=pos==wxDefaultPosition?wxPoint(stepsLeft(),rowTop(focusRow_)):ScreenToClient(pos);
-        const auto h=hit(pos);const int row=h.row>=0?h.row:focusRow_;
+        const auto h=hit(pos);
         if(!valid()) return;
+        if(h.row==16 || (h.row<0 && laneFocused_)) {motionContext(pos);return;}
+        const int row=h.row>=0?h.row:focusRow_;laneFocused_=false;
         focusRow_=row;if(h.row>=0 && h.step>=0) focusStep_=h.step;Refresh();focusChanged();
         if(rowClicked_) rowClicked_(row);
         const auto name=esx::patternStepRowName(row);const auto current=doc_->patternSteps(std::size_t(*pattern_),row);
@@ -392,6 +553,23 @@ private:
             if(!edits.empty()) applyNotes(row,edits,name+": "+shift.what+" trasposta di "+amount+".");
         }
     }
+    void motionContext(wxPoint pos) {
+        const auto m=motion();if(!m) return;
+        const int base=page_*esx::patternStepsPerPage,bar=page_+1;const auto name=motionName(m->operation);
+        wxMenu menu;const int clearPage=wxWindow::NewControlId(),clearAll=wxWindow::NewControlId(),repeat=wxWindow::NewControlId();
+        menu.Append(clearPage,wxString::Format(wxS("Cancella i valori della battuta %d"),bar));
+        menu.Append(clearAll,wxString::FromUTF8("Cancella tutti i valori di ")+wxString::FromUTF8(name));
+        menu.Append(repeat,wxString::Format(wxS("Ripeti la battuta %d in tutte le battute"),bar));
+        bool pageHas=false,any=false;for(int s=0;s<esx::patternStepCount;++s) {const bool has=m->values[std::size_t(s)]>=0;any|=has;if(s>=base && s<base+esx::patternStepsPerPage) pageHas|=has;}
+        menu.Enable(clearPage,pageHas);menu.Enable(clearAll,any);menu.Enable(repeat,length()>1 && page_<length());
+        const int chosen=GetPopupMenuSelectionFromUser(menu,pos);auto next=m->values;
+        if(chosen==clearPage) {for(int s=0;s<esx::patternStepsPerPage;++s) next[std::size_t(base+s)]=-1;applyMotion(motionDiff(next),name+": battuta "+std::to_string(bar)+" cancellata.");}
+        else if(chosen==clearAll) {next.fill(-1);applyMotion(motionDiff(next),name+": tutti i valori cancellati.");}
+        else if(chosen==repeat) {
+            for(int p=0;p<length();++p) for(int s=0;s<esx::patternStepsPerPage;++s) next[std::size_t(p*esx::patternStepsPerPage+s)]=m->values[std::size_t(base+s)];
+            applyMotion(motionDiff(next),name+": battuta "+std::to_string(bar)+" ripetuta in "+std::to_string(length())+" battute.");
+        }
+    }
     void updateMinSize() {
         SetMinSize(wxSize(stepsLeft()+minCell()*esx::patternStepsPerPage+FromDIP(2),contentHeight()));
         InvalidateBestSize();
@@ -428,6 +606,19 @@ public:
     void onStatus(StatusHandler handler) {status_=std::move(handler);}
     void onRowClicked(RowHandler handler) {rowClicked_=std::move(handler);}
     void onNotes(NotesHandler handler) {notes_=std::move(handler);}
+    void onMotion(MotionHandler handler) {motion_=std::move(handler);}
+    int motionGap() const {return FromDIP(12);}
+    int motionHeight() const {return FromDIP(72);}
+    int motionSlot() const {return motionSlot_;}
+    void setMotionSlot(int slot) {if(motionDragging_) finishMotion(false);motionSlot_=slot;if(slot<0) laneFocused_=false;Refresh();}
+    bool laneFocused() const {return laneFocused_;}
+    // Test entry point: a drag in the motion lane from one step and value to another.
+    void drawMotion(int fromStep,int toStep,int fromValue,int toValue,bool clear=false) {
+        const int cw=cellWidth();auto at=[&](int step,int value){return wxPoint(stepsLeft()+step*cw+cw/2,motionY(value));};
+        wxMouseEvent down(wxEVT_LEFT_DOWN);down.SetPosition(at(fromStep,fromValue));down.m_leftDown=true;down.m_altDown=clear;onDown(down);
+        wxMouseEvent move(wxEVT_MOTION);move.SetPosition(at(toStep,toValue));move.m_leftDown=true;move.m_altDown=clear;onMove(move);
+        finishDrag(true);
+    }
     // Called when the focused step, page or pattern changes, and after edits.
     void onCellChanged(CellHandler handler) {cell_=std::move(handler);}
     // Geometry shared with the native part rows beside the grid.
@@ -436,7 +627,7 @@ public:
     int accentGap() const {return FromDIP(8);}
     void setRowHeight(int height) {rowHeight_=std::max(height,FromDIP(18));updateMinSize();Refresh();}
     void setPattern(const esx::Document* doc,std::optional<int> pattern) {
-        if(dragRow_>=0) finishDrag(false);
+        if(dragRow_>=0 || motionDragging_) finishDrag(false);
         const bool changed=doc!=doc_ || pattern!=pattern_;
         doc_=doc;pattern_=pattern;
         if(changed) {page_=0;focusStep_=0;}

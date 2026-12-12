@@ -44,6 +44,9 @@ class PatternPanel final : public wxPanel {
     std::array<ParamControl,esx::partParameterCount> params_{};
     std::vector<std::pair<wxStaticText*,std::vector<int>>> paramGroups_;
     wxStaticText* partTitle_{};
+    // Motion sequence shown in the lane under the sequencer: slots in the
+    // order of motionChoice_ items.
+    wxChoice* motionChoice_{};std::vector<int> motionSlots_;std::optional<int> motionPattern_;
     wxScrolledWindow* inspector_{};
     int paramRow_=0;
     // A slider value not yet written: a part parameter (effect < 0) or an effect Edit.
@@ -460,6 +463,41 @@ class PatternPanel final : public wxPanel {
             flushPartParameter();
         };
     }
+    void updateMotion() {
+        if(!motionChoice_) return;
+        std::vector<int> slots;wxArrayString labels;
+        if(doc_ && selected_) for(const auto& m:doc_->patternMotions(static_cast<std::size_t>(*selected_))) {
+            slots.push_back(m.slot);
+            wxString name;try {name=wxString::FromUTF8(esx::patternMotionName(m.operation));} catch(const std::runtime_error&) {name=wxString::Format(wxS("Parametro %03X"),m.operation);}
+            labels.Add(name);
+        }
+        if(labels.empty()) labels.Add(doc_ && selected_?wxString::FromUTF8("Nessuna registrazione"):wxString());
+        if(motionChoice_->GetStrings()!=labels) motionChoice_->Set(labels);
+        motionSlots_=slots;
+        // A new pattern starts from the selected part's first recording, else the first one.
+        int slot=selected_==motionPattern_?steps_->motionSlot():-1;motionPattern_=selected_;
+        if(slot<0 && doc_ && selected_) for(const auto& m:doc_->patternMotions(static_cast<std::size_t>(*selected_))) if(esx::patternMotionRow(m.operation)==paramRow_) {slot=m.slot;break;}
+        if(std::find(slots.begin(),slots.end(),slot)==slots.end()) slot=slots.empty()?-1:slots.front();
+        steps_->setMotionSlot(slot);
+        motionChoice_->SetSelection(slot<0?0:int(std::find(slots.begin(),slots.end(),slot)-slots.begin()));
+        motionChoice_->Enable(!slots.empty());
+    }
+    // Shows the first motion sequence of a part, if it has one and another part's is shown.
+    void showPartMotion(int row) {
+        if(!doc_ || !selected_) return;
+        const auto motions=doc_->patternMotions(static_cast<std::size_t>(*selected_));
+        for(const auto& m:motions) if(m.slot==steps_->motionSlot() && esx::patternMotionRow(m.operation)==row) return;
+        for(const auto& m:motions) if(esx::patternMotionRow(m.operation)==row) {steps_->setMotionSlot(m.slot);updateMotion();return;}
+    }
+    bool changeMotion(int slot,const std::vector<esx::PatternMotionEdit>& edits,const std::string& message) {
+        if(!doc_ || !selected_ || !commit()) return false;
+        try {
+            if(doc_->editPatternMotion(static_cast<std::size_t>(*selected_),slot,edits)) {
+                if(changed_) changed_();notifyActivity(message+" Salva una copia ESX per conservare la modifica.");
+            }
+            steps_->Refresh();return true;
+        }catch(const std::exception& e){report(e.what());steps_->Refresh();return false;}
+    }
     bool changeStatus(int row,esx::PatternPartFlag flag,bool on) {
         if(!doc_ || !selected_ || row<0 || row>=esx::patternStatusParts) return false;
         const auto index=static_cast<std::size_t>(*selected_);
@@ -592,6 +630,7 @@ class PatternPanel final : public wxPanel {
     void selectPart(int part,bool focus=false) {
         if(part<0 || part>=esx::patternStepRows) return;
         if(part!=paramRow_) {flushPartParameter();paramRow_=part;updatePartParameters();}
+        showPartMotion(part);
         if(part>=14) return; // Audio In and Accent: parameters only, no sample part
         if(part!=part_) {part_=part;refreshRows();}
         if(focus) rows_[part].panel->SetFocus();
@@ -629,7 +668,7 @@ class PatternPanel final : public wxPanel {
         if(valid) {
             const auto& p=doc_->patterns()[*selected_];slot_->SetLabel(text(p.slot()));name_->ChangeValue(text(p.name));tempo_->ChangeValue(bpm(p.tempo));
         } else {slot_->SetLabel("");name_->ChangeValue("Nessun pattern selezionato");tempo_->ChangeValue("");}
-        updateParameters();updateStatus();steps_->setPattern(doc_,valid?selected_:std::optional<int>{});updating_=false;updatePart();updateEffects();updatePartParameters();GetSizer()->Layout();
+        updateParameters();updateStatus();steps_->setPattern(doc_,valid?selected_:std::optional<int>{});updating_=false;updatePart();updateEffects();updatePartParameters();updateMotion();GetSizer()->Layout();
     }
     void filter() {
         updating_=true;list_->DeleteAllItems();visible_.clear();
@@ -701,6 +740,20 @@ class PatternPanel final : public wxPanel {
             if(row==15) partsSizer->AddSpacer(steps_->accentGap());
             partsSizer->Add(box,0,wxEXPAND);
         }
+        // Motion lane: which recorded parameter the lane shows.
+        {
+            partsSizer->AddSpacer(steps_->motionGap());
+            auto* box=new wxBoxSizer(wxVERTICAL);
+            auto* title=new wxStaticText(partsBox_,wxID_ANY,"Motion sequence");title->SetWindowVariant(wxWINDOW_VARIANT_SMALL);
+            motionChoice_=new wxChoice(partsBox_,wxID_ANY);motionChoice_->SetName("Motion sequence mostrata");motionChoice_->SetWindowVariant(wxWINDOW_VARIANT_SMALL);
+            motionChoice_->SetToolTip(wxString::FromUTF8("Parametro registrato mostrato nella corsia a destra. La ESX-1 lo riproduce se la Motion della parte (o dell'effetto) è attiva."));
+            box->Add(title,0,wxLEFT|wxTOP,FromDIP(6));box->Add(motionChoice_,0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,FromDIP(4));
+            box->SetMinSize(wxSize(-1,steps_->motionHeight()));partsSizer->Add(box,0,wxEXPAND);
+            motionChoice_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){
+                const int item=motionChoice_->GetSelection();
+                if(item>=0 && std::size_t(item)<motionSlots_.size()) steps_->setMotionSlot(motionSlots_[std::size_t(item)]);
+            });
+        }
         auto columnTitle=[&](const char* title){auto* l=label(partsBox_,title);l->SetWindowVariant(wxWINDOW_VARIANT_SMALL);l->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));return l;};
         auto* partTitle=columnTitle("Parte");partTitle->SetMinSize(wxSize(FromDIP(78),-1));
         header->Add(partTitle,0,wxALIGN_BOTTOM|wxLEFT|wxBOTTOM,FromDIP(6));header->Add(columnTitle("Campione"),0,wxALIGN_BOTTOM|wxBOTTOM,FromDIP(6));
@@ -756,6 +809,7 @@ public:
         steps_->onRowClicked([this](int row){selectPart(row);});
         steps_->onNotes([this](int row,const std::vector<esx::PatternStepEdit>& edits,const std::string& message){return changeNotes(row,edits,message);});
         steps_->onCellChanged([this]{updateStepEditor();});
+        steps_->onMotion([this](int slot,const std::vector<esx::PatternMotionEdit>& edits,const std::string& message){return changeMotion(slot,edits,message);});
         split->SplitHorizontally(list_,stepPane,-FromDIP(590));
         // The sequencer keeps a preferred height (all 16 rows at first, then whatever
         // the user drags the sash to); the pattern list takes the remaining height,

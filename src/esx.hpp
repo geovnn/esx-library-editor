@@ -132,6 +132,30 @@ std::string patternEffectEditName(int type, int edit);
 // (64 = 0); for BPM-synchronised delay times the step division, assuming the
 // 14 divisions of *T24-1 split 0..127 evenly as Korg's other value tables do.
 std::string patternEffectEditText(int type, int edit, int value);
+// Motion sequences (TABLE12 at pattern bytes 1160 + 130 * slot, 24 slots).
+// Each used slot names the recorded parameter with an operation number
+// (TABLE25: part * 0x20 + parameter for the parts, 0x1e0 Accent level,
+// 0x1e4 + 4 * fx + 1 or 2 for effect edits; 0xffff = empty) and holds one
+// value per step in the 0..127 scale of the MIDI controls (e.g. Filter Type
+// 0..31 = LPF). A set MSB means no value on that step; its low bits are kept,
+// as the ESX-1 does.
+constexpr int patternMotionSlots = 24;
+constexpr int patternMotionEmpty = 0xffff;
+struct PatternMotion {
+    int slot = 0;
+    int operation = patternMotionEmpty;
+    std::array<int, patternStepCount> values{}; // -1 = no value
+};
+// Sequencer row (0..15) of a recorded parameter, or -1 for effects.
+int patternMotionRow(int operation);
+// Effect 0..2 of a recorded effect edit, or -1.
+int patternMotionEffect(int operation);
+// "Drum 2 · Level", "FX1 · Edit 1"; throws for operations that cannot be recorded.
+std::string patternMotionName(int operation);
+// A value as the ESX-1 shows it: signed, L/C/R, On/Off, filter or LFO names.
+std::string patternMotionValueText(int operation, int value);
+// One change to one step of a motion sequence: value 0..127, or -1 to clear it.
+struct PatternMotionEdit { int step = 0; int value = -1; };
 enum class PatternParameter { Length, Beat, RollType, Swing, FxChain, LastStep, ArpScale, ArpCenterNote };
 // Valid range of the user-facing value of each parameter.
 std::pair<int,int> patternParameterRange(PatternParameter parameter);
@@ -228,6 +252,10 @@ public:
     PatternStep patternStep(std::size_t patternIndex, int row, int step) const;
     int patternPartParameter(std::size_t patternIndex, int row, PartParameter parameter) const;
     int patternEffectParameter(std::size_t patternIndex, int effect, EffectParameter parameter) const;
+    // Used motion slots, in file order.
+    std::vector<PatternMotion> patternMotions(std::size_t patternIndex) const;
+    // Applies all edits to one used slot as one undo step.
+    bool editPatternMotion(std::size_t patternIndex, int slot, const std::vector<PatternMotionEdit>& edits);
     bool setPatternEffectParameter(std::size_t patternIndex, int effect, EffectParameter parameter, int value);
     bool setPatternPartParameter(std::size_t patternIndex, int row, PartParameter parameter, int value);
     // Applies all edits as one undo step; only changed bytes are recorded.

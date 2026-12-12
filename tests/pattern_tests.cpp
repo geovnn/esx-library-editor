@@ -3,6 +3,7 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 
 namespace {
@@ -452,6 +453,51 @@ void effectTests() {
     e.setPatternEffectParameter(60,2,E::Type,7);e.pastePattern(61,e.copyPattern(60));
     check(e.patternEffectParameter(61,2,E::Type)==7 && e.patternEffectParameter(61,1,E::Motion)==1,"Pasted pattern carries its effects");
 }
+void motionTests() {
+    // Motion-capable operations ("O" in the Motion Seq column of TABLE25), copied from the Korg table.
+    const std::set<int> recordable{0x4,0x5,0x6,0x7,0x8,0x9,0xa,0xb,0xc,0xd,0xe,0xf,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x24,0x25,0x26,0x27,0x28,0x29,0x2a,0x2b,0x2c,0x2d,0x2e,0x2f,0x30,0x31,0x32,0x33,0x34,0x35,0x36,0x44,0x45,0x46,0x47,0x48,0x49,0x4a,0x4b,0x4c,0x4d,0x4e,0x4f,0x50,0x51,0x52,0x53,0x54,0x55,0x56,0x64,0x65,0x66,0x67,0x68,0x69,0x6a,0x6b,0x6c,0x6d,0x6e,0x6f,0x70,0x71,0x72,0x73,0x74,0x75,0x76,0x84,0x85,0x86,0x87,0x88,0x89,0x8a,0x8b,0x8c,0x8d,0x8e,0x8f,0x90,0x91,0x92,0x93,0x94,0x95,0x96,0xa4,0xa5,0xa6,0xa7,0xa8,0xa9,0xaa,0xab,0xac,0xad,0xae,0xaf,0xb0,0xb1,0xb2,0xb3,0xb4,0xb5,0xb6,0xc4,0xc5,0xc6,0xc7,0xc8,0xc9,0xca,0xcb,0xcc,0xcd,0xce,0xcf,0xd0,0xd1,0xd2,0xd3,0xd4,0xd5,0xd6,0xe4,0xe5,0xe6,0xe7,0xe8,0xe9,0xea,0xeb,0xec,0xed,0xee,0xef,0xf0,0xf1,0xf2,0xf3,0xf4,0xf5,0xf6,0x104,0x105,0x106,0x107,0x108,0x109,0x10a,0x10b,0x10c,0x10d,0x10e,0x10f,0x110,0x111,0x112,0x113,0x114,0x115,0x116,0x123,0x125,0x126,0x127,0x128,0x129,0x12a,0x12b,0x12c,0x12d,0x12e,0x12f,0x130,0x131,0x132,0x133,0x134,0x135,0x136,0x143,0x145,0x146,0x147,0x148,0x149,0x14a,0x14b,0x14c,0x14d,0x14e,0x14f,0x150,0x151,0x152,0x153,0x154,0x155,0x156,0x164,0x165,0x166,0x167,0x168,0x169,0x16a,0x16b,0x16c,0x16d,0x16e,0x16f,0x170,0x171,0x172,0x173,0x174,0x175,0x176,0x184,0x185,0x186,0x187,0x188,0x189,0x18a,0x18b,0x18c,0x18d,0x18e,0x18f,0x190,0x191,0x192,0x193,0x194,0x195,0x196,0x1a4,0x1a5,0x1a6,0x1a7,0x1a8,0x1a9,0x1aa,0x1ab,0x1ac,0x1ad,0x1ae,0x1af,0x1b0,0x1b1,0x1b2,0x1b3,0x1b4,0x1b5,0x1b6,0x1c5,0x1c6,0x1c7,0x1c8,0x1ca,0x1cb,0x1cc,0x1cd,0x1ce,0x1d0,0x1d1,0x1d2,0x1d3,0x1d4,0x1d5,0x1d6,0x1e0,0x1e5,0x1e6,0x1e9,0x1ea,0x1ed,0x1ee};
+    int recognised=0;
+    for(int op=0;op<0x200;++op) {
+        bool named=true;try {esx::patternMotionName(op);}catch(const std::runtime_error&){named=false;}
+        check(named==(recordable.count(op)>0),"Recognised motion operations match TABLE25");recognised+=named;
+    }
+    check(recognised==289,"289 recordable parameters");
+    check(esx::patternMotionName(0x2a)=="Drum 2 · Level" && esx::patternMotionName(0x146)=="Keyboard 2 · Cutoff" && esx::patternMotionName(0x1e0)=="Accent · Level" && esx::patternMotionName(0x1e9)=="FX2 · Edit 1","Motion names");
+    check(esx::patternMotionRow(0x2a)==1 && esx::patternMotionRow(0x1c6)==14 && esx::patternMotionRow(0x1e0)==15 && esx::patternMotionRow(0x1e5)==-1 && esx::patternMotionEffect(0x1ee)==2 && esx::patternMotionEffect(0x146)==-1,"Motion rows and effects");
+    check(esx::patternMotionValueText(0x4,64)=="0" && esx::patternMotionValueText(0x4,0)=="-64" && esx::patternMotionValueText(0xb,127)=="R63" && esx::patternMotionValueText(0x5,0x20)=="HPF" && esx::patternMotionValueText(0x5,0x7f)=="BPF+","Signed, pan and filter values (*T1-2)");
+    check(esx::patternMotionValueText(0x11,0x2a)=="FX1" && esx::patternMotionValueText(0x11,0x2b)=="FX2" && esx::patternMotionValueText(0x11,0x56)=="FX3","Effect select thresholds (*T1-3)");
+    check(esx::patternMotionValueText(0x12,0x0f)=="Saw" && esx::patternMotionValueText(0x12,0x10)=="Squ" && esx::patternMotionValueText(0x12,0x3f)=="S&H" && esx::patternMotionValueText(0x12,0x40)=="EG","Mod type thresholds (*T1-4)");
+    check(esx::patternMotionValueText(0x15,0x60)=="Pan" && esx::patternMotionValueText(0x1d5,0x3f)=="Cutoff" && esx::patternMotionValueText(0x1d5,0x40)=="Amp" && esx::patternMotionValueText(0x1d5,0x60)=="Pan","Mod destinations (*T1-5, Audio In *T1-7)");
+    check(esx::patternMotionValueText(0xe,63)=="Off" && esx::patternMotionValueText(0xe,64)=="On" && esx::patternMotionValueText(0xd,64)=="EG" && esx::patternMotionValueText(0x123,0)=="Off","On/off values");
+    reject([]{esx::patternMotionValueText(0x4,128);},"Motion value 128 accepted");
+    auto raw=fixture();const auto h=0x200+70*4280;
+    // Pattern 70: slot 0 Drum 2 Level ramp with steps 0-3 cleared (one keeping 0x45); slot 1 FX1 Edit 2; slots 2-23 empty.
+    auto slot=[&](int m){return h+1160+std::size_t(m)*130;};
+    for(int m=0;m<24;++m) {raw[slot(m)]=raw[slot(m)+1]=0xff;for(int s=0;s<128;++s) raw[slot(m)+2+s]=0x80;}
+    raw[slot(0)]=0x00;raw[slot(0)+1]=0x2a;for(int s=0;s<128;++s) raw[slot(0)+2+s]=std::uint8_t(s);
+    for(int s=0;s<4;++s) raw[slot(0)+2+s]=0x80;raw[slot(0)+2+2]=0xc5;
+    raw[slot(1)]=0x01;raw[slot(1)+1]=0xe6;for(int s=0;s<128;++s) raw[slot(1)+2+s]=std::uint8_t(127-s);
+    auto d=esx::Document::parse(raw);
+    auto motions=d.patternMotions(70);
+    check(motions.size()==2 && motions[0].slot==0 && motions[0].operation==0x2a && motions[1].operation==0x1e6,"Used motion slots only");
+    check(motions[0].values[0]==-1 && motions[0].values[2]==-1 && motions[0].values[4]==4 && motions[0].values[127]==127 && motions[1].values[0]==127,"Motion values, MSB = no value");
+    auto e=d;check(e.editPatternMotion(70,0,{{0,10},{5,-1},{127,0}}),"Motion edit");
+    auto expected=raw;expected[slot(0)+2]=10;expected[slot(0)+2+5]=0x85;expected[slot(0)+2+127]=0;
+    check(e.serialize()==expected,"Motion edit writes only its value bytes; clearing keeps the low bits");
+    check(e.undo() && e.serialize()==raw && e.redo() && e.serialize()==expected,"Motion edit is one undo step");
+    e=d;check(e.editPatternMotion(70,0,{{2,0x45}}) && e.serialize()[slot(0)+2+2]==0x45 && e.patternMotions(70)[0].values[2]==0x45,"Restoring a cleared value");
+    check(!e.editPatternMotion(70,0,{{2,0x45}}) && !e.editPatternMotion(70,0,{{0,-1}}),"Unchanged motion values are a no-op");
+    e=d;reject([&]{e.editPatternMotion(70,2,{{0,1}});},"Edit of an empty slot accepted");
+    reject([&]{e.editPatternMotion(70,24,{{0,1}});},"Slot 25 accepted");
+    reject([&]{e.editPatternMotion(70,0,{{128,1}});},"Step 129 accepted");
+    reject([&]{e.editPatternMotion(70,0,{{0,128}});},"Value 128 accepted");
+    reject([&]{e.editPatternMotion(70,0,{{0,-2}});},"Value -2 accepted");
+    reject([&]{e.editPatternMotion(70,0,{{3,1},{3,2}});},"Same step twice accepted");
+    reject([&]{e.patternMotions(256);},"Invalid pattern accepted");
+    check(!e.canUndo() && e.serialize()==raw,"Refused motion edits are atomic");
+    e.editPatternMotion(70,1,{{9,9}});e.pastePattern(71,e.copyPattern(70));
+    check(e.patternMotions(71).size()==2 && e.patternMotions(71)[1].values[9]==9,"Pasted pattern carries its motion sequences");
+}
 void noteTests() {
     auto raw=fixture();const auto h=0x200+40*4280;const auto k1=h+330,k2=h+604,ai=h+974;
     // Pattern 40: Keyboard 1 off steps keeping C4 (0xbc), E2 on step 1 and A3 kept on off step 2;
@@ -514,4 +560,4 @@ void noteTests() {
     check(e.patternStep(41,10,5).on && e.patternStep(41,10,5).note==72 && e.patternStep(41,10,5).gate==255,"Pasted Keyboard part carries notes and gates");
 }
 }
-int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();partParameterTests();effectTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();partParameterTests();effectTests();motionTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

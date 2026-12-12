@@ -46,7 +46,9 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] Editor delle note Keyboard (nota e gate) e gate Audio In.
 - [x] Parametri di suono delle parti (filtro, livello, pan, pitch/glide, inviluppo, modulazione, mandata FX, motion) per tutte le 16 righe.
 - [x] Effetti del pattern FX1–FX3: tipo, Edit 1/2 con i nomi della ESX-1, interruttore della motion sequence.
-- [ ] Riproduzione del pattern, motion sequence, numero di slice, song e impostazioni globali.
+- [x] Motion sequence: visualizzazione e modifica dei valori delle registrazioni esistenti.
+- [ ] Creazione ed eliminazione delle registrazioni di motion sequence.
+- [ ] Riproduzione del pattern, numero di slice, song e impostazioni globali.
 
 ## Collaudo UI 0.3
 
@@ -320,3 +322,11 @@ Motore: `EffectParameter` (tipo, Edit 1, Edit 2, motion) sui 4 byte di ciascun e
 Interfaccia: sezione «Effetti» nell’ispettore fra i parametri del pattern e quelli della parte; i cursori usano lo stesso meccanismo dei parametri delle parti (un trascinamento = un passo di Annulla).
 
 Verifiche: 3300 controlli del motore Pattern (39 nuovi: offset, nomi, valori mostrati, scrittura di un solo byte, Annulla/Ripristina, rifiuti, appunti dei pattern); 111 controlli nativi del pannello (tipo, cursore che scrive solo al rilascio, interruttore della motion, valore in sospeso scritto da `commit()`). 9 suite CTest superate. Collaudo interattivo macOS con mouse e tastiera reali su copia della fixture: FX2 di A.01 da Reverb a BPM Sync Delay con etichette aggiornate (Time 1/6, Depth), Annulla dal menu con ritorno a Reverb, Time 63, Level 89. Non verificati: effetto sonoro, soglie delle divisioni BPM Sync sullo strumento, Windows/Linux.
+
+## Motion sequence (prima fase)
+
+Formato (TABLE12/TABLE25 della MIDI Implementation Korg): 24 registrazioni da 130 byte a partire dal byte 1160 del pattern; 2 byte di numero di operazione (parte × 0x20 + parametro, 0x1e0 Accent Level, 0x1e4 + 4 × effetto + 1/2 per gli Edit, 0xffff = vuota) e 128 valori nella scala 0–127 dei controlli MIDI, con MSB = nessun valore. Confronto con i 256 pattern factory: 106 pattern usano la motion, le registrazioni sono sempre all’inizio e ordinate per numero di operazione, una parte può averne più d’una (43 pattern), tutti i numeri usati sono registrabili secondo la tabella, le parti con registrazioni hanno sempre la Motion attiva (Smooth o TrigHold). Gli step senza valore conservano spesso l’ultimo valore nei 7 bit bassi (per esempio 0xc0): la cancellazione imposta solo l’MSB.
+
+Interfaccia: corsia sotto Accent nella griglia, allineata agli step, con barre per i valori, linea del centro (64), step mascherati attenuati e avviso se la Motion della parte o dell’effetto è disattivata; menu della registrazione mostrata nella colonna delle parti; selezione automatica della registrazione della parte scelta.
+
+Verifiche: 3837 controlli del motore Pattern (537 nuovi: riconoscimento dei 512 numeri di operazione confrontato con i 289 della tabella Korg, nomi, testi dei valori con le soglie *T1-2/3/4/5/7, lettura, scrittura dei soli byte dei valori, cancellazione con i bit bassi conservati, Annulla/Ripristina, rifiuti, appunti dei pattern); 125 controlli nativi del pannello (disegno di una rampa su 4 step in un solo passo di Annulla, cancellazione con Alt, tastiera, cambio registrazione, cambio pattern, parte con registrazione, pattern senza motion). 9 suite CTest superate. Collaudo interattivo macOS con mouse reale su copia della fixture: rampa disegnata sugli step 6–10 di «Drum 2 · Level» in A.01 e Annulla dal menu con ritorno ai valori originali. Non verificati: riproduzione della motion (nessun motore audio di pattern), Windows/Linux, strumento.

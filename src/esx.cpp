@@ -598,6 +598,110 @@ bool Document::setPatternEffectParameter(std::size_t index,int effect,EffectPara
     if(value<0 || value>maximum) throw std::runtime_error("Valore non valido per FX"+std::to_string(effect+1)+".");
     return commitPatternHeader(index,1148+effect*4+int(parameter),{std::uint8_t(value)});
 }
+namespace {
+// Parameter recorded by a motion operation of a part (TABLE25 low 5 bits).
+std::optional<PartParameter> motionPartParameter(int low) {
+    using P=PartParameter;
+    switch(low) {
+        case 0x03: return P::Glide;case 0x04: return P::Pitch;case 0x05: return P::FilterType;case 0x06: return P::Cutoff;
+        case 0x07: return P::Resonance;case 0x08: return P::EgIntensity;case 0x09: return P::StartPoint;case 0x0a: return P::Level;
+        case 0x0b: return P::Pan;case 0x0c: return P::EgTime;case 0x0d: return P::AmpEg;case 0x0e: return P::Roll;case 0x0f: return P::Reverse;
+        case 0x10: return P::FxSend;case 0x11: return P::FxSelect;case 0x12: return P::ModType;case 0x13: return P::ModDepth;
+        case 0x14: return P::ModSpeed;case 0x15: return P::ModDest;case 0x16: return P::BpmSync;
+        default: return std::nullopt;
+    }
+}
+const char* motionParameterName(PartParameter parameter) {
+    using P=PartParameter;
+    switch(parameter) {
+        case P::Pitch: return "Pitch";case P::Glide: return "Glide";case P::StartPoint: return "Start Point";case P::Level: return "Level";
+        case P::Pan: return "Pan";case P::Reverse: return "Reverse";case P::Roll: return "Roll";case P::FilterType: return "Filter Type";
+        case P::Cutoff: return "Cutoff";case P::Resonance: return "Resonance";case P::EgIntensity: return "EG Int";case P::AmpEg: return "Amp EG";
+        case P::EgTime: return "EG Time";case P::ModType: return "Mod Type";case P::ModDest: return "Mod Dest";case P::ModSpeed: return "Mod Speed";
+        case P::ModDepth: return "Mod Depth";case P::BpmSync: return "BPM Sync";case P::FxSend: return "FX Send";case P::FxSelect: return "FX Select";
+        case P::MotionStatus: return "Motion";
+    }
+    return "";
+}
+// The recorded parameter of a part operation, if it is recordable for that row.
+std::optional<PartParameter> motionParameter(int operation) {
+    if(operation==0x1e0) return PartParameter::Level;
+    const int row=patternMotionRow(operation);
+    if(row<0 || row>14) return std::nullopt;
+    const auto parameter=motionPartParameter(operation&0x1f);
+    if(!parameter || !patternPartHasParameter(row,*parameter)) return std::nullopt;
+    return parameter;
+}
+}
+int patternMotionRow(int operation) {
+    if(operation<0 || operation>=0x1e4) return -1;
+    if(operation>=0x1e0) return 15;
+    return operation>>5;
+}
+int patternMotionEffect(int operation) {
+    if(operation<0x1e4 || operation>=0x1f0) return -1;
+    const int edit=(operation-0x1e4)%4;
+    return edit==1 || edit==2?(operation-0x1e4)/4:-1;
+}
+std::string patternMotionName(int operation) {
+    const int fx=patternMotionEffect(operation);
+    if(fx>=0) return "FX"+std::to_string(fx+1)+" · Edit "+std::to_string((operation-0x1e4)%4);
+    const auto parameter=motionParameter(operation);
+    if(!parameter) throw std::runtime_error("Parametro di motion sequence non riconosciuto.");
+    return patternStepRowName(patternMotionRow(operation))+" · "+motionParameterName(*parameter);
+}
+std::string patternMotionValueText(int operation,int value) {
+    using P=PartParameter;
+    if(value<0 || value>127) throw std::runtime_error("Valore di motion sequence non valido.");
+    if(patternMotionEffect(operation)>=0) return std::to_string(value);
+    const auto parameter=motionParameter(operation);
+    if(!parameter) throw std::runtime_error("Parametro di motion sequence non riconosciuto.");
+    auto signedText=[](int v){return v>0?"+"+std::to_string(v):std::to_string(v);};
+    switch(*parameter) {
+        case P::Pitch: case P::EgIntensity: case P::ModDepth: return signedText(value-64);
+        case P::Pan: return value==64?"C":value<64?"L"+std::to_string(64-value):"R"+std::to_string(value-64);
+        case P::Glide: return value==0?"Off":std::to_string(value);
+        case P::AmpEg: return value>=64?"EG":"Gate";
+        case P::Roll: case P::Reverse: case P::FxSend: case P::BpmSync: return value>=64?"On":"Off";
+        case P::FilterType: {static const char* n[]={"LPF","HPF","BPF","BPF+"};return n[value/32];}           // *T1-2
+        case P::FxSelect: return "FX"+std::to_string(value*3/128+1);                                         // *T1-3
+        case P::ModType: {static const char* n[]={"Saw","Squ","Tri","S&H"};return value>=64?"EG":n[value/16];} // *T1-4
+        case P::ModDest: {
+            if(patternMotionRow(operation)==14) return value<64?"Cutoff":value<96?"Amp":"Pan";              // *T1-7
+            static const char* n[]={"Pitch","Cutoff","Amp","Pan"};return n[value/32];                        // *T1-5
+        }
+        default: return std::to_string(value);
+    }
+}
+std::vector<PatternMotion> Document::patternMotions(std::size_t index) const {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    std::vector<PatternMotion> result;
+    for(int slot=0;slot<patternMotionSlots;++slot) {
+        const auto base=0x200+index*4280+1160+std::size_t(slot)*130;
+        const int operation=(effectiveRawByte(base)<<8)|effectiveRawByte(base+1);
+        if(operation==patternMotionEmpty) continue;
+        PatternMotion motion;motion.slot=slot;motion.operation=operation;
+        for(int s=0;s<patternStepCount;++s) {const auto v=effectiveRawByte(base+2+std::size_t(s));motion.values[std::size_t(s)]=v&0x80?-1:v;}
+        result.push_back(motion);
+    }
+    return result;
+}
+bool Document::editPatternMotion(std::size_t index,int slot,const std::vector<PatternMotionEdit>& edits) {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(slot<0 || slot>=patternMotionSlots) throw std::runtime_error("Motion sequence non valida.");
+    const std::size_t field=1160+std::size_t(slot)*130,base=0x200+index*4280+field;
+    if(((effectiveRawByte(base)<<8)|effectiveRawByte(base+1))==patternMotionEmpty) throw std::runtime_error("Motion sequence vuota.");
+    std::vector<std::pair<std::size_t,std::uint8_t>> fields;std::set<int> steps;
+    for(const auto& edit:edits) {
+        if(edit.step<0 || edit.step>=patternStepCount) throw std::runtime_error("Step non valido.");
+        if(edit.value<-1 || edit.value>127) throw std::runtime_error("I valori della motion sequence vanno da 0 a 127.");
+        if(!steps.insert(edit.step).second) throw std::runtime_error("Step modificato due volte nella stessa operazione.");
+        const auto current=effectiveRawByte(base+2+std::size_t(edit.step));
+        // Clearing keeps the last value in the low bits, as the instrument does.
+        fields.push_back({field+2+std::size_t(edit.step),edit.value<0?std::uint8_t(current|0x80):std::uint8_t(edit.value)});
+    }
+    return commitPatternBytes(index,fields);
+}
 bool Document::undo() {
     if(!canUndo()) return false;
     const auto& batch=history_[historyPosition_-1];

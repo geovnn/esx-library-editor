@@ -204,6 +204,29 @@ class TestApp final : public wxApp {
          check(onlyByte(fx+7,std::uint8_t(!base[fx+7])),"Motion switch must write its byte");doc_->undo();panel_->refresh(doc_.get());
          slide(find<wxSlider>("FX3 Edit 2"),3);check(panel_->commit() && onlyByte(fx+8+2,3),"A pending effect value must be flushed by commit");doc_->undo();panel_->refresh(doc_.get());
          check(doc_->serialize()==base,"Effect edits must undo exactly");}
+        // Motion sequences. A.01: slot 0 Drum 2 Level, slot 1 Drum 2 Roll; A.02: Drum 1 EG Time, Drum 5 Pitch; A.03: none.
+        {auto* motion=find<wxChoice>("Motion sequence mostrata");const std::size_t lane=0x200+1160+2;
+         search_->SetValue("");choose(bank_,0);select(list_,0);part(0);
+         check(motion->IsEnabled() && motion->GetCount()==2 && motion->GetString(0)==wxString::FromUTF8("Drum 2 · Level") && grid->motionSlot()==0,"A.01 must list its two motion sequences and show the first");
+         const auto base=doc_->serialize();
+         grid->setPage(0);grid->drawMotion(0,3,127,0);
+         {const auto now=doc_->serialize();const auto d=changedBytes(base,now);bool inLane=!d.empty();for(auto o:d) inLane&=o>=lane && o<lane+4;
+          check(inLane && now[lane]==127 && now[lane+3]==0 && now[lane+1]<now[lane] && now[lane+2]<now[lane+1],"Drawing must write a ramp on steps 1-4 of the Drum 2 Level motion only");}
+         check(doc_->undo() && doc_->serialize()==base,"A drawn stroke must be one undo step");panel_->refresh(doc_.get());
+         grid->drawMotion(1,2,64,64,true);
+         {const auto now=doc_->serialize();check(changedBytes(base,now).size()==2 && now[lane+1]==(base[lane+1]|0x80) && now[lane+2]==(base[lane+2]|0x80),"Alt+drawing must clear values, keeping their low bits");}
+         doc_->undo();panel_->refresh(doc_.get());
+         grid->focusCell(15,4);grid->pressKey(WXK_DOWN,false);check(grid->laneFocused(),"Down from the Accent row must reach the motion lane");
+         grid->pressKey(WXK_UP,true);check(doc_->serialize()[lane+4]==base[lane+4]+1 && changedBytes(base,doc_->serialize()).size()==1,"Alt+Up must raise the focused motion value by one");
+         grid->pressKey(WXK_DELETE,false);check(doc_->serialize()[lane+4]&0x80,"Delete must clear the focused motion value");
+         doc_->undo();doc_->undo();panel_->refresh(doc_.get());check(doc_->serialize()==base,"Motion keyboard edits must undo");
+         grid->pressKey(WXK_UP,false);check(!grid->laneFocused() && grid->focusRow()==15,"Up from the lane must return to Accent");
+         choose(motion,1);check(grid->motionSlot()==1,"The chooser must switch the lane to Drum 2 Roll");
+         search_->SetValue("A.02");select(list_,0);check(grid->motionSlot()==0 && motion->GetString(1)==wxString::FromUTF8("Drum 5 · Pitch"),"A new pattern must start from its first motion");
+         part(4);check(grid->motionSlot()==1 && motion->GetSelection()==1,"Selecting Drum 5 must show its Pitch motion");
+         search_->SetValue("A.03");select(list_,0);check(grid->motionSlot()==-1 && !motion->IsEnabled(),"A pattern without motion must disable the chooser");
+         const auto none=doc_->serialize();grid->drawMotion(0,3,0,127);check(doc_->serialize()==none,"Drawing without a motion must not write");
+         search_->SetValue("");}
         // The sequencer keeps its height when the window shrinks and grows again.
         {auto* sequencer=find<wxScrolledWindow>("Sequencer del pattern");
          auto settle=[&]{frame_->Layout();for(int i=0;i<3;++i) {wxTheApp->ProcessPendingEvents();frame_->Layout();}};
