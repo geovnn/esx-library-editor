@@ -37,9 +37,7 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 - 256 slot, ricerca nome/slot, filtro per banco A–D.
 - Ispettore con nome editabile e BPM 20,0–300,0 con un decimale.
 - Parametri del pattern modificabili (byte 10–15 dell’intestazione): lunghezza, beat, last step, swing, roll type, catena FX, scala e nota centrale dell’arpeggiatore. API `setPatternParameter`/`patternParameter`; mappa ricavata dall’editor skratchdot (`PatternImpl.java`) e verificata sul manuale Korg e sui 256 pattern factory.
-- Una riga per ognuna delle 14 parti con campione: menu del campione, ▶ ascolto, ↗ apertura nella scheda Campioni e avviso sotto la riga solo quando serve.
-- Tabella «Stato delle parti» con le maschere dei byte 16–23 (mute, swing, uscita L/R–3/4, accent) per 15 parti, ordine dei bit secondo la [MIDI Implementation ufficiale Korg](https://github.com/juvation/esx/blob/master/doc/ESX1midiimp.txt); nei pattern in modalità Solo il mute è in sola lettura.
-- Griglia degli step (`src/step_grid.hpp`) sotto l’elenco: 16 righe per 16 step di una delle 8 battute, clic, trascinamento, tastiera e menu contestuale; battute/step mascherati non modificabili; Keyboard in sola lettura.
+- Sequencer sotto l’elenco, una riga per parte: menu del campione, ▶ ascolto, ↗ apertura nella scheda Campioni e ⚠ solo quando serve (righe native nel pannello); caselle di stato M/Sw/Acc/Out dei byte 16–23 (ordine TABLE22 della [MIDI Implementation ufficiale Korg](https://github.com/juvation/esx/blob/master/doc/ESX1midiimp.txt), mute in sola lettura nei pattern in modalità Solo) e 16 step di una delle 8 battute (`src/step_grid.hpp`), con clic, trascinamento, tastiera e menu contestuale; battute/step mascherati non modificabili; Keyboard in sola lettura.
 - Cambio assegnazione e Off; gestione dei riferimenti mancanti o sconosciuti senza normalizzarli automaticamente.
 - Selezioni compatibili Stretch/Slice e indicazioni sulle coppie stereo.
 - Ascolto/stop del campione assegnato e apertura nella scheda Campioni.

@@ -27,21 +27,19 @@ class PatternPanel final : public wxPanel {
     static constexpr esx::PatternParameter parameterOrder_[8]={esx::PatternParameter::Length,esx::PatternParameter::Beat,esx::PatternParameter::LastStep,
         esx::PatternParameter::Swing,esx::PatternParameter::RollType,esx::PatternParameter::FxChain,esx::PatternParameter::ArpScale,esx::PatternParameter::ArpCenterNote};
     wxChoice* parameters_[8]{};
-    // Part status masks: columns 1..4 map to these flags.
-    static constexpr esx::PatternPartFlag statusFlags_[4]={esx::PatternPartFlag::Mute,esx::PatternPartFlag::Swing,esx::PatternPartFlag::Accent,esx::PatternPartFlag::OutputLR};
-    wxDataViewListCtrl* status_{};
     wxStaticText* soloNote_{};
+    wxScrolledWindow* sequencer_{};
     StepGrid* steps_{};
-    // One row per sample part: name, sample chooser, listen and show buttons,
-    // plus a warning line shown only when the assignment needs attention.
+    // One sequencer row per sample part: name, warning mark (only when the
+    // assignment needs attention), sample chooser, listen and show buttons.
     struct PartRow {
         wxWindow* panel{};wxStaticText *name{},*note{};wxChoice* sample{};wxButton *listen{},*show{};
-        std::vector<int> choices;wxArrayString labels;
+        std::vector<int> choices;wxArrayString labels;wxString noteText;
     };
     std::array<PartRow,14> rows_{};
     wxPanel* partsBox_{};
     int playingPart_=-1;
-    bool transparentRows_=false;
+    bool transparentRows_=false,sashPlaced_=false;
     wxTimer timer_;
     std::vector<int> visible_;
     std::optional<esx::PatternData> patternClipboard_;
@@ -98,18 +96,16 @@ class PatternPanel final : public wxPanel {
         }
     }
     void updateStatus() {
-        status_->DeleteAllItems();
-        const bool valid=doc_ && selected_.has_value();status_->Enable(valid);
-        if(!valid) {soloNote_->SetLabel("");return;}
-        const auto index=static_cast<std::size_t>(*selected_);const bool solo=doc_->patternSoloMode(index);
-        wxString soloed;
-        for(int part=0;part<esx::patternStatusParts;++part) {
-            wxVector<wxVariant> row;row.push_back(text(esx::patternStatusPartName(part)));
-            for(auto flag:statusFlags_) row.push_back(doc_->patternPartFlag(index,flag,part));
-            status_->AppendItem(row);
-            if(solo && doc_->patternPartSoloed(index,part)) soloed+=(soloed.empty()?"":", ")+text(esx::patternStatusPartName(part));
+        wxString note;
+        if(doc_ && selected_) {
+            const auto index=static_cast<std::size_t>(*selected_);
+            if(doc_->patternSoloMode(index)) {
+                wxString soloed;
+                for(int part=0;part<esx::patternStatusParts;++part) if(doc_->patternPartSoloed(index,part)) soloed+=(soloed.empty()?"":", ")+text(esx::patternStatusPartName(part));
+                note=wxString::FromUTF8("Pattern salvato in modalità Solo (")+(soloed.empty()?wxString::FromUTF8("nessuna parte"):soloed)+wxString::FromUTF8("): il mute non è modificabile.");
+            }
         }
-        soloNote_->SetLabel(solo?wxString::FromUTF8("Pattern salvato in modalità Solo (")+(soloed.empty()?wxString::FromUTF8("nessuna parte"):soloed)+wxString::FromUTF8("): il mute non è modificabile."):wxString());
+        if(soloNote_->GetLabel()!=note || soloNote_->IsShown()==note.empty()) {soloNote_->SetLabel(note);soloNote_->Show(!note.empty());soloNote_->GetParent()->Layout();}
     }
     bool changeSteps(int row,const esx::PatternSteps& next,const std::string& message) {
         if(!doc_ || !selected_ || !commit()) return false;
@@ -120,14 +116,10 @@ class PatternPanel final : public wxPanel {
             return true;
         }catch(const std::exception& e){report(e.what());steps_->Refresh();return false;}
     }
-    void changeStatus(wxDataViewEvent& event) {
-        if(updating_ || !doc_ || !selected_) return;
-        const int row=status_->ItemToRow(event.GetItem()),column=event.GetColumn();
-        if(row<0 || row>=esx::patternStatusParts || column<1 || column>4) return;
-        const bool on=status_->GetToggleValue(static_cast<unsigned>(row),static_cast<unsigned>(column));
-        const auto flag=statusFlags_[column-1];const auto index=static_cast<std::size_t>(*selected_);
-        if(on==doc_->patternPartFlag(index,flag,row)) return;
-        if(!commit()) {CallAfter([this]{if(!IsBeingDeleted()) updateInspector();});return;}
+    bool changeStatus(int row,esx::PatternPartFlag flag,bool on) {
+        if(!doc_ || !selected_ || row<0 || row>=esx::patternStatusParts) return false;
+        const auto index=static_cast<std::size_t>(*selected_);
+        if(on==doc_->patternPartFlag(index,flag,row) || !commit()) return false;
         try {
             if(doc_->setPatternPartFlag(index,flag,row,on)) {
                 static const char* names[]={"Mute","Swing","Uscita L/R","Accent"};
@@ -137,9 +129,8 @@ class PatternPanel final : public wxPanel {
                 message+=" Salva una copia ESX per conservare la modifica.";
                 if(changed_) changed_();notifyActivity(message.utf8_string());
             }
-        } catch(const std::exception& e) {report(e.what());}
-        // Refresh after the native toggle finishes its own update.
-        CallAfter([this]{if(!IsBeingDeleted()) {updating_=true;updateStatus();updating_=false;}});
+            steps_->Refresh();return true;
+        } catch(const std::exception& e) {report(e.what());steps_->Refresh();return false;}
     }
     void changeParameter(int i) {
         if(updating_ || !doc_ || !selected_) return;
@@ -248,7 +239,7 @@ class PatternPanel final : public wxPanel {
             // Rebuilding ~385 items per row is the costly part: skip it when unchanged.
             if(labels!=r.labels) {r.sample->Set(labels);r.labels=labels;}
             r.choices=std::move(choices);r.sample->SetSelection(selection);r.sample->Enable(valid);r.sample->SetToolTip(tip);
-            r.note->SetLabel(note);r.note->SetToolTip(note);r.note->Show(!note.empty());
+            if(r.noteText!=note) {r.noteText=note;r.note->SetToolTip(note);r.note->Show(!note.empty());r.panel->Layout();}
             r.listen->Enable(current!=nullptr);r.show->Enable(current!=nullptr);
         }
         updating_=false;partsBox_->Layout();refreshRows();
@@ -311,6 +302,65 @@ class PatternPanel final : public wxPanel {
         }
         updating_=false;updateInspector();
     }
+    // Rows beside the step grid: 14 sample parts, then Audio In and Accent
+    // (no sample). Row height follows the tallest native control so that the
+    // grid rows line up with them.
+    void buildPartRows() {
+        auto* partsSizer=new wxBoxSizer(wxVERTICAL);transparentRows_=IsTransparentBackgroundSupported();
+        auto* header=new wxBoxSizer(wxHORIZONTAL);partsSizer->Add(header,0,wxEXPAND);
+        for(int part=0;part<14;++part) {
+            auto& r=rows_[part];const auto name=text(esx::patternPartName(part));
+            // A plain window (not a panel) so the row itself can take keyboard focus.
+            r.panel=new wxWindow;r.panel->SetBackgroundStyle(transparentRows_?wxBG_STYLE_TRANSPARENT:wxBG_STYLE_PAINT);
+            r.panel->Create(partsBox_,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxWANTS_CHARS|wxFULL_REPAINT_ON_RESIZE);r.panel->SetName("Riga "+name);
+            auto* line=new wxBoxSizer(wxHORIZONTAL);
+            r.name=new wxStaticText(r.panel,wxID_ANY,name);r.name->SetMinSize(wxSize(FromDIP(78),-1));
+            r.note=new wxStaticText(r.panel,wxID_ANY,glyph("\xE2\x9A\xA0\xEF\xB8\x8E"));r.note->SetName("Avviso "+name);r.note->SetForegroundColour(wxColour(232,140,48));r.note->Hide();
+            r.sample=new wxChoice(r.panel,wxID_ANY);r.sample->SetName("Campione "+name);r.sample->SetMinSize(wxSize(FromDIP(60),-1));
+            r.listen=new wxButton(r.panel,wxID_ANY,playGlyph(),wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);r.listen->SetName("Ascolta "+name);
+            r.show=new wxButton(r.panel,wxID_ANY,showGlyph(),wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);r.show->SetName("Mostra in Campioni "+name);
+            r.show->SetToolTip("Mostra il campione nella scheda Campioni");
+            // Compact controls keep all 16 sequencer rows visible in an ordinary window.
+            for(wxWindow* w:{static_cast<wxWindow*>(r.name),static_cast<wxWindow*>(r.note),static_cast<wxWindow*>(r.sample),static_cast<wxWindow*>(r.listen),static_cast<wxWindow*>(r.show)}) w->SetWindowVariant(wxWINDOW_VARIANT_SMALL);
+            line->Add(r.name,0,wxALIGN_CENTER_VERTICAL|wxLEFT,FromDIP(6));line->Add(r.note,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(4));line->Add(r.sample,1,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(4));
+            line->Add(r.listen,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(2));line->Add(r.show,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(4));
+            r.panel->SetSizer(line);partsSizer->Add(r.panel,0,wxEXPAND);
+            r.panel->Bind(wxEVT_PAINT,[this,part](wxPaintEvent&){
+                std::unique_ptr<wxDC> dc;if(transparentRows_) dc=std::make_unique<wxPaintDC>(rows_[part].panel);else dc=std::make_unique<wxAutoBufferedPaintDC>(rows_[part].panel);
+                if(!transparentRows_) {dc->SetBackground(wxBrush(opaqueBackground()));dc->Clear();}
+                paintRow(part,*dc);
+            });
+            for(wxWindow* w:{static_cast<wxWindow*>(r.panel),static_cast<wxWindow*>(r.name),static_cast<wxWindow*>(r.note)}) {
+                w->Bind(wxEVT_LEFT_DOWN,[this,part](wxMouseEvent&){selectPart(part,true);});
+                w->Bind(wxEVT_CONTEXT_MENU,[this,part](wxContextMenuEvent&){partContextMenu(part);});
+            }
+            for(wxWindow* w:{static_cast<wxWindow*>(r.sample),static_cast<wxWindow*>(r.listen),static_cast<wxWindow*>(r.show)}) {
+                w->Bind(wxEVT_SET_FOCUS,[this,part](wxFocusEvent& e){selectPart(part);refreshRows();e.Skip();});
+                w->Bind(wxEVT_CONTEXT_MENU,[this,part](wxContextMenuEvent&){partContextMenu(part);});
+            }
+            r.panel->Bind(wxEVT_SET_FOCUS,[this](wxFocusEvent& e){refreshRows();e.Skip();});
+            r.panel->Bind(wxEVT_KILL_FOCUS,[this](wxFocusEvent& e){refreshRows();e.Skip();});
+            r.panel->Bind(wxEVT_KEY_DOWN,[this,part](wxKeyEvent& e){rowKey(part,e);});
+            r.sample->Bind(wxEVT_CHOICE,[this,part](wxCommandEvent&){changeSample(part);});
+            r.listen->Bind(wxEVT_BUTTON,[this,part](wxCommandEvent&){listenPart(part);});
+            r.show->Bind(wxEVT_BUTTON,[this,part](wxCommandEvent&){showPart(part);});
+        }
+        int height=FromDIP(22);
+        for(const auto& r:rows_) height=std::max({height,r.sample->GetBestSize().y+FromDIP(3),r.listen->GetBestSize().y+FromDIP(3)});
+        for(auto& r:rows_) {r.panel->SetMinSize(wxSize(-1,height));r.panel->SetMaxSize(wxSize(-1,height));}
+        for(int row=14;row<16;++row) {
+            auto* box=new wxBoxSizer(wxHORIZONTAL);auto* name=new wxStaticText(partsBox_,wxID_ANY,text(esx::patternStepRowName(row)));name->SetWindowVariant(wxWINDOW_VARIANT_SMALL);
+            box->Add(name,0,wxALIGN_CENTER_VERTICAL|wxLEFT,FromDIP(6));box->SetMinSize(wxSize(-1,height));
+            if(row==15) partsSizer->AddSpacer(steps_->accentGap());
+            partsSizer->Add(box,0,wxEXPAND);
+        }
+        auto columnTitle=[&](const char* title){auto* l=label(partsBox_,title);l->SetWindowVariant(wxWINDOW_VARIANT_SMALL);l->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));return l;};
+        auto* partTitle=columnTitle("Parte");partTitle->SetMinSize(wxSize(FromDIP(78),-1));
+        header->Add(partTitle,0,wxALIGN_BOTTOM|wxLEFT|wxBOTTOM,FromDIP(6));header->Add(columnTitle("Campione"),0,wxALIGN_BOTTOM|wxBOTTOM,FromDIP(6));
+        header->SetMinSize(wxSize(-1,steps_->headerTotal()));
+        partsBox_->SetSizer(partsSizer);partsBox_->SetMinSize(wxSize(FromDIP(270),-1));
+        steps_->setRowHeight(height);
+    }
 public:
     explicit PatternPanel(wxWindow* parent):wxPanel(parent),timer_(this) {
         auto* main=new wxBoxSizer(wxHORIZONTAL);auto* browser=new wxPanel(this);auto* left=new wxBoxSizer(wxVERTICAL);auto* filters=new wxBoxSizer(wxHORIZONTAL);
@@ -320,16 +370,34 @@ public:
         filters->Add(search_,1,wxRIGHT,8);filters->Add(bank_);left->Add(filters,0,wxEXPAND|wxBOTTOM,10);
         // Pattern list above, step grid below; the sash lets small windows favour either.
         auto* split=new wxSplitterWindow(browser,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxSP_LIVE_UPDATE|wxSP_NOBORDER|wxSP_3DSASH);split->SetName("Divisore elenco e step");
-        split->SetMinimumPaneSize(FromDIP(80));split->SetSashGravity(0.4);
+        split->SetMinimumPaneSize(FromDIP(80));split->SetSashGravity(1.0);
         list_=new wxDataViewListCtrl(split,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_ROW_LINES|wxBORDER_THEME);list_->SetName("Elenco pattern");list_->SetMinSize(wxSize(0,0));
         for(const auto& c:std::vector<std::pair<wxString,int>>{{"Slot",65},{"Nome",170},{"BPM",75},{"Battute",65}}) list_->AppendTextColumn(c.first,wxDATAVIEW_CELL_INERT,c.second);
         auto* stepPane=new wxPanel(split);auto* stepSizer=new wxBoxSizer(wxVERTICAL);
-        auto* stepTitle=label(stepPane,"Step");stepTitle->SetFont(stepTitle->GetFont().Bold());stepSizer->Add(stepTitle,0,wxTOP|wxBOTTOM,6);
-        steps_=new StepGrid(stepPane);stepSizer->Add(steps_,1,wxEXPAND);stepPane->SetSizer(stepSizer);
+        auto* stepTitle=label(stepPane,"Sequencer");stepTitle->SetFont(stepTitle->GetFont().Bold());stepSizer->Add(stepTitle,0,wxTOP|wxBOTTOM,6);
+        soloNote_=new wxStaticText(stepPane,wxID_ANY,"");soloNote_->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));soloNote_->Hide();stepSizer->Add(soloNote_,0,wxEXPAND|wxBOTTOM,4);
+        // Part rows (native controls) and the step grid scroll together, row by row.
+        sequencer_=new wxScrolledWindow(stepPane,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxHSCROLL);sequencer_->SetName("Sequencer del pattern");sequencer_->SetScrollRate(FromDIP(10),FromDIP(10));
+        partsBox_=new wxPanel(sequencer_);partsBox_->SetName("Parti del pattern");
+        steps_=new StepGrid(sequencer_);
+        buildPartRows();
+        auto* seqSizer=new wxBoxSizer(wxHORIZONTAL);seqSizer->Add(partsBox_,0);seqSizer->AddSpacer(FromDIP(8));seqSizer->Add(steps_,1);
+        sequencer_->SetSizer(seqSizer);stepSizer->Add(sequencer_,1,wxEXPAND);stepPane->SetSizer(stepSizer);
         steps_->onEdit([this](int row,const esx::PatternSteps& next,const std::string& message){return changeSteps(row,next,message);});
-        split->SplitHorizontally(list_,stepPane,-FromDIP(400));
+        steps_->onStatus([this](int row,esx::PatternPartFlag flag,bool on){return changeStatus(row,flag,on);});
+        steps_->onRowClicked([this](int row){selectPart(row);});
+        split->SplitHorizontally(list_,stepPane,-FromDIP(590));
+        // Once the splitter has its real height, give the sequencer the room for all
+        // 16 rows; afterwards extra height goes to the pattern list (gravity 1).
+        split->Bind(wxEVT_SIZE,[this,split,stepPane,seqSizer](wxSizeEvent& e){
+            e.Skip();if(sashPlaced_ || e.GetSize().y<FromDIP(200)) return;sashPlaced_=true;
+            CallAfter([split,stepPane,seqSizer,this]{
+                const int wanted=stepPane->GetSizer()->GetMinSize().y+seqSizer->GetMinSize().y+FromDIP(20);
+                split->SetSashPosition(std::max(split->GetMinimumPaneSize(),split->GetClientSize().y-wanted));
+            });
+        });
         left->Add(split,1,wxEXPAND);browser->SetSizer(left);browser->SetMinSize(wxSize(0,0));main->Add(browser,1,wxEXPAND|wxRIGHT,14);
-        auto* inspector=new wxScrolledWindow(this,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL);inspector->SetMinSize(FromDIP(wxSize(320,0)));inspector->SetScrollRate(0,12);
+        auto* inspector=new wxScrolledWindow(this,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL);inspector->SetMinSize(FromDIP(wxSize(290,0)));inspector->SetScrollRate(0,12);
         auto* right=new wxBoxSizer(wxVERTICAL);auto* title=new wxBoxSizer(wxHORIZONTAL);
         slot_=label(inspector,"");slot_->SetFont(slot_->GetFont().Bold());title->Add(slot_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,8);
         name_=new wxTextCtrl(inspector,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,wxTE_PROCESS_ENTER|wxBORDER_NONE);name_->SetMaxLength(8);name_->SetName("Nome pattern");name_->SetFont(name_->GetFont().Bold().MakeLarger());name_->SetMinSize(wxSize(0,-1));title->Add(name_,1,wxALIGN_CENTER_VERTICAL);right->Add(title,0,wxEXPAND|wxBOTTOM,12);
@@ -354,58 +422,6 @@ public:
             parameters_[i]->Bind(wxEVT_CHOICE,[this,i](wxCommandEvent&){changeParameter(i);});
         }
         right->Add(grid,0,wxEXPAND|wxBOTTOM,14);
-        auto* partsTitle=label(inspector,"Campioni delle parti");partsTitle->SetFont(partsTitle->GetFont().Bold());right->Add(partsTitle,0,wxBOTTOM,5);
-        partsBox_=new wxPanel(inspector);partsBox_->SetName("Parti del pattern");
-        auto* partsSizer=new wxBoxSizer(wxVERTICAL);transparentRows_=IsTransparentBackgroundSupported();
-        for(int part=0;part<14;++part) {
-            auto& r=rows_[part];const auto name=text(esx::patternPartName(part));
-            // A plain window (not a panel) so the row itself can take keyboard focus.
-            r.panel=new wxWindow;r.panel->SetBackgroundStyle(transparentRows_?wxBG_STYLE_TRANSPARENT:wxBG_STYLE_PAINT);
-            r.panel->Create(partsBox_,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxWANTS_CHARS|wxFULL_REPAINT_ON_RESIZE);r.panel->SetName("Riga "+name);
-            auto* rowSizer=new wxBoxSizer(wxVERTICAL);auto* line=new wxBoxSizer(wxHORIZONTAL);
-            r.name=new wxStaticText(r.panel,wxID_ANY,name);r.name->SetMinSize(wxSize(FromDIP(76),-1));
-            r.sample=new wxChoice(r.panel,wxID_ANY);r.sample->SetName("Campione "+name);r.sample->SetMinSize(wxSize(FromDIP(60),-1));
-            r.listen=new wxButton(r.panel,wxID_ANY,playGlyph(),wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);r.listen->SetName("Ascolta "+name);
-            r.show=new wxButton(r.panel,wxID_ANY,showGlyph(),wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);r.show->SetName("Mostra in Campioni "+name);
-            r.show->SetToolTip("Mostra il campione nella scheda Campioni");
-            line->Add(r.name,0,wxALIGN_CENTER_VERTICAL|wxLEFT,FromDIP(6));line->Add(r.sample,1,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(4));
-            line->Add(r.listen,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(2));line->Add(r.show,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(4));
-            rowSizer->Add(line,0,wxEXPAND|wxTOP|wxBOTTOM,FromDIP(2));
-            r.note=new wxStaticText(r.panel,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,wxST_ELLIPSIZE_END);r.note->SetName("Avviso "+name);r.note->SetMinSize(wxSize(0,-1));
-            r.note->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));{auto f=r.note->GetFont();f.SetPointSize(std::max(8,f.GetPointSize()-1));r.note->SetFont(f);}
-            rowSizer->Add(r.note,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(6));r.note->Hide();
-            r.panel->SetSizer(rowSizer);partsSizer->Add(r.panel,0,wxEXPAND);
-            r.panel->Bind(wxEVT_PAINT,[this,part](wxPaintEvent&){
-                std::unique_ptr<wxDC> dc;if(transparentRows_) dc=std::make_unique<wxPaintDC>(rows_[part].panel);else dc=std::make_unique<wxAutoBufferedPaintDC>(rows_[part].panel);
-                if(!transparentRows_) {dc->SetBackground(wxBrush(opaqueBackground()));dc->Clear();}
-                paintRow(part,*dc);
-            });
-            for(wxWindow* w:{static_cast<wxWindow*>(r.panel),static_cast<wxWindow*>(r.name),static_cast<wxWindow*>(r.note)}) {
-                w->Bind(wxEVT_LEFT_DOWN,[this,part](wxMouseEvent&){selectPart(part,true);});
-                w->Bind(wxEVT_CONTEXT_MENU,[this,part](wxContextMenuEvent&){partContextMenu(part);});
-            }
-            for(wxWindow* w:{static_cast<wxWindow*>(r.sample),static_cast<wxWindow*>(r.listen),static_cast<wxWindow*>(r.show)}) {
-                w->Bind(wxEVT_SET_FOCUS,[this,part](wxFocusEvent& e){selectPart(part);refreshRows();e.Skip();});
-                w->Bind(wxEVT_CONTEXT_MENU,[this,part](wxContextMenuEvent&){partContextMenu(part);});
-            }
-            r.panel->Bind(wxEVT_SET_FOCUS,[this](wxFocusEvent& e){refreshRows();e.Skip();});
-            r.panel->Bind(wxEVT_KILL_FOCUS,[this](wxFocusEvent& e){refreshRows();e.Skip();});
-            r.panel->Bind(wxEVT_KEY_DOWN,[this,part](wxKeyEvent& e){rowKey(part,e);});
-            r.sample->Bind(wxEVT_CHOICE,[this,part](wxCommandEvent&){changeSample(part);});
-            r.listen->Bind(wxEVT_BUTTON,[this,part](wxCommandEvent&){listenPart(part);});
-            r.show->Bind(wxEVT_BUTTON,[this,part](wxCommandEvent&){showPart(part);});
-        }
-        partsBox_->SetSizer(partsSizer);right->Add(partsBox_,0,wxEXPAND|wxBOTTOM,16);
-        auto* statusTitle=label(inspector,"Stato delle parti");statusTitle->SetFont(statusTitle->GetFont().Bold());right->Add(statusTitle,0,wxBOTTOM,5);
-        status_=new wxDataViewListCtrl(inspector,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_ROW_LINES|wxBORDER_THEME);status_->SetName("Stato delle parti del pattern");status_->SetMinSize(wxSize(0,FromDIP(340)));
-        // Narrow columns: the native macOS table adds ~15 pt of padding per column and the inspector is ~300 pt wide.
-        status_->AppendTextColumn("Parte",wxDATAVIEW_CELL_INERT,FromDIP(78));
-        const std::pair<const char*,int> statusColumns[]={{"Mute",36},{"Swing",41},{"Acc.",31},{"L/R",26}};
-        for(const auto& [title,width]:statusColumns) status_->AppendToggleColumn(title,wxDATAVIEW_CELL_ACTIVATABLE,FromDIP(width),wxALIGN_CENTER);
-        status_->SetToolTip(wxString::FromUTF8("Stato salvato nel pattern per ogni parte. Mute: parte silenziata al caricamento. Swing: la parte segue lo swing del pattern. Accent: la parte risponde alla parte Accent. L/R: uscita principale; disattivato = uscite individuali 3/4."));
-        right->Add(status_,0,wxEXPAND|wxBOTTOM,6);
-        soloNote_=new wxStaticText(inspector,wxID_ANY,"");soloNote_->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));right->Add(soloNote_,0,wxEXPAND);
-        status_->Bind(wxEVT_DATAVIEW_ITEM_VALUE_CHANGED,[this](wxDataViewEvent& e){changeStatus(e);});
         inspector->SetSizer(right);main->Add(inspector,0,wxEXPAND);
         auto* outer=new wxBoxSizer(wxVERTICAL);outer->Add(main,1,wxEXPAND|wxALL,16);SetSizer(outer);
         browser->Bind(wxEVT_SIZE,[browser,filters](wxSizeEvent& e){const bool narrow=e.GetSize().x<browser->FromDIP(340);filters->SetOrientation(narrow?wxVERTICAL:wxHORIZONTAL);auto* item=filters->GetItem(std::size_t(0));item->SetFlag(narrow?wxEXPAND|wxBOTTOM:wxRIGHT);item->SetProportion(narrow?0:1);browser->Layout();e.Skip();});
@@ -440,7 +456,7 @@ public:
         return false;
     }
     void choosePart(int part) {selectPart(part,true);}
-    wxString partNote(int part) const {return part>=0 && part<14 && rows_[part].note->IsShown()?rows_[part].note->GetLabel():wxString();}
+    wxString partNote(int part) const {return part>=0 && part<14?rows_[part].noteText:wxString();}
     int playingPart() const {return playingPart_;}
     bool hasPatternClipboard() const {return patternClipboard_.has_value();}
     bool canPastePattern() const {return doc_ && selected_ && patternClipboard_.has_value();}

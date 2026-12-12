@@ -73,7 +73,7 @@ class TestApp final : public wxApp {
         part(9);choose(sample_,choice(256));check(panel_->partNote(9).Contains("solo L"),"Stereo on Keyboard must explain hardware left-only playback");
         frame_->SetClientSize(760,520);frame_->Layout();
         const int rightEdge=frame_->ClientToScreen(wxPoint(frame_->GetClientSize().x,0)).x;
-        check(panel_->GetSize().x==760 && list_->GetSize().x>=150 && parts_->GetSize().x>=280 && parts_->GetScreenRect().GetRight()<=rightEdge && show_->GetScreenRect().GetRight()<=rightEdge,"Pattern inspector and actions must fit horizontally in a small window");
+        check(panel_->GetSize().x==760 && list_->GetSize().x>=150 && parts_->GetSize().x>=260 && parts_->GetScreenRect().GetRight()<=rightEdge && show_->GetScreenRect().GetRight()<=rightEdge,"Pattern inspector and actions must fit horizontally in a small window");
         while(doc_->canUndo()) doc_->undo();doc_->markSaved();panel_->refresh(doc_.get());
         check(doc_->serialize()==original && !doc_->isModified(),"All panel and sample operations must undo to the exact original fixture");
         // Pattern & Part clipboard and management checks in native panel
@@ -92,27 +92,30 @@ class TestApp final : public wxApp {
         check(panel_->resetPart()==false,"Re-resetting an already Init part must be a no-op");
         while(doc_->canUndo()) doc_->undo();doc_->markSaved();panel_->refresh(doc_.get());
         check(doc_->serialize()==original && !doc_->isModified(),"All pattern and part clipboard edits must undo cleanly to original");
-        // Per-part status masks: A.02 House2 has mute 0x0010 and accent 0x51ec in the factory data.
-        auto* status=find<wxDataViewListCtrl>("Stato delle parti del pattern");
-        choose(bank_,0);search_->SetValue("A.02");select(list_,0);
-        check(status->GetItemCount()==15 && status->GetTextValue(14,0)=="Audio In" && status->GetToggleValue(4,1) && !status->GetToggleValue(0,1) && status->GetToggleValue(2,3) && !status->GetToggleValue(0,3) && status->GetToggleValue(0,4),"Status table must show decoded A.02 masks in hardware part order");
-        const auto beforeStatus=doc_->serialize();const auto changesBefore=changed_;
-        status->SetToggleValue(true,0,3);{wxDataViewEvent e(wxEVT_DATAVIEW_ITEM_VALUE_CHANGED,status,status->GetColumn(3),status->RowToItem(0));status->GetEventHandler()->ProcessEvent(e);}
-        const auto afterStatus=doc_->serialize();std::size_t differing=0,where=0;
-        for(std::size_t i=0;i<afterStatus.size();++i) if(afterStatus[i]!=beforeStatus[i]) {++differing;where=i;}
-        check(differing==1 && where==0x200+4280+23 && afterStatus[where]==0xed && changed_==changesBefore+1,"Accent toggle on Drum 1 must change only the low accent byte of A.02");
-        check(doc_->undo() && doc_->serialize()==beforeStatus,"Status toggle must be one undoable step");panel_->refresh(doc_.get());
-        check(!status->GetToggleValue(0,3),"Status table must reflect undo");
-        frame_->SetClientSize(760,520);frame_->Layout();
-        check(status->GetScreenRect().GetRight()<=frame_->ClientToScreen(wxPoint(frame_->GetClientSize().x,0)).x && status->GetSize().x>=200,"Status table must fit horizontally in a small window");
-        doc_->markSaved();
-        // Step grid on A.01 House1: Drum 2 page 1 is empty, Drum 1 byte 0 = 0x09 (steps 1 and 4).
+        // Per-part status flags in the sequencer: A.02 House2 has mute 0x0010, swing/output 0x7fff, accent 0x51ec.
         auto* grid=dynamic_cast<StepGrid*>(wxWindow::FindWindowByName("Griglia step del pattern",panel_));
         check(grid!=nullptr,"Step grid must exist");
-        search_->SetValue("A.01");select(list_,0);
-        check(grid->page()==0 && grid->IsShownOnScreen() && grid->GetScreenRect().GetRight()<=frame_->ClientToScreen(wxPoint(frame_->GetClientSize().x,0)).x,"Step grid must start on page 1 and fit at 760x520");
-        const auto beforeSteps=doc_->serialize();
+        choose(bank_,0);search_->SetValue("A.02");select(list_,0);
         auto changedBytes=[&](const std::vector<std::uint8_t>& a,const std::vector<std::uint8_t>& b){std::vector<std::size_t> d;for(std::size_t i=0;i<a.size();++i) if(a[i]!=b[i]) d.push_back(i);return d;};
+        const auto beforeStatus=doc_->serialize();const auto changesBefore=changed_;
+        grid->clickStatus(0,2);
+        auto statusDiff=changedBytes(beforeStatus,doc_->serialize());
+        check(statusDiff.size()==1 && statusDiff[0]==0x200+4280+23 && doc_->serialize()[statusDiff[0]]==0xed && changed_==changesBefore+1 && panel_->selectedPart()==0,"Accent flag on Drum 1 must change only the low accent byte of A.02 and select the part");
+        check(doc_->undo() && doc_->serialize()==beforeStatus,"Status flag must be one undoable step");panel_->refresh(doc_.get());
+        grid->clickStatus(4,3);statusDiff=changedBytes(beforeStatus,doc_->serialize());
+        check(statusDiff.size()==1 && statusDiff[0]==0x200+4280+21 && doc_->serialize()[statusDiff[0]]==0xef,"Output flag on Drum 5 must switch it to 3/4 with one bit");
+        doc_->undo();panel_->refresh(doc_.get());
+        grid->clickStatus(14,1);statusDiff=changedBytes(beforeStatus,doc_->serialize());
+        check(statusDiff.size()==1 && statusDiff[0]==0x200+4280+18 && doc_->serialize()[statusDiff[0]]==0x3f,"Audio In swing flag must be editable from its sequencer row");
+        doc_->undo();panel_->refresh(doc_.get());
+        grid->clickStatus(15,0);check(doc_->serialize()==beforeStatus,"The Accent row has no status flags");
+        doc_->markSaved();
+        // Step grid on A.01 House1: Drum 2 page 1 is empty, Drum 1 byte 0 = 0x09 (steps 1 and 4).
+        frame_->SetClientSize(760,520);frame_->Layout();
+        search_->SetValue("A.01");select(list_,0);
+        {auto* sequencer=find<wxScrolledWindow>("Sequencer del pattern");
+         check(grid->page()==0 && grid->IsShownOnScreen() && sequencer->GetScreenRect().GetRight()<=frame_->ClientToScreen(wxPoint(frame_->GetClientSize().x,0)).x && grid->GetSize().x>=grid->GetMinSize().x,"Step grid must start on page 1 and stay reachable by scrolling at 760x520");}
+        const auto beforeSteps=doc_->serialize();
         grid->toggleCell(1,0);
         auto diff=changedBytes(beforeSteps,doc_->serialize());
         check(diff.size()==1 && diff[0]==0x200+58+18 && doc_->serialize()[diff[0]]==0x01 && doc_->patternSteps(0,1)[0],"Clicking Drum 2 step 1 must set exactly bit 0 of its first step byte");
