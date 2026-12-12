@@ -38,6 +38,11 @@ struct Pattern {
     // 13 last step (0..15 = 1..16), 14 arpeggiator scale (bits 0-4),
     // 15 arpeggiator center note. Out-of-range values are kept as read.
     int swing = 0, beat = 0, rollType = 0, fxChain = 0, lastStep = 16, arpScale = 0, arpCenter = 60;
+    // Bytes 16..23, big-endian part status masks (Korg MIDI Implementation
+    // TABLE22): bits 0-13 follow the 14 sample parts, bit 14 is Audio In.
+    // [0] mute/solo (bit 15 = 1: Solo mode, bits inverted), [1] swing on,
+    // [2] output bus (1 = L/R, 0 = 3/4), [3] accent on.
+    std::array<std::uint16_t, 4> partStatus{};
     std::string name;
     double tempo = 120;
     std::vector<int> samples;
@@ -64,6 +69,10 @@ struct PartData {
     bool operator!=(const PartData& other) const { return !(*this == other); }
 };
 enum class PatternTransferMode { Copy, Move, Swap };
+// Part index 0..13 as patternPartName, 14 = Audio In.
+constexpr int patternStatusParts = 15;
+std::string patternStatusPartName(int part);
+enum class PatternPartFlag { Mute, Swing, OutputLR, Accent };
 enum class PatternParameter { Length, Beat, RollType, Swing, FxChain, LastStep, ArpScale, ArpCenterNote };
 // Valid range of the user-facing value of each parameter.
 std::pair<int,int> patternParameterRange(PatternParameter parameter);
@@ -143,6 +152,14 @@ public:
     // 16 or 12 in the same undo step, like the instrument.
     bool setPatternParameter(std::size_t patternIndex, PatternParameter parameter, int value);
     int patternParameter(std::size_t patternIndex, PatternParameter parameter) const;
+    bool patternSoloMode(std::size_t patternIndex) const;
+    // Per-part status flags (TABLE22 bit order). When bit 15 of the mute mask
+    // marks Solo mode, the mask lists soloed parts instead of muted ones:
+    // patternPartFlag(Mute) then reports false, patternPartSoloed reports the
+    // soloed parts, and Mute edits are refused so the raw mask stays intact.
+    bool patternPartFlag(std::size_t patternIndex, PatternPartFlag flag, int part) const;
+    bool patternPartSoloed(std::size_t patternIndex, int part) const;
+    bool setPatternPartFlag(std::size_t patternIndex, PatternPartFlag flag, int part, bool on);
     std::vector<SongReference> patternSongReferences(int patternIndex) const;
     bool isInitPattern(std::size_t patternIndex) const;
     PatternData copyPattern(std::size_t patternIndex) const;

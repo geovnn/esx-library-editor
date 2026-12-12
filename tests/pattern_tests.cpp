@@ -258,4 +258,43 @@ void parameterTests() {
     check(e.undo() && e.undo() && e.undo() && e.undo() && e.serialize()==raw,"Mixed parameter history unwinds exactly");
 }
 }
-int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+namespace {
+void partStatusTests() {
+    using F=esx::PatternPartFlag;
+    auto raw=fixture();const auto h=0x200+9*4280;
+    // Pattern 9: Drum 1 + Keyboard 2 muted; swing off on Keyboard 1; Stretch 2 on 3/4; accent on Drum 6A..7B + Audio In.
+    be16(raw,h+16,0x0401);be16(raw,h+18,0x7dff);be16(raw,h+20,0x6fff);be16(raw,h+22,0x41e0);
+    const auto h2=0x200+10*4280;be16(raw,h2+16,0x8000|0x7ffe); // Pattern 10: Solo mode, only Drum 1 soloed
+    auto d=esx::Document::parse(raw);
+    check(d.patterns()[9].partStatus==std::array<std::uint16_t,4>{0x0401,0x7dff,0x6fff,0x41e0},"Part status masks decode big-endian");
+    check(d.patternPartFlag(9,F::Mute,0) && d.patternPartFlag(9,F::Mute,10) && !d.patternPartFlag(9,F::Mute,9),"Mute bits follow TABLE22 part order");
+    check(!d.patternPartFlag(9,F::Swing,9) && d.patternPartFlag(9,F::Swing,14),"Swing bits, including Audio In");
+    check(!d.patternPartFlag(9,F::OutputLR,12) && d.patternPartFlag(9,F::OutputLR,11),"Output bus bit: 1 = L/R, 0 = 3/4");
+    check(d.patternPartFlag(9,F::Accent,5) && d.patternPartFlag(9,F::Accent,8) && d.patternPartFlag(9,F::Accent,14) && !d.patternPartFlag(9,F::Accent,4),"Accent bits");
+    check(esx::patternStatusPartName(14)=="Audio In" && esx::patternStatusPartName(13)=="Slice","Status part names");
+    // Each toggle flips one bit of its own mask; one undo step; bit 15 preserved.
+    struct Case {F flag;int part;bool on;std::size_t field;std::uint16_t expected;};
+    for(const auto& c:std::vector<Case>{{F::Mute,0,false,16,0x0400},{F::Mute,14,true,16,0x4401},{F::Swing,9,true,18,0x7fff},{F::Swing,0,false,18,0x7dfe},
+                                        {F::OutputLR,12,true,20,0x7fff},{F::OutputLR,13,false,20,0x4fff},{F::Accent,4,true,22,0x41f0},{F::Accent,14,false,22,0x01e0}}) {
+        auto e=d;check(e.setPatternPartFlag(9,c.flag,c.part,c.on),"Part flag change recorded");
+        auto expected=raw;be16(expected,h+c.field,c.expected);
+        check(e.serialize()==expected && e.patternPartFlag(9,c.flag,c.part)==c.on,"A part flag changes exactly its bit");
+        check(e.undo() && e.serialize()==raw && !e.isModified(),"Part flag undo");
+        check(esx::Document::parse(expected).patternPartFlag(9,c.flag,c.part)==c.on,"Part flag survives serialization");
+    }
+    auto e=d;check(!e.setPatternPartFlag(9,F::Mute,0,true) && !e.canUndo(),"Setting the current flag is a no-op");
+    // Solo mode: reported, mute edits refused, other masks still editable.
+    check(d.patternSoloMode(10) && !d.patternSoloMode(9) && d.patternPartSoloed(10,0) && !d.patternPartSoloed(10,1) && !d.patternPartFlag(10,F::Mute,1),"Solo mode decoding");
+    reject([&]{e.setPatternPartFlag(10,F::Mute,1,true);},"Mute edit accepted in Solo mode");
+    check(e.setPatternPartFlag(10,F::Accent,3,true) && e.patterns()[10].partStatus[0]==(0x8000|0x7ffe),"Solo mask preserved while editing other masks");
+    reject([&]{e.setPatternPartFlag(9,F::Mute,15,true);},"Part 15 accepted");
+    reject([&]{e.setPatternPartFlag(9,F::Mute,-1,true);},"Negative part accepted");
+    reject([&]{e.setPatternPartFlag(256,F::Mute,0,true);},"Invalid pattern accepted");
+    // Masks travel with pattern copies and mix with other history.
+    e=d;e.setPatternPartFlag(9,F::Mute,3,true);e.pastePattern(20,e.copyPattern(9));
+    check(e.patterns()[20].partStatus[0]==0x0409 && e.patterns()[20].partStatus[3]==0x41e0,"Pasted pattern carries its part status");
+    e.setPatternParameter(20,esx::PatternParameter::Swing,60);
+    check(e.undo() && e.undo() && e.undo() && e.serialize()==raw,"Mixed part-status history unwinds exactly");
+}
+}
+int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

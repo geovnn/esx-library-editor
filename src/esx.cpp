@@ -75,6 +75,7 @@ void be16(std::vector<std::uint8_t>& b,std::size_t p,std::uint16_t value) {
 static void decodePatternHeader(Pattern& pattern,const std::uint8_t* f) {
     pattern.bars=(f[11]&7)+1; pattern.swing=f[10]; pattern.beat=(f[11]>>4)&3; pattern.rollType=f[11]>>6;
     pattern.fxChain=f[12]; pattern.lastStep=f[13]+1; pattern.arpScale=f[14]&31; pattern.arpCenter=f[15];
+    for(int i=0;i<4;++i) pattern.partStatus[i]=static_cast<std::uint16_t>((f[16+i*2]<<8)|f[17+i*2]);
 }
 std::string Sample::slot() const { return digits(number < 256 ? number : number-256, 3) + (channels == 2 ? "S" : ""); }
 std::string Pattern::slot() const { return std::string(1, char('A' + number/64)) + "." + digits(number%64+1, 2); }
@@ -339,6 +340,34 @@ bool Document::setPatternParameter(std::size_t index,PatternParameter parameter,
     }
     return commitPatternHeader(index,10,f);
 }
+std::string patternStatusPartName(int part) {
+    return part==14?std::string("Audio In"):patternPartName(part);
+}
+bool Document::patternSoloMode(std::size_t index) const {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    return patterns_[index].partStatus[0]&0x8000;
+}
+bool Document::patternPartFlag(std::size_t index,PatternPartFlag flag,int part) const {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(part<0 || part>=patternStatusParts) throw std::runtime_error("Parte del pattern non valida.");
+    const auto mask=patterns_[index].partStatus[int(flag)];
+    if(flag==PatternPartFlag::Mute && (mask&0x8000)) return false;
+    return (mask>>part)&1;
+}
+bool Document::patternPartSoloed(std::size_t index,int part) const {
+    if(part<0 || part>=patternStatusParts) throw std::runtime_error("Parte del pattern non valida.");
+    return patternSoloMode(index) && !((patterns_[index].partStatus[0]>>part)&1);
+}
+bool Document::setPatternPartFlag(std::size_t index,PatternPartFlag flag,int part,bool on) {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(part<0 || part>=patternStatusParts) throw std::runtime_error("Parte del pattern non valida.");
+    if(flag==PatternPartFlag::Mute && patternSoloMode(index))
+        throw std::runtime_error("Il pattern è salvato in modalità Solo: il mute delle parti non è modificabile finché resta attivo il Solo.");
+    if(patternPartFlag(index,flag,part)==on) return false;
+    const int field=16+int(flag)*2;
+    auto mask=static_cast<std::uint16_t>(patterns_[index].partStatus[int(flag)]^(1u<<part));
+    return commitPatternHeader(index,field,{static_cast<std::uint8_t>(mask>>8),static_cast<std::uint8_t>(mask&255)});
+}
 bool Document::undo() {
     if(!canUndo()) return false;
     const auto& batch=history_[historyPosition_-1];
@@ -388,8 +417,8 @@ void Document::rebuildPatterns() {
     Reader r{bytes_};
     for(auto& pattern:patterns_) {
         const auto header=0x200+std::size_t(pattern.number)*4280;
-        std::vector<std::uint8_t> fields(bytes_.begin()+header,bytes_.begin()+header+16);
-        for(int i=0;i<16;++i) {auto it=patternOverrides_.find(header+i);if(it!=patternOverrides_.end()) fields[i]=it->second;}
+        std::vector<std::uint8_t> fields(bytes_.begin()+header,bytes_.begin()+header+24);
+        for(int i=0;i<24;++i) {auto it=patternOverrides_.find(header+i);if(it!=patternOverrides_.end()) fields[i]=it->second;}
         pattern.name=Reader{fields}.name(0);pattern.tempo=tempo(Reader{fields}.u16(8));
         decodePatternHeader(pattern,fields.data());
         pattern.samples.clear();

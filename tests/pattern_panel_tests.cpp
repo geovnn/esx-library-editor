@@ -81,6 +81,20 @@ class TestApp final : public wxApp {
         check(panel_->resetPart()==false,"Re-resetting an already Init part must be a no-op");
         while(doc_->canUndo()) doc_->undo();doc_->markSaved();panel_->refresh(doc_.get());
         check(doc_->serialize()==original && !doc_->isModified(),"All pattern and part clipboard edits must undo cleanly to original");
+        // Per-part status masks: A.02 House2 has mute 0x0010 and accent 0x51ec in the factory data.
+        auto* status=find<wxDataViewListCtrl>("Stato delle parti del pattern");
+        choose(bank_,0);search_->SetValue("A.02");select(list_,0);
+        check(status->GetItemCount()==15 && status->GetTextValue(14,0)=="Audio In" && status->GetToggleValue(4,1) && !status->GetToggleValue(0,1) && status->GetToggleValue(2,3) && !status->GetToggleValue(0,3) && status->GetToggleValue(0,4),"Status table must show decoded A.02 masks in hardware part order");
+        const auto beforeStatus=doc_->serialize();const auto changesBefore=changed_;
+        status->SetToggleValue(true,0,3);{wxDataViewEvent e(wxEVT_DATAVIEW_ITEM_VALUE_CHANGED,status,status->GetColumn(3),status->RowToItem(0));status->GetEventHandler()->ProcessEvent(e);}
+        const auto afterStatus=doc_->serialize();std::size_t differing=0,where=0;
+        for(std::size_t i=0;i<afterStatus.size();++i) if(afterStatus[i]!=beforeStatus[i]) {++differing;where=i;}
+        check(differing==1 && where==0x200+4280+23 && afterStatus[where]==0xed && changed_==changesBefore+1,"Accent toggle on Drum 1 must change only the low accent byte of A.02");
+        check(doc_->undo() && doc_->serialize()==beforeStatus,"Status toggle must be one undoable step");panel_->refresh(doc_.get());
+        check(!status->GetToggleValue(0,3),"Status table must reflect undo");
+        frame_->SetClientSize(760,520);frame_->Layout();
+        check(status->GetScreenRect().GetRight()<=frame_->ClientToScreen(wxPoint(frame_->GetClientSize().x,0)).x && status->GetSize().x>=200,"Status table must fit horizontally in a small window");
+        doc_->markSaved();
         search_->SetValue("B.02");choose(bank_,2);select(parts_,0);choose(sample_,choice(1));
         name_->SetValue("PATUI07");tempo_->SetValue("128.7");check(panel_->commit(),"Save flush must confirm pending title and tempo");
         doc_->saveCopy(destination_,true);doc_->markSaved();auto reopened=esx::Document::load(destination_);

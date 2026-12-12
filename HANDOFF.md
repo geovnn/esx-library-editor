@@ -38,6 +38,7 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 - Ispettore con nome editabile e BPM 20,0–300,0 con un decimale.
 - Parametri del pattern modificabili (byte 10–15 dell’intestazione): lunghezza, beat, last step, swing, roll type, catena FX, scala e nota centrale dell’arpeggiatore. API `setPatternParameter`/`patternParameter`; mappa ricavata dall’editor skratchdot (`PatternImpl.java`) e verificata sul manuale Korg e sui 256 pattern factory.
 - Tabella delle 14 parti con campione: slot, nome, stato.
+- Tabella «Stato delle parti» con le maschere dei byte 16–23 (mute, swing, uscita L/R–3/4, accent) per 15 parti, ordine dei bit secondo la [MIDI Implementation ufficiale Korg](https://github.com/juvation/esx/blob/master/doc/ESX1midiimp.txt); nei pattern in modalità Solo il mute è in sola lettura.
 - Cambio assegnazione e Off; gestione dei riferimenti mancanti o sconosciuti senza normalizzarli automaticamente.
 - Selezioni compatibili Stretch/Slice e indicazioni sulle coppie stereo.
 - Ascolto/stop del campione assegnato e apertura nella scheda Campioni.
@@ -75,7 +76,7 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 
 ## Verifiche
 
-Passati **782 controlli in 9 suite CTest**, inclusi 178 sui Pattern (`esx_pattern`) e 64 su operazioni multiple, scambio e appunti dei campioni (`esx_sample_batch`). Passati **50 controlli del pannello Pattern** e **40 controlli della forma d’onda** con eventi wx sintetici su macOS (`ESX_BUILD_GUI_TESTS=ON`). Questi ultimi verificano anche le richieste di ascolto/stop, ma non costituiscono una misura della qualità sonora.
+Passati **829 controlli in 9 suite CTest**, inclusi 225 sui Pattern (`esx_pattern`) e 64 su operazioni multiple, scambio e appunti dei campioni (`esx_sample_batch`). Passati **55 controlli del pannello Pattern** e **40 controlli della forma d’onda** con eventi wx sintetici su macOS (`ESX_BUILD_GUI_TESTS=ON`). Questi ultimi verificano anche le richieste di ascolto/stop, ma non costituiscono una misura della qualità sonora.
 
 La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 
@@ -116,7 +117,6 @@ I test nativi facoltativi richiedono `ESX_BUILD_GUI_TESTS=ON`, una sessione desk
 
 ## Backlog da valutare con l’utente
 
-- Maschere per parte del pattern (byte 16–23: mute, swing, uscita, accent), quando l’ordine dei bit sarà confermato.
 - Griglia e modifica degli step.
 - Altri parametri delle parti, effetti e motion sequence.
 - Sequencer e mixer per la riproduzione completa dei pattern.

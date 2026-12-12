@@ -22,6 +22,10 @@ class PatternPanel final : public wxPanel {
     static constexpr esx::PatternParameter parameterOrder_[8]={esx::PatternParameter::Length,esx::PatternParameter::Beat,esx::PatternParameter::LastStep,
         esx::PatternParameter::Swing,esx::PatternParameter::RollType,esx::PatternParameter::FxChain,esx::PatternParameter::ArpScale,esx::PatternParameter::ArpCenterNote};
     wxChoice* parameters_[8]{};
+    // Part status masks: columns 1..4 map to these flags.
+    static constexpr esx::PatternPartFlag statusFlags_[4]={esx::PatternPartFlag::Mute,esx::PatternPartFlag::Swing,esx::PatternPartFlag::Accent,esx::PatternPartFlag::OutputLR};
+    wxDataViewListCtrl* status_{};
+    wxStaticText* soloNote_{};
     wxButton *listen_,*show_;
     wxTimer timer_;
     std::vector<int> visible_,choices_;
@@ -77,6 +81,41 @@ class PatternPanel final : public wxPanel {
             else choice->SetSelection(choice->Append(wxString::Format(wxS("Valore esistente (%d)"),parameter==esx::PatternParameter::Swing?value-50:parameter==esx::PatternParameter::LastStep?value-1:parameter==esx::PatternParameter::RollType?value:value)));
             choice->Enable();
         }
+    }
+    void updateStatus() {
+        status_->DeleteAllItems();
+        const bool valid=doc_ && selected_.has_value();status_->Enable(valid);
+        if(!valid) {soloNote_->SetLabel("");return;}
+        const auto index=static_cast<std::size_t>(*selected_);const bool solo=doc_->patternSoloMode(index);
+        wxString soloed;
+        for(int part=0;part<esx::patternStatusParts;++part) {
+            wxVector<wxVariant> row;row.push_back(text(esx::patternStatusPartName(part)));
+            for(auto flag:statusFlags_) row.push_back(doc_->patternPartFlag(index,flag,part));
+            status_->AppendItem(row);
+            if(solo && doc_->patternPartSoloed(index,part)) soloed+=(soloed.empty()?"":", ")+text(esx::patternStatusPartName(part));
+        }
+        soloNote_->SetLabel(solo?wxString::FromUTF8("Pattern salvato in modalità Solo (")+(soloed.empty()?wxString::FromUTF8("nessuna parte"):soloed)+wxString::FromUTF8("): il mute non è modificabile."):wxString());
+    }
+    void changeStatus(wxDataViewEvent& event) {
+        if(updating_ || !doc_ || !selected_) return;
+        const int row=status_->ItemToRow(event.GetItem()),column=event.GetColumn();
+        if(row<0 || row>=esx::patternStatusParts || column<1 || column>4) return;
+        const bool on=status_->GetToggleValue(static_cast<unsigned>(row),static_cast<unsigned>(column));
+        const auto flag=statusFlags_[column-1];const auto index=static_cast<std::size_t>(*selected_);
+        if(on==doc_->patternPartFlag(index,flag,row)) return;
+        if(!commit()) {CallAfter([this]{if(!IsBeingDeleted()) updateInspector();});return;}
+        try {
+            if(doc_->setPatternPartFlag(index,flag,row,on)) {
+                static const char* names[]={"Mute","Swing","Uscita L/R","Accent"};
+                const auto part=esx::patternStatusPartName(row);
+                wxString message=flag==esx::PatternPartFlag::OutputLR?wxString::Format(wxS("%s: uscita %s."),text(part),on?"L/R":"3/4")
+                    :wxString::Format(wxS("%s: %s %s."),text(part),names[int(flag)],on?"attivo":"disattivato");
+                message+=" Salva una copia ESX per conservare la modifica.";
+                if(changed_) changed_();notifyActivity(message.utf8_string());
+            }
+        } catch(const std::exception& e) {report(e.what());}
+        // Refresh after the native toggle finishes its own update.
+        CallAfter([this]{if(!IsBeingDeleted()) {updating_=true;updateStatus();updating_=false;}});
     }
     void changeParameter(int i) {
         if(updating_ || !doc_ || !selected_) return;
@@ -172,7 +211,7 @@ class PatternPanel final : public wxPanel {
             }
             parts_->SelectRow(part_);
         } else {slot_->SetLabel("");name_->ChangeValue("Nessun pattern selezionato");tempo_->ChangeValue("");}
-        updateParameters();updating_=false;updatePart();GetSizer()->Layout();
+        updateParameters();updateStatus();updating_=false;updatePart();GetSizer()->Layout();
     }
     void filter() {
         updating_=true;list_->DeleteAllItems();visible_.clear();
@@ -234,7 +273,18 @@ public:
         auto* actions=new wxBoxSizer(wxHORIZONTAL);listen_=new wxButton(inspector,wxID_ANY,"Ascolta campione",wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);show_=new wxButton(inspector,wxID_ANY,"Mostra in Campioni",wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);
         listen_->SetName("Ascolto campione della parte");show_->SetName("Apri campione della parte");
         listen_->SetToolTip("Ascolta il campione con i suoi marker, loop e Play level; senza parametri della parte o effetti del pattern.");
-        actions->Add(listen_,0,wxRIGHT,8);actions->Add(show_);right->Add(actions,0,wxEXPAND);inspector->SetSizer(right);main->Add(inspector,0,wxEXPAND);
+        actions->Add(listen_,0,wxRIGHT,8);actions->Add(show_);right->Add(actions,0,wxEXPAND|wxBOTTOM,16);
+        auto* statusTitle=label(inspector,"Stato delle parti");statusTitle->SetFont(statusTitle->GetFont().Bold());right->Add(statusTitle,0,wxBOTTOM,5);
+        status_=new wxDataViewListCtrl(inspector,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_ROW_LINES|wxBORDER_THEME);status_->SetName("Stato delle parti del pattern");status_->SetMinSize(wxSize(0,FromDIP(340)));
+        // Narrow columns: the native macOS table adds ~15 pt of padding per column and the inspector is ~300 pt wide.
+        status_->AppendTextColumn("Parte",wxDATAVIEW_CELL_INERT,FromDIP(78));
+        const std::pair<const char*,int> statusColumns[]={{"Mute",36},{"Swing",41},{"Acc.",31},{"L/R",26}};
+        for(const auto& [title,width]:statusColumns) status_->AppendToggleColumn(title,wxDATAVIEW_CELL_ACTIVATABLE,FromDIP(width),wxALIGN_CENTER);
+        status_->SetToolTip(wxString::FromUTF8("Stato salvato nel pattern per ogni parte. Mute: parte silenziata al caricamento. Swing: la parte segue lo swing del pattern. Accent: la parte risponde alla parte Accent. L/R: uscita principale; disattivato = uscite individuali 3/4."));
+        right->Add(status_,0,wxEXPAND|wxBOTTOM,6);
+        soloNote_=new wxStaticText(inspector,wxID_ANY,"");soloNote_->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));right->Add(soloNote_,0,wxEXPAND);
+        status_->Bind(wxEVT_DATAVIEW_ITEM_VALUE_CHANGED,[this](wxDataViewEvent& e){changeStatus(e);});
+        inspector->SetSizer(right);main->Add(inspector,0,wxEXPAND);
         auto* outer=new wxBoxSizer(wxVERTICAL);outer->Add(main,1,wxEXPAND|wxALL,16);SetSizer(outer);
         browser->Bind(wxEVT_SIZE,[browser,filters](wxSizeEvent& e){const bool narrow=e.GetSize().x<browser->FromDIP(340);filters->SetOrientation(narrow?wxVERTICAL:wxHORIZONTAL);auto* item=filters->GetItem(std::size_t(0));item->SetFlag(narrow?wxEXPAND|wxBOTTOM:wxRIGHT);item->SetProportion(narrow?0:1);browser->Layout();e.Skip();});
         search_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_ && commit()) filter();});
