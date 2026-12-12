@@ -5,7 +5,7 @@ namespace {
 int checks=0;
 void check(bool v,const char* why) {++checks;if(!v) throw std::runtime_error(why);}
 class TestApp final : public wxApp {
-    int result_=0,changed_=0,errors_=0,heard_=-1,shown_=-1;
+    int result_=0,changed_=0,errors_=0,heard_=-1,shown_=-1,stops_=0;
     bool playing_=false;
     std::unique_ptr<esx::Document> doc_;
     std::filesystem::path destination_;
@@ -38,7 +38,9 @@ class TestApp final : public wxApp {
         select(parts_,0);choose(sample_,choice(1));check(doc_->patterns()[65].assignments[0]==1,"Sample chooser must edit only the selected part");
         check(std::find(doc_->samples()[1].patterns.begin(),doc_->samples()[1].patterns.end(),65)!=doc_->samples()[1].patterns.end(),"Sample usage must reflect a new pattern assignment");
         button(listen_);check(heard_==1 && playing_ && listen_->GetLabel()=="Ferma","Listen must audition the assigned sample");
-        button(listen_);check(!playing_ && listen_->GetLabel()=="Ascolta campione","Second listen click must stop preview");
+        const auto stops=stops_;playing_=false;wxTimer source;wxTimerEvent finished(source);panel_->GetEventHandler()->ProcessEvent(finished);
+        const bool finishedCleanly=stops_>stops && listen_->GetLabel()=="Ascolta campione";
+        button(listen_);button(listen_);check(finishedCleanly && !playing_ && listen_->GetLabel()=="Ascolta campione","Completion must clean up preview and second click must stop playback");
         button(show_);check(shown_==1,"Show in Samples must dispatch the actual assigned hardware slot");
         choose(sample_,0);check(doc_->patterns()[65].assignments[0]==65535 && !listen_->IsEnabled() && !show_->IsEnabled(),"Off must clear assignment and disable sample actions");
         check(doc_->undo(),"Assignment must be undoable");panel_->refresh(doc_.get());check(doc_->patterns()[65].assignments[0]==1 && listen_->IsEnabled(),"Undo must restore assignment and enabled actions");
@@ -79,7 +81,7 @@ public:
             doc_=std::make_unique<esx::Document>(esx::Document::load(std::filesystem::u8path(argv[1].utf8_string())));destination_=std::filesystem::u8path(argv[2].utf8_string());
             frame_=new wxFrame(nullptr,wxID_ANY,"Pattern panel tests",wxDefaultPosition,wxSize(1100,760));panel_=new PatternPanel(frame_);
             auto* box=new wxBoxSizer(wxVERTICAL);box->Add(panel_,1,wxEXPAND);frame_->SetSizer(box);
-            panel_->callbacks([this]{++changed_;panel_->refresh(doc_.get());},[this](int n){heard_=n;playing_=true;},[this]{playing_=false;},[this]{return playing_;},[this](int n){shown_=n;},[this](const std::string&){++errors_;});
+            panel_->callbacks([this]{++changed_;panel_->refresh(doc_.get());},[this](int n){heard_=n;playing_=true;},[this]{++stops_;playing_=false;},[this]{return playing_;},[this](int n){shown_=n;},[this](const std::string&){++errors_;});
             search_=find<wxSearchCtrl>("Ricerca pattern");bank_=find<wxChoice>("Filtro banco pattern");sample_=find<wxChoice>("Campione assegnato alla parte");
             list_=find<wxDataViewListCtrl>("Elenco pattern");parts_=find<wxDataViewListCtrl>("Parti del pattern");name_=find<wxTextCtrl>("Nome pattern");tempo_=find<wxTextCtrl>("Tempo pattern");listen_=find<wxButton>("Ascolto campione della parte");show_=find<wxButton>("Apri campione della parte");
             panel_->refresh(doc_.get());frame_->Show();CallAfter([this]{try{run();}catch(const std::exception& e){std::cerr<<"After "<<checks<<" checks: "<<e.what()<<'\n';result_=1;}frame_->Destroy();});return true;

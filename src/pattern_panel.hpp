@@ -149,7 +149,7 @@ public:
         });
         listen_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){if(!doc_ || !selected_) return;const int n=doc_->patterns()[*selected_].assignments[part_];if(!commit()) return;if(playing_ && playing_()) {halt();return;}if(!findSample(n)) return;try {if(audition_) audition_(n);if(playing_ && playing_()) {listen_->SetLabel("Ferma");timer_.Start(100);}}catch(const std::exception& e){halt();report(e.what());}});
         show_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){if(!selected_ || !doc_) return;const int n=doc_->patterns()[*selected_].assignments[part_];if(commit() && findSample(n) && showSample_) {halt();showSample_(n);}});
-        Bind(wxEVT_TIMER,[this](wxTimerEvent&){if(!playing_ || !playing_()) {timer_.Stop();listen_->SetLabel("Ascolta campione");}});
+        Bind(wxEVT_TIMER,[this](wxTimerEvent&){if(!playing_ || !playing_()) halt();});
         updateInspector();
     }
     void callbacks(std::function<void()> changed,std::function<void(int)> audition,std::function<void()> stop,std::function<bool()> playing,std::function<void(int)> show,std::function<void(const std::string&)> error={}) {

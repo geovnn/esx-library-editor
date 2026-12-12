@@ -49,15 +49,18 @@ wxStaticText* label(wxWindow* p,const wxString& value,int size=0,bool bold=false
 class PreviewPlayer {
     AudioPlayer player_;
     wxString path_;
+    std::optional<double> oneShotSeconds_;
 public:
     ~PreviewPlayer() { stop(); }
     void stop() {
         player_.stop();
+        oneShotSeconds_.reset();
         if(!path_.empty()) { wxRemoveFile(path_); path_.clear(); }
     }
-    bool playing() const {return player_.isPlaying();}
-    void play(const std::vector<std::uint8_t>& bytes,std::optional<std::uint32_t> loop={}) {
+    bool playing() const {return player_.isPlaying() && (!oneShotSeconds_ || player_.elapsedSeconds()<*oneShotSeconds_);}
+    void play(const std::vector<std::uint8_t>& bytes,std::optional<std::uint32_t> loop={},double duration=0) {
         stop();
+        if(!loop && duration>0) oneShotSeconds_=duration;
         auto stem=wxFileName::CreateTempFileName("electribe-preview-");
         path_=stem+".wav"; wxRemoveFile(stem);
         wxFFile file(path_,"wb");
@@ -780,7 +783,7 @@ private:
         },[this](int number){
             if(!doc_) return;stop();cleanup();
             const auto found=std::find_if(doc_->samples().begin(),doc_->samples().end(),[&](const auto& s){return s.number==number;});
-            if(found!=doc_->samples().end()) patternPreview_.play(doc_->previewWav(*found),found->previewLoopStart());
+            if(found!=doc_->samples().end()) patternPreview_.play(doc_->previewWav(*found),found->previewLoopStart(),found->rangeSeconds());
         },[this]{patternPreview_.stop();},[this]{return patternPreview_.playing();},[this](int number){
             if(!commitEdits()) return;
             search_->ChangeValue("");filter_->SetSelection(0);populate(false);selectNumbers({number});tabs_->SetSelection(0);
