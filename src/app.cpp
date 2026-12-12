@@ -3,6 +3,7 @@
 #include "wave_view.hpp"
 #include "pattern_panel.hpp"
 #include "song_panel.hpp"
+#include "global_panel.hpp"
 #include "file_dialog.hpp"
 #include <wx/wx.h>
 #ifdef __WXMAC__
@@ -97,6 +98,7 @@ class Editor final : public wxFrame {
     wxNotebook* tabs_{};
     wxDataViewListCtrl *list_{};
     SongPanel* songPanel_{};
+    GlobalPanel* globalPanel_{};
     PatternPanel* patternPanel_{};
     PreviewPlayer patternPreview_;
     wxSearchCtrl* search_{};
@@ -281,9 +283,9 @@ public:
         titles->Add(label(header,"Open Electribe",22,true),0,wxBOTTOM,3);
         titles->Add(label(header,"Librerie e campioni per Korg ESX-1",0,false,true)); hs->Add(titles,1,wxALIGN_CENTER_VERTICAL);
         header->SetSizer(hs); box->Add(header,0,wxEXPAND|wxALL,20);
-        tabs_=new wxNotebook(root,wxID_ANY); makeSamples(); makePatterns(); makeSongs();
+        tabs_=new wxNotebook(root,wxID_ANY); makeSamples(); makePatterns(); makeSongs(); makeGlobals();
         tabs_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGING,[this](wxBookCtrlEvent& e){if(!commitEdits()) {e.Veto();return;}stop();e.Skip();});
-        tabs_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED,[this](wxBookCtrlEvent& e){if(patternPanel_ && tabs_->GetSelection()==1) fillPatterns();if(songPanel_ && tabs_->GetSelection()==2) fillSongs();e.Skip();});
+        tabs_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED,[this](wxBookCtrlEvent& e){if(patternPanel_ && tabs_->GetSelection()==1) fillPatterns();if(songPanel_ && tabs_->GetSelection()==2) fillSongs();if(globalPanel_ && tabs_->GetSelection()==3) fillGlobals();e.Skip();});
         auto* tabsItem=box->Add(tabs_,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20);
         root->Bind(wxEVT_SIZE,[root,header,tabsItem](wxSizeEvent& event){
             // The title bar already identifies the app and document. Reclaim
@@ -353,7 +355,7 @@ private:
             auto next=std::make_unique<esx::Document>(esx::Document::load(pathOf(path)));
             stop(); cleanup();
             titleSample_.reset(); titleDirty_=false;
-            patternPanel_->refresh(nullptr);songPanel_->refresh(nullptr);
+            patternPanel_->refresh(nullptr);songPanel_->refresh(nullptr);globalPanel_->refresh(nullptr);
             doc_=std::move(next); source_=path; savedPath_.clear(); selected_.reset();
             search_->ChangeValue(""); filter_->SetSelection(0);
             fillSongs(); refreshLibrary();
@@ -372,7 +374,7 @@ private:
 private:
     void refreshLibrary(int selectedNumber=-1) {
         memory_->SetValue(int(std::round(doc_->audioBytes()*100./esx::maxAudioBytes)));
-        layoutMemoryFooter(); fillPatterns(); fillSongs(); populate(false);
+        layoutMemoryFooter(); fillPatterns(); fillSongs(); fillGlobals(); populate(false);
         if(selectedNumber>=0) selectNumbers({selectedNumber});
     }
     void undoEdit(bool redo) {
@@ -1002,6 +1004,12 @@ private:
     }
     void fillPatterns() {patternPanel_->refresh(doc_.get());}
     void fillSongs() {songPanel_->refresh(doc_.get());}
+    void makeGlobals() {
+        globalPanel_=new GlobalPanel(tabs_);
+        globalPanel_->callbacks([this]{updateDocumentState();},{},[this](const std::string& msg){showActivity(wxString::FromUTF8(msg));});
+        tabs_->AddPage(globalPanel_,"Globali");
+    }
+    void fillGlobals() {globalPanel_->refresh(doc_.get());}
     void sampleContextMenu(wxDataViewEvent& event) {
         if(!doc_ || fileDialogPending_ || closing_) return;
         const auto item=event.GetItem();

@@ -1285,3 +1285,73 @@ bool Document::moveSongPosition(std::size_t index,int from,int to) {
     return commitSongLayout(index,moved,events);
 }
 } // namespace esx
+namespace esx {
+namespace {
+constexpr std::size_t globalBase=0x20;
+struct GlobalField {std::size_t byte;int bit;int offset;}; // bit < 0: whole byte; offset added for display
+GlobalField globalField(GlobalParameter parameter) {
+    using G=GlobalParameter;
+    switch(parameter) {
+        case G::MemoryProtect: return {0,-1,0};case G::ArpControl: return {2,-1,0};case G::AudioInMode: return {3,-1,0};case G::MidiClock: return {4,-1,0};
+        case G::NoteEnable: return {5,0,0};case G::SysExEnable: return {5,1,0};case G::ControlChangeEnable: return {5,2,0};case G::ProgramChangeEnable: return {5,3,0};
+        case G::PitchBendRange: return {6,-1,-12};case G::Keyboard1Channel: return {7,-1,1};case G::Keyboard2Channel: return {8,-1,1};case G::DrumChannel: return {9,-1,1};
+    }
+    throw std::runtime_error("Parametro globale non valido.");
+}
+}
+std::pair<int,int> globalParameterRange(GlobalParameter parameter) {
+    using G=GlobalParameter;
+    switch(parameter) {
+        case G::MidiClock: return {0,2};
+        case G::PitchBendRange: return {-12,12};
+        case G::Keyboard1Channel: case G::Keyboard2Channel: case G::DrumChannel: return {1,16};
+        default: globalField(parameter);return {0,1};
+    }
+}
+std::string globalDrumNotePart(int index) {
+    static const char* names[]={"Drum 1","Drum 2","Drum 3","Drum 4","Drum 5","Drum 6A","Drum 6B","Drum 7A","Drum 7B","Stretch 1","Stretch 2","Slice","Audio In"};
+    if(index<0 || index>=globalDrumNotes) throw std::runtime_error("Parte non valida.");
+    return names[index];
+}
+std::string globalControlName(int index) {
+    static const char* names[]={"Mod Speed","Mod Depth","Mod Type","Mod Dest","Mod BPM Sync","Filter Cutoff","Filter Resonance","Filter EG Int","Filter Type",
+        "Glide","Pan","EG Time","Level","Start Point","Amp EG","Roll","Reverse","Effect Send","Effect Select","Part Motion Seq",
+        "FX1 Type","FX1 Edit 1","FX1 Edit 2","FX1 Motion Seq","FX2 Type","FX2 Edit 1","FX2 Edit 2","FX2 Motion Seq",
+        "FX3 Type","FX3 Edit 1","FX3 Edit 2","FX3 Motion Seq","FX Chain"};
+    if(index<0 || index>=globalControls) throw std::runtime_error("Controllo non valido.");
+    return names[index];
+}
+bool globalControlNumberValid(int cc) {return (cc>=1 && cc<=5) || (cc>=7 && cc<=31) || (cc>=33 && cc<=37) || (cc>=39 && cc<=95);}
+int Document::globalParameter(GlobalParameter parameter) const {
+    const auto f=globalField(parameter);const auto raw=effectiveRawByte(globalBase+f.byte);
+    return f.bit>=0?(raw>>f.bit)&1:int(raw)+f.offset;
+}
+bool Document::setGlobalParameter(GlobalParameter parameter,int value) {
+    const auto f=globalField(parameter);const auto range=globalParameterRange(parameter);
+    if(value<range.first || value>range.second) throw std::runtime_error("Valore non valido per l'impostazione globale.");
+    const auto raw=effectiveRawByte(globalBase+f.byte);
+    const auto next=f.bit>=0?std::uint8_t(value?raw|(1u<<f.bit):raw&~(1u<<f.bit)):std::uint8_t(value-f.offset);
+    return commitRawBytes({{globalBase+f.byte,next}});
+}
+int Document::globalDrumNote(int index) const {globalDrumNotePart(index);return effectiveRawByte(globalBase+10+std::size_t(index));}
+bool Document::setGlobalDrumNote(int index,int note) {
+    globalDrumNotePart(index);
+    if(note<0 || note>127) throw std::runtime_error("La nota deve essere fra C-1 e G9 (0–127).");
+    return commitRawBytes({{globalBase+10+std::size_t(index),std::uint8_t(note)}});
+}
+int Document::globalControlNumber(int index) const {globalControlName(index);return effectiveRawByte(globalBase+23+std::size_t(index));}
+bool Document::setGlobalControlNumber(int index,int cc) {
+    globalControlName(index);
+    if(!globalControlNumberValid(cc)) throw std::runtime_error("Control change non assegnabile: usa 1–5, 7–31, 33–37 o 39–95.");
+    return commitRawBytes({{globalBase+23+std::size_t(index),std::uint8_t(cc)}});
+}
+int Document::patternSetPattern(int slot) const {
+    if(slot<0 || slot>=patternSetSlots) throw std::runtime_error("Posizione del pattern set non valida.");
+    return effectiveRawByte(globalBase+64+std::size_t(slot));
+}
+bool Document::setPatternSetPattern(int slot,int pattern) {
+    if(slot<0 || slot>=patternSetSlots) throw std::runtime_error("Posizione del pattern set non valida.");
+    if(pattern<0 || pattern>255) throw std::runtime_error("Pattern non valido: da A.01 a D.64.");
+    return commitRawBytes({{globalBase+64+std::size_t(slot),std::uint8_t(pattern)}});
+}
+} // namespace esx

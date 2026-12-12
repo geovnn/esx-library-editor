@@ -50,7 +50,8 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] Creazione ed eliminazione delle registrazioni di motion sequence.
 - [x] Numero di slice delle parti Drum e Keyboard.
 - [x] Editor delle Song: nome, tempo, Tempo lock, Mute hold, song successiva, posizioni con pattern e trasposizione; inserimento, eliminazione e spostamento delle posizioni con i loro eventi.
-- [ ] Riproduzione del pattern e impostazioni globali.
+- [x] Impostazioni globali: generale, MIDI, note delle parti, mappa dei control change, Pattern Set.
+- [ ] Riproduzione del pattern.
 
 ## Collaudo UI 0.3
 
@@ -358,3 +359,11 @@ Motore: `rebuildSongs`, `renameSong`, `setSongTempo`, `setSongParameter`, `setSo
 Interfaccia: nuovo `SongPanel` al posto della panoramica in sola lettura; conferma prima di eliminare una posizione con eventi; Canc e Alt+↑/↓ sull’elenco delle posizioni.
 
 Verifiche: 3938 controlli del motore Pattern/Song (49 nuovi su un file sintetico con eventi in tre song: campi, nome vuoto, tempo, interruttori, song successiva, posizioni con trasposizione negativa, inserimento, eliminazione con compattazione degli eventi seguenti e coda azzerata, spostamento con eventi riordinati, Annulla/Ripristina, limiti di 1 e 256 posizioni, area eventi non riconosciuta, spostamento di pattern che aggiorna una posizione inserita); nuova suite nativa `esx-song-panel-tests` con 37 controlli sulla fixture factory (Song 01 con 18 posizioni e 293 eventi: pattern e trasposizione, inserimento, eliminazione con conferma No/Sì e compattazione dei 1087 eventi successivi, spostamento su/giù, nome, tempo non valido rifiutato, interruttori, song successiva, costruzione di una song vuota, controlli raggiungibili in una finestra piccola, salvataggio e riapertura, Annulla fino al file originale). Confronto indipendente della copia salvata con la fixture: cambiano solo i 15 byte attesi (intestazione della Song 01, lunghezza e terza posizione della Song 11). Collaudo interattivo con mouse reale non eseguito: durante il lavoro lo schermo del Mac era spento e l’app non era catturabile. Non verificati: comportamento sulla ESX-1 di song modificate, Windows/Linux.
+
+## Impostazioni globali
+
+Formato (TABLE13, TABLE26–TABLE28 della MIDI Implementation Korg; area a 0x20 del file): Memory protect, Arp control, Audio In mode, MIDI clock, flag dei messaggi MIDI (bit 0–3 del byte 5), pitch bend 0–24 = −12…+12, tre canali MIDI 0–15, 13 note delle parti, 33 numeri di control change, byte riservati 1 e 56–63, Pattern Set nei byte 64–191. I valori del file factory coincidono con i default delle tabelle Korg (canali 1/2/10, note da C2 per Drum 1, CC 89 per Mod Speed … CC 23 per FX Chain); Memory protect attivo, Audio In stereo, pitch bend +2, tutti i messaggi MIDI abilitati. Il Pattern Set factory ha 20 voci scelte e poi la sequenza 0x14…0x7f; l’organizzazione in 8 gruppi da 16 tasti viene dal manuale ESX-1 (Pattern Set: tasti step e gruppi scelti con Select), non da una tabella Korg.
+
+Motore: `GlobalParameter`, `globalParameter`/`setGlobalParameter`, `globalDrumNote`/`setGlobalDrumNote`, `globalControlNumber`/`setGlobalControlNumber`, `globalControlNumberValid`, `patternSetPattern`/`setPatternSetPattern`; un byte per modifica (solo il bit per i flag MIDI), rifiuti atomici fuori intervallo, valori esistenti fuori intervallo letti come sono. Interfaccia: nuova scheda Globali scorrevole con sezioni Generale, MIDI, Note MIDI delle parti, Control change, Pattern set (gruppo + 16 tasti).
+
+Verifiche: 3989 controlli del motore (51 nuovi: lettura, scritture di un byte o di un bit, conversioni di canali e pitch bend, tabelle, rifiuti, Annulla/Ripristina, byte riservati intatti); nuova suite nativa `esx-global-panel-tests` con 20 controlli sulla fixture factory (valori factory mostrati, interruttori e menu che scrivono un solo byte o bit, gruppo 2 del Pattern Set, scorrimento in una finestra piccola, salvataggio e riapertura, Annulla fino all’originale). Confronto indipendente della copia salvata: differisce dalla fixture solo nel byte 0x70 (posizione 17 del Pattern Set). Collaudo interattivo con mouse reale non eseguito: schermo del Mac spento durante il lavoro. Non verificati: effetto delle impostazioni sulla ESX-1, ordine dei gruppi del Pattern Set, Windows/Linux.

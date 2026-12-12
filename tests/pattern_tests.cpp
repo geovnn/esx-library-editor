@@ -519,6 +519,39 @@ void songTests() {
     // Pattern moves still update the edited positions.
     {auto e=d;e.insertSongPosition(0,0,{5,0});check(e.transferPattern(5,9,esx::PatternTransferMode::Move,true,true) && e.songs()[0].positions[0].pattern==9,"Pattern move updates an inserted position");}
 }
+void globalTests() {
+    using G=esx::GlobalParameter;
+    auto raw=fixture();const std::size_t g=0x20;
+    // Factory defaults (TABLE13): protect on, Audio In stereo, all MIDI messages, bend +2, channels 1/2/10.
+    const std::uint8_t head[10]={1,0x5a,0,1,0,0xff,14,0,1,9};std::copy_n(head,10,raw.begin()+g);
+    for(int i=0;i<13;++i) raw[g+10+i]=std::uint8_t(36+i);for(int i=0;i<33;++i) raw[g+23+i]=std::uint8_t(40+i);
+    for(int i=0;i<128;++i) raw[g+64+i]=std::uint8_t(i*2);raw[g+56]=0x77;
+    auto d=esx::Document::parse(raw);
+    check(d.globalParameter(G::MemoryProtect)==1 && d.globalParameter(G::ArpControl)==0 && d.globalParameter(G::AudioInMode)==1 && d.globalParameter(G::MidiClock)==0,"Global switches read");
+    check(d.globalParameter(G::NoteEnable)==1 && d.globalParameter(G::ProgramChangeEnable)==1 && d.globalParameter(G::PitchBendRange)==2,"MIDI flags and signed bend range");
+    check(d.globalParameter(G::Keyboard1Channel)==1 && d.globalParameter(G::Keyboard2Channel)==2 && d.globalParameter(G::DrumChannel)==10,"MIDI channels shown from 1");
+    check(d.globalDrumNote(0)==36 && d.globalDrumNote(12)==48 && d.globalControlNumber(32)==72 && d.patternSetPattern(127)==254,"Note, CC and pattern set tables");
+    check(esx::globalDrumNotePart(9)=="Stretch 1" && esx::globalControlName(0)=="Mod Speed" && esx::globalControlName(32)=="FX Chain","Table names");
+    check(esx::globalControlNumberValid(1) && !esx::globalControlNumberValid(6) && !esx::globalControlNumberValid(32) && !esx::globalControlNumberValid(38) && esx::globalControlNumberValid(95) && !esx::globalControlNumberValid(96) && !esx::globalControlNumberValid(0),"Assignable CC numbers");
+    struct Case {G parameter;int value;std::size_t byte;std::uint8_t stored;};
+    for(const auto& c:std::vector<Case>{{G::MemoryProtect,0,0,0},{G::ArpControl,1,2,1},{G::AudioInMode,0,3,0},{G::MidiClock,2,4,2},{G::SysExEnable,0,5,0xfd},
+                                        {G::ProgramChangeEnable,0,5,0xf7},{G::PitchBendRange,-12,6,0},{G::PitchBendRange,12,6,24},{G::Keyboard1Channel,16,7,15},{G::DrumChannel,1,9,0}}) {
+        auto e=d;check(e.setGlobalParameter(c.parameter,c.value) && e.globalParameter(c.parameter)==c.value,"Global write");
+        auto expected=raw;expected[g+c.byte]=c.stored;check(e.serialize()==expected,"A global write changes one byte, flags only their bit");
+        check(e.undo() && e.serialize()==raw && e.redo() && e.serialize()==expected,"Global undo and redo");
+    }
+    auto e=d;
+    check(!e.setGlobalParameter(G::NoteEnable,1) && !e.canUndo(),"Unchanged flag is a no-op");
+    reject([&]{e.setGlobalParameter(G::MidiClock,3);},"Clock 3 accepted");reject([&]{e.setGlobalParameter(G::PitchBendRange,13);},"Bend 13 accepted");
+    reject([&]{e.setGlobalParameter(G::DrumChannel,0);},"Channel 0 accepted");reject([&]{e.setGlobalParameter(G::DrumChannel,17);},"Channel 17 accepted");
+    reject([&]{e.setGlobalDrumNote(13,0);},"Drum note 14 accepted");reject([&]{e.setGlobalDrumNote(0,128);},"Note 128 accepted");
+    reject([&]{e.setGlobalControlNumber(0,6);},"CC 6 accepted");reject([&]{e.setGlobalControlNumber(33,10);},"Control 34 accepted");
+    reject([&]{e.setPatternSetPattern(128,0);},"Pattern set 129 accepted");reject([&]{e.setPatternSetPattern(0,256);},"Pattern 256 accepted");
+    check(!e.canUndo() && e.serialize()==raw,"Refused global writes are atomic");
+    check(e.setGlobalDrumNote(11,35) && e.setGlobalControlNumber(5,74) && e.setPatternSetPattern(16,255),"Table writes");
+    {auto expected=raw;expected[g+10+11]=35;expected[g+23+5]=74;expected[g+64+16]=255;check(e.serialize()==expected,"Table writes touch only their bytes; reserved bytes kept");}
+    while(e.canUndo()) e.undo();check(e.serialize()==raw,"Global edits undo");
+}
 void effectTests() {
     using E=esx::EffectParameter;
     auto raw=fixture();const auto h=0x200+60*4280;
@@ -703,4 +736,4 @@ void noteTests() {
     check(e.patternStep(41,10,5).on && e.patternStep(41,10,5).note==72 && e.patternStep(41,10,5).gate==255,"Pasted Keyboard part carries notes and gates");
 }
 }
-int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();partParameterTests();sliceTests();songTests();effectTests();motionTests();motionSlotTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();partParameterTests();sliceTests();songTests();globalTests();effectTests();motionTests();motionSlotTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

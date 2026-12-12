@@ -200,6 +200,28 @@ struct Song {
     std::string slot() const;
 };
 enum class SongParameter { TempoLock, MuteHold, NextSong };
+// Global parameters (TABLE13: 192 bytes at 0x20). User-facing values:
+// MemoryProtect 0/1, ArpControl 0/1 (Normal/Reverse), AudioInMode 0/1
+// (L/Mono, Stereo), MidiClock 0..2 (Int/Ext/Auto), the four MIDI enable
+// flags 0/1 (bits 0-3 of byte 5, other bits kept), PitchBendRange -12..+12
+// (stored +12), MIDI channels 1..16 (stored 0..15).
+enum class GlobalParameter {
+    MemoryProtect, ArpControl, AudioInMode, MidiClock,
+    NoteEnable, SysExEnable, ControlChangeEnable, ProgramChangeEnable,
+    PitchBendRange, Keyboard1Channel, Keyboard2Channel, DrumChannel
+};
+constexpr int globalParameterCount = 12;
+std::pair<int,int> globalParameterRange(GlobalParameter parameter);
+// Drum note numbers (TABLE27): 13 parts, notes 0..127.
+constexpr int globalDrumNotes = 13;
+std::string globalDrumNotePart(int index); // "Drum 1" .. "Audio In"
+// Control change assign map (TABLE28): 33 controls, CC 1-5, 7-31, 33-37, 39-95.
+constexpr int globalControls = 33;
+std::string globalControlName(int index);  // "Mod Speed" .. "FX Chain"
+bool globalControlNumberValid(int cc);
+// Pattern Set (TABLE13 bytes 64-191): 128 patterns (0..255), 8 groups of
+// the 16 step keys.
+constexpr int patternSetSlots = 128;
 struct DeletionPreview {
     std::vector<int> numbers;
     std::vector<int> patterns; // Unique affected pattern slots, not part count.
@@ -326,6 +348,15 @@ public:
     bool insertSongPosition(std::size_t songIndex, int position, SongPosition value);
     bool removeSongPosition(std::size_t songIndex, int position);
     bool moveSongPosition(std::size_t songIndex, int from, int to);
+    // Raw values out of range are returned as stored; writes refuse them.
+    int globalParameter(GlobalParameter parameter) const;
+    bool setGlobalParameter(GlobalParameter parameter, int value);
+    int globalDrumNote(int index) const;
+    bool setGlobalDrumNote(int index, int note);
+    int globalControlNumber(int index) const;
+    bool setGlobalControlNumber(int index, int cc);
+    int patternSetPattern(int slot) const;
+    bool setPatternSetPattern(int slot, int pattern);
     bool canUndo() const { return historyPosition_ != 0; }
     bool canRedo() const { return historyPosition_ != history_.size(); }
     bool undo();
