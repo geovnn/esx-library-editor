@@ -88,6 +88,23 @@ struct TransferPreview {
     std::vector<int> sourcePatterns, destinationPatterns;
     std::size_t assignmentsToUpdate = 0;
 };
+// Self-contained snapshot of a sample as stored in an ESX file: header,
+// mono slice table and complete audio blocks. It can be pasted into the
+// same library or into another one without converting the audio.
+struct SampleClip {
+    Sample metadata;
+    std::vector<std::uint8_t> header, slice;
+    std::array<std::vector<std::uint8_t>, 2> blocks;
+};
+enum class SampleTransferMode { Copy, Move, Swap };
+struct SampleBatchPreview {
+    SampleTransferMode mode = SampleTransferMode::Copy;
+    std::vector<std::pair<int,int>> plan; // source -> destination, or clip index -> destination for pastes
+    std::size_t audioBytesBefore = 0, audioBytesAfter = 0, storageBytesAfter = 0;
+    std::vector<int> sourcePatterns;      // Patterns using the sources (unique, sorted).
+    std::vector<int> destinationPatterns; // Patterns that will start using a new sound (unique, sorted).
+    std::size_t assignmentsToUpdate = 0;
+};
 class Document {
 public:
     static Document load(const std::filesystem::path& path);
@@ -140,6 +157,21 @@ public:
     // Moves remap every source reference. Existing empty-target references
     // require explicit consent because they will start using the new sound.
     bool transferSample(int source, int destination, bool move, bool allowAssignedDestination = false);
+    // Free slots of the sources' bank, from firstDestination onward, one per
+    // source in ascending source order. All sources must share one bank.
+    std::vector<std::pair<int,int>> planSampleTransfer(const std::vector<int>& sources, int firstDestination) const;
+    // Copy/Move: every destination must be free (a Move may also target a
+    // slot vacated by the same batch). Moves remap all pattern references.
+    // Swap: a single pair of occupied slots in the same bank; references are
+    // exchanged so every pattern keeps playing the same sound.
+    SampleBatchPreview previewSampleBatch(const std::vector<std::pair<int,int>>& plan, SampleTransferMode mode) const;
+    bool transferSamples(const std::vector<std::pair<int,int>>& plan, SampleTransferMode mode, bool allowAssignedDestination = false);
+    SampleClip copySample(int sampleNumber) const;
+    // Free slots without pattern assignments in each clip's bank, starting at
+    // startNumber (wrapping around the bank). Throws when the bank is full.
+    std::vector<int> planPaste(const std::vector<SampleClip>& clips, int startNumber = 0) const;
+    SampleBatchPreview previewPaste(const std::vector<SampleClip>& clips, const std::vector<int>& destinations) const;
+    bool pasteSamples(const std::vector<SampleClip>& clips, const std::vector<int>& destinations, bool allowAssignedDestination = false);
     std::vector<std::uint8_t> serialize() const;
     // Writes an atomically replaced, verified copy. Never overwrites the file
     // used to load this document. The caller marks the save point on success.
@@ -149,11 +181,7 @@ public:
     void relocateOrigin(const std::filesystem::path& path);
 private:
     using NameBytes = std::array<std::uint8_t, 8>;
-    struct StoredSample {
-        Sample metadata;
-        std::vector<std::uint8_t> header, slice;
-        std::array<std::vector<std::uint8_t>, 2> blocks;
-    };
+    using StoredSample = SampleClip;
     struct SampleRange {
         std::uint32_t start, end;
         std::optional<std::uint32_t> loop;
@@ -195,6 +223,9 @@ private:
     bool commitRange(const Sample& sample, SampleRange range);
     void captureParameterChange(Edit& change, std::optional<SampleParameters> after = {});
     bool commitParameters(const Sample& sample, SampleParameters parameters);
+    std::shared_ptr<const StoredSample> snapshotSample(int number, const std::vector<std::uint8_t>& bytes) const;
+    SampleBatchPreview previewLayout(const std::map<int,std::shared_ptr<const StoredSample>>& placed, const std::set<int>& vacated, const std::map<int,int>& remap) const;
+    bool commitLayout(const std::map<int,std::shared_ptr<const StoredSample>>& placed, std::set<int> vacated, const std::map<int,int>& remap);
     std::vector<std::uint8_t> bytes_;
     std::map<int,NameBytes> names_, savedNames_;
     // Audio overrides for both new and replaced samples, keyed by hardware slot.

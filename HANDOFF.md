@@ -59,7 +59,7 @@ Annulla/Ripristina comprende campioni e pattern, resta disponibile dopo il salva
 
 Su macOS il pannello nel titolo gestisce nome, tag Finder e posizione del file. Questa gestione non salva le modifiche musicali pendenti. Non confondere l’autosalvataggio dei metadati Finder con quello dell’ESX.
 
-Clipboard dei campioni: non ancora implementata (quella di pattern e parti è implementata).
+Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), insieme a copia/spostamento multipli e scambio. Vedi la sezione dedicata in `ROADMAP.md`.
 
 ## File principali
 
@@ -75,7 +75,7 @@ Clipboard dei campioni: non ancora implementata (quella di pattern e parti è im
 
 ## Verifiche
 
-Passati **656 controlli in 8 suite CTest**, inclusi 116 sui Pattern (`esx_pattern`). Passati **50 controlli del pannello Pattern** e **40 controlli della forma d’onda** con eventi wx sintetici su macOS (`ESX_BUILD_GUI_TESTS=ON`). Questi ultimi verificano anche le richieste di ascolto/stop, ma non costituiscono una misura della qualità sonora.
+Passati **720 controlli in 9 suite CTest**, inclusi 116 sui Pattern (`esx_pattern`) e 64 su operazioni multiple, scambio e appunti dei campioni (`esx_sample_batch`). Passati **50 controlli del pannello Pattern** e **40 controlli della forma d’onda** con eventi wx sintetici su macOS (`ESX_BUILD_GUI_TESTS=ON`). Questi ultimi verificano anche le richieste di ascolto/stop, ma non costituiscono una misura della qualità sonora.
 
 La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 
@@ -116,7 +116,6 @@ I test nativi facoltativi richiedono `ESX_BUILD_GUI_TESTS=ON`, una sessione desk
 
 ## Backlog da valutare con l’utente
 
-- Clipboard dei campioni e operazioni multiple sui campioni.
 - Modifica della lunghezza dei pattern, definendo come conservare gli step esclusi.
 - Griglia e modifica degli step.
 - Altri parametri delle parti, effetti e motion sequence.

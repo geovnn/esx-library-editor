@@ -304,7 +304,9 @@ void Document::applyEdit(const Edit& change,bool forward) {
         if(range) ranges_.insert_or_assign(change.number,*range); else ranges_.erase(change.number);
     }
     const auto& name=forward?change.after:change.before;
-    if(change.before && change.after && !change.beforeAudio && !change.afterAudio) { applyName(change.number,*name); return; }
+    // Pure renames (and range/parameter edits) keep audio, copies and removal state.
+    if(change.before && change.after && !change.beforeAudio && !change.afterAudio && !change.beforeCopy && !change.afterCopy
+       && change.beforeRemoved==change.afterRemoved) { applyName(change.number,*name); return; }
     const auto& audio=forward?change.afterAudio:change.beforeAudio;
     if(audio) imports_[change.number]=audio; else imports_.erase(change.number);
     if(name) names_[change.number]=*name; else names_.erase(change.number);

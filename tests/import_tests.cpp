@@ -5,8 +5,8 @@
 #include <stdexcept>
 
 namespace {
-int checks=0;
-void check(bool value,const char* why) { ++checks; if(!value) throw std::runtime_error(why); }
+int checks=0; const char* lastCheck="";
+void check(bool value,const char* why) { ++checks; lastCheck=why; if(!value) throw std::runtime_error(why); }
 void reject(const std::function<void()>& f,const char* why) {
     bool failed=false; try {f();} catch(const std::runtime_error&) {failed=true;} check(failed,why);
 }
@@ -419,4 +419,113 @@ void transferTests() {
 }
 }
 
-int main(int argc,char** argv){try{if(argc==2 && std::string(argv[1])=="--transfer-only") transferTests(); else if(argc==2 && std::string(argv[1])=="--replacement-only") replacementTests(); else if(argc==2 && std::string(argv[1])=="--deletion-only") deletionTests(); else {wavTests();importTests();} std::cout<<checks<<" audio checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+namespace {
+void batchTests() {
+    using Mode=esx::SampleTransferMode;
+    auto raw=makeEsx({{0,{32000,1,{-32768,-1,0,2345,32767,111}}},
+                      {3,{44100,1,{91,92,93}}},{256,{48000,2,{-20,20,-1,1,0,0,30000,-30000,9,-9}}},{257,{22050,2,{5,-5,6,-6}}}});
+    auto offset=[](int p,int k){return 0x200+p*4280+(k<9?24+k*34:k<11?330+(k-9)*274:878+(k-11)*32);};
+    be16(raw,offset(0,0),0);be16(raw,offset(0,9),0);be16(raw,offset(1,13),0);be16(raw,offset(1,1),3);
+    be16(raw,offset(2,10),256);be16(raw,offset(2,11),257);be16(raw,offset(3,0),5);
+    auto h=0x1b0100;be32(raw,h+16,1);be32(raw,h+20,4);be32(raw,h+24,2);
+    raw[h+34]=1;raw[h+36]=7;raw[h+37]=1;raw[h+38]=2;raw[h+39]=3;
+    for(int n=0;n<2048;++n) raw[0x1b4200+n]=static_cast<std::uint8_t>(n*17+3);
+    auto base=esx::Document::parse(raw);
+    // Planning: free slots from the first destination, ascending sources.
+    auto plan=base.planSampleTransfer({3,0},1);
+    check(plan==std::vector<std::pair<int,int>>({{0,1},{3,2}}),"Batch plan fills free slots in order");
+    check(base.planSampleTransfer({0},4)==std::vector<std::pair<int,int>>({{0,4}}),"Single plan uses the chosen slot");
+    reject([&]{base.planSampleTransfer({0,256},1);},"Mixed mono/stereo batch accepted");
+    reject([&]{base.planSampleTransfer({0,3},255);},"Batch beyond the bank accepted");
+    reject([&]{base.planSampleTransfer({0},256);},"Destination in the other bank accepted");
+    // Multiple copy equals sequential copies and is one undo step.
+    auto seq=base;seq.transferSample(0,1,false,true);seq.transferSample(3,2,false);auto sequential=seq.serialize();
+    auto d=base;auto p=d.previewSampleBatch(plan,Mode::Copy);
+    check(p.audioBytesAfter==base.audioBytes()+12+6 && p.assignmentsToUpdate==0,"Batch copy memory preview");
+    check(p.sourcePatterns==std::vector<int>({0,1}) && p.destinationPatterns==std::vector<int>({}),"Batch copy pattern preview");
+    check(d.serialize()==raw && !d.canUndo(),"Batch preview leaves document unchanged");
+    d.transferSamples(plan,Mode::Copy);
+    check(d.serialize()==sequential,"Batch copy must equal sequential copies byte for byte");
+    check(d.undo() && d.serialize()==raw && !d.canUndo(),"One undo restores the whole batch copy");
+    check(d.redo() && d.serialize()==sequential,"Batch copy redo");
+    // Multiple move equals sequential moves and remaps every reference.
+    seq=base;seq.transferSample(0,1,true,true);seq.transferSample(3,2,true);sequential=seq.serialize();
+    d=base;p=d.previewSampleBatch(plan,Mode::Move);
+    check(p.assignmentsToUpdate==4 && p.audioBytesAfter==p.audioBytesBefore,"Batch move preview");
+    d.transferSamples(plan,Mode::Move);
+    check(d.serialize()==sequential,"Batch move must equal sequential moves byte for byte");
+    check(d.patterns()[0].assignments[0]==1 && d.patterns()[1].assignments[1]==2 && d.patterns()[1].assignments[13]==1,"Batch move remaps all references");
+    check(d.undo() && d.serialize()==raw,"One undo restores the whole batch move");
+    // Destination consent and invalid plans are atomic.
+    reject([&]{d.transferSamples({{0,5}},Mode::Copy);},"Assigned empty destination requires consent");
+    reject([&]{d.transferSamples({{0,3}},Mode::Copy);},"Occupied copy destination accepted");
+    reject([&]{d.transferSamples({{0,3}},Mode::Move);},"Occupied move destination outside the batch accepted");
+    reject([&]{d.transferSamples({{0,1},{3,1}},Mode::Copy);},"Duplicate destination accepted");
+    reject([&]{d.transferSamples({{0,256}},Mode::Copy);},"Cross-bank destination accepted");
+    reject([&]{d.transferSamples({},Mode::Copy);},"Empty batch accepted");
+    check(d.serialize()==raw && !d.canUndo() && d.canRedo(),"Rejected batches leave bytes and history intact");
+    // Swap exchanges audio, metadata and slice data, and references follow the sound.
+    d=base;p=d.previewSampleBatch({{0,3}},Mode::Swap);
+    check(p.assignmentsToUpdate==4 && p.audioBytesAfter==p.audioBytesBefore && p.destinationPatterns.empty(),"Swap preview");
+    check(p.sourcePatterns==std::vector<int>({0,1}),"Swap preview lists patterns of both slots");
+    d.transferSamples({{0,3}},Mode::Swap);auto swapped=d.serialize();auto sr=esx::Document::parse(swapped);
+    check(d.wav(sample(d,3))==base.wav(sample(base,0)) && d.wav(sample(d,0))==base.wav(sample(base,3)),"Swap exchanges audio");
+    check(sr.wav(sample(sr,3))==base.wav(sample(base,0)) && sr.wav(sample(sr,0))==base.wav(sample(base,3)),"Swapped audio survives serialization");
+    check(sample(d,3).loop==2 && sample(d,3).stretch==7 && sample(d,3).slice && sample(d,3).level==1,"Swap moves metadata with the sound");
+    check(std::equal(raw.begin()+h+8+8,raw.begin()+h+40,swapped.begin()+h+3*40+16),"Swap preserves raw header bytes");
+    check(std::equal(raw.begin()+0x1b4200,raw.begin()+0x1b4200+2048,swapped.begin()+0x1b4200+3*2048),"Swap moves the slice table");
+    check(sr.patterns()[0].assignments[0]==3 && sr.patterns()[0].assignments[9]==3 && sr.patterns()[1].assignments[1]==0,"Swap exchanges references");
+    check(sr.patterns()[3].assignments[0]==5,"Swap leaves unrelated references");
+    check(d.undo() && d.serialize()==raw && !d.isModified(),"Swap undo restores the original");
+    check(d.redo() && d.serialize()==swapped,"Swap redo");
+    d.transferSamples({{3,0}},Mode::Swap);check(d.serialize()==raw && !d.isModified(),"Swapping back restores identical bytes");
+    d=base;d.transferSamples({{0,3},{3,0}},Mode::Move);check(d.serialize()==swapped,"A cyclic batch move equals a swap");
+    d=base;d.transferSamples({{256,257}},Mode::Swap);auto ss=esx::Document::parse(d.serialize());
+    check(ss.wav(sample(ss,257))==base.wav(sample(base,256)) && ss.patterns()[2].assignments[10]==257 && ss.patterns()[2].assignments[11]==256,"Stereo swap");
+    reject([&]{base.previewSampleBatch({{0,1}},Mode::Swap);},"Swap with an empty slot accepted");
+    reject([&]{base.previewSampleBatch({{0,256}},Mode::Swap);},"Cross-bank swap accepted");
+    reject([&]{base.previewSampleBatch({{0,3},{256,257}},Mode::Swap);},"Swap of more than one pair accepted");
+    // Swap composes with earlier edits of both slots.
+    d=base;auto i3=std::find_if(d.samples().begin(),d.samples().end(),[](const auto& s){return s.number==3;})-d.samples().begin();
+    d.renameSample(i3,"THREE");d.replaceWav(0,{22050,1,{7,8}});auto edited=d.serialize();
+    d.transferSamples({{0,3}},Mode::Swap);
+    check(sample(d,0).name=="THREE" && sample(d,3).rate==22050 && sample(d,3).frames==2,"Swap carries renamed and replaced samples");
+    check(d.undo() && d.serialize()==edited,"Undo swap after other edits");
+    // Clipboard: snapshots paste into the same or another library.
+    auto clip=base.copySample(0);
+    check(clip.metadata.number==0 && clip.header.size()==40 && clip.slice.size()==2048 && clip.blocks[1].empty(),"Mono clip contents");
+    auto stereoClip=base.copySample(256);check(stereoClip.header.size()==44 && stereoClip.slice.empty() && !stereoClip.blocks[1].empty(),"Stereo clip contents");
+    reject([&]{base.copySample(1);},"Copying an empty slot accepted");
+    d=base;auto targets=d.planPaste({clip,stereoClip},4);
+    check(targets==std::vector<int>({4,258}),"Paste plan starts at the selection and skips occupied/assigned slots");
+    check(d.planPaste({clip},5)==std::vector<int>({6}),"Paste plan skips slots referenced by patterns");
+    check(d.planPaste({clip},255)==std::vector<int>({255}) && d.planPaste({clip,clip},255)==std::vector<int>({255,1}),"Paste plan wraps around the bank");
+    d.pasteSamples({clip,stereoClip},targets);
+    check(d.wav(sample(d,4))==base.wav(sample(base,0)) && d.wav(sample(d,258))==base.wav(sample(base,256)),"Paste restores audio");
+    seq=base;seq.transferSample(0,4,false);seq.transferSample(256,258,false);
+    check(d.serialize()==seq.serialize(),"Paste in the same library equals copy");
+    check(d.undo() && d.serialize()==raw,"One undo removes all pasted samples");
+    reject([&]{d.pasteSamples({clip},{5});},"Paste into an assigned slot needs consent");
+    reject([&]{d.pasteSamples({clip},{3});},"Paste into an occupied slot accepted");
+    reject([&]{d.pasteSamples({clip},{256});},"Mono paste into stereo bank accepted");
+    reject([&]{d.pasteSamples({clip},{});},"Paste without destinations accepted");
+    auto broken=clip;broken.blocks[0].pop_back();reject([&]{d.pasteSamples({broken},{4});},"Malformed clip accepted");
+    check(d.serialize()==raw && d.canRedo(),"Rejected pastes are atomic");
+    d.pasteSamples({clip},{5},true);check(sample(d,5).patterns==std::vector<int>({3}),"Consented paste into assigned slot");
+    // Paste into another library, then edit the source: the clip is independent.
+    auto other=esx::Document::parse(makeEsx({{10,{44100,1,{1,2,3}}}}));auto otherRaw=other.serialize();
+    other.pasteSamples({clip,stereoClip},other.planPaste({clip,stereoClip}));
+    auto pasted=esx::Document::parse(other.serialize());
+    check(pasted.samples().size()==3 && pasted.wav(sample(pasted,0))==base.wav(sample(base,0)) && pasted.wav(sample(pasted,256))==base.wav(sample(base,256)),"Cross-library paste");
+    check(sample(pasted,0).loop==2 && sample(pasted,0).stretch==7 && sample(pasted,0).slice && sample(pasted,0).name=="Original","Cross-library paste keeps metadata");
+    check(std::equal(raw.begin()+0x1b4200,raw.begin()+0x1b4200+2048,other.serialize().begin()+0x1b4200),"Cross-library paste keeps the slice table");
+    check(other.undo() && other.serialize()==otherRaw,"Cross-library paste undo");
+    esx::WavAudio big{44100,1,std::vector<std::int16_t>(esx::maxAudioBytes/2-20,1)};
+    auto full=esx::Document::parse(makeEsx({{0,big}}));
+    reject([&]{full.pasteSamples({clip},{2});},"Paste beyond capacity accepted");
+    reject([&]{full.transferSamples({{0,2}},Mode::Copy);},"Batch copy beyond capacity accepted");
+    full.transferSamples({{0,2}},Mode::Move);check(full.audioBytes()==big.pcm.size()*2,"Batch move near capacity");
+}
+}
+
+int main(int argc,char** argv){try{if(argc==2 && std::string(argv[1])=="--batch-only") batchTests(); else if(argc==2 && std::string(argv[1])=="--transfer-only") transferTests(); else if(argc==2 && std::string(argv[1])=="--replacement-only") replacementTests(); else if(argc==2 && std::string(argv[1])=="--deletion-only") deletionTests(); else {wavTests();importTests();} std::cout<<checks<<" audio checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<"after \""<<lastCheck<<"\": "<<e.what()<<'\n';return 1;}}

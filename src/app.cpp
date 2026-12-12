@@ -28,8 +28,8 @@
 namespace {
 // Keep source text independent of the process locale: UTF-8 conversions for
 // visible literals and wxS for printf formats. wxGTK startup is tested in C locale.
-enum { idExportWav=wxID_HIGHEST+1, idRenameSample, idImportWav, idReplaceWav, idDeleteSamples, idCopySample, idMoveSample, idRenameLibrary, idMoveLibrary };
-enum { idContextCut=idMoveLibrary+1, idContextCopy, idContextPaste, idContextSelectAll };
+enum { idExportWav=wxID_HIGHEST+1, idRenameSample, idImportWav, idReplaceWav, idDeleteSamples, idCopySample, idMoveSample, idRenameLibrary, idMoveLibrary, idSwapSample };
+enum { idContextCut=idSwapSample+1, idContextCopy, idContextPaste, idContextSelectAll };
 enum { idCopyPattern=idContextSelectAll+1, idCutPattern, idPastePattern, idCopyPatternTo, idMovePatternTo, idSwapPattern, idRenamePattern, idResetPattern, idCopyPart, idCutPart, idPastePart, idSwapPart, idResetPart };
 constexpr const char* sampleFilters[]={"Tutti i campioni","Mono","Stereo","Senza assegnazioni"};
 wxString text(const std::string& s) { return wxString::From8BitData(s.data(),s.size()); }
@@ -91,6 +91,8 @@ class Editor final : public wxFrame {
     wxString activity_;
     std::vector<std::size_t> visible_;
     std::optional<std::size_t> selected_;
+    // Survives opening another library, so samples can move between files.
+    std::vector<esx::SampleClip> sampleClipboard_;
     wxNotebook* tabs_{};
     wxDataViewListCtrl *list_{},*songs_{};
     PatternPanel* patternPanel_{};
@@ -140,6 +142,7 @@ public:
         edit->AppendSeparator(); edit->Append(idRenameSample,wxString::FromUTF8("Rinomina campione…\tF2"));
         edit->Append(idCopySample,wxString::FromUTF8("Copia campione…\tCtrl+Shift+C"));
         edit->Append(idMoveSample,wxString::FromUTF8("Sposta campione…\tCtrl+Shift+M"));
+        edit->Append(idSwapSample,wxString::FromUTF8("Scambia campione con…"));
         edit->AppendSeparator();
         edit->Append(wxID_CUT,"Taglia\tCtrl+X"); edit->Append(wxID_COPY,"Copia\tCtrl+C");
         edit->Append(wxID_PASTE,"Incolla\tCtrl+V"); edit->Append(wxID_SELECTALL,"Seleziona tutto\tCtrl+A");
@@ -179,11 +182,15 @@ public:
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueDeletion();},idDeleteSamples);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueTransfer(false);},idCopySample);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueTransfer(true);},idMoveSample);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){queueSwap();},idSwapSample);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){copySamplesToClipboard(true);},idContextCut);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){copySamplesToClipboard(false);},idContextCopy);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){pasteSamplesFromClipboard();},idContextPaste);
         Bind(wxEVT_MENU,[this](wxCommandEvent& e){if(list_->HasFocus()) {list_->SelectAll(); updateSelection();} else e.Skip();},wxID_SELECTALL);
         auto clipboardTarget=[this] {
             if(!doc_ || !tabs_ || fileDialogPending_ || closing_) return 0;
             const int tab=tabs_->GetSelection();
-            if(tab==0 && list_ && list_->HasFocus()) return 1;
+            if(tab==0 && list_ && list_->HasFocus()) return 4;
             if(tab==1 && patternPanel_) {
                 if(patternPanel_->partsFocused()) return 3;
                 if(patternPanel_->patternsFocused()) return 2;
@@ -193,19 +200,22 @@ public:
         };
         Bind(wxEVT_MENU,[this,clipboardTarget](wxCommandEvent& e){
             const int target=clipboardTarget();
-            if(target==2) patternPanel_->cutPattern();
+            if(target==4) copySamplesToClipboard(true);
+            else if(target==2) patternPanel_->cutPattern();
             else if(target==3) patternPanel_->cutPart();
             else if(target==0) e.Skip();
         },wxID_CUT);
         Bind(wxEVT_MENU,[this,clipboardTarget](wxCommandEvent& e){
             const int target=clipboardTarget();
-            if(target==2) patternPanel_->copyPattern();
+            if(target==4) copySamplesToClipboard(false);
+            else if(target==2) patternPanel_->copyPattern();
             else if(target==3) patternPanel_->copyPart();
             else if(target==0) e.Skip();
         },wxID_COPY);
         Bind(wxEVT_MENU,[this,clipboardTarget](wxCommandEvent& e){
             const int target=clipboardTarget();
-            if(target==2) patternPanel_->pastePattern();
+            if(target==4) pasteSamplesFromClipboard();
+            else if(target==2) patternPanel_->pastePattern();
             else if(target==3) patternPanel_->pastePart();
             else if(target==0) e.Skip();
         },wxID_PASTE);
@@ -214,6 +224,7 @@ public:
                 const int target=clipboardTarget();
                 if(target==0) {e.Skip();return;}
                 if(target==1) {e.Enable(false);return;}
+                if(target==4) {e.Enable(id==wxID_PASTE?!sampleClipboard_.empty():!selectedNumbers().empty());return;}
                 if(target==2) e.Enable(id==wxID_PASTE?patternPanel_->canPastePattern():patternPanel_->selectedPattern().has_value());
                 else e.Enable(id==wxID_PASTE?patternPanel_->canPastePart():patternPanel_->selectedPattern().has_value());
             },id);
@@ -246,7 +257,8 @@ public:
         Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && doc_ && doc_->canUndo());},wxID_UNDO);
         Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && doc_ && doc_->canRedo());},wxID_REDO);
         for(int id:std::vector<int>{wxID_SAVE,wxID_SAVEAS,idImportWav}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && bool(doc_));},id);
-        for(int id:{idExportWav,idRenameSample,idReplaceWav,idCopySample,idMoveSample}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && tabs_ && tabs_->GetSelection()==0 && bool(selected_));},id);
+        for(int id:{idCopySample,idMoveSample}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && tabs_ && tabs_->GetSelection()==0 && !selectedNumbers().empty());},id);
+        for(int id:{idExportWav,idRenameSample,idReplaceWav,idSwapSample}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && tabs_ && tabs_->GetSelection()==0 && bool(selected_));},id);
         Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && tabs_ && tabs_->GetSelection()==0 && !selectedNumbers().empty());},idDeleteSamples);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){Close();},wxID_EXIT);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){wxMessageBox(wxString::FromUTF8("Open Electribe 0.7\nC++ e wxWidgets\n\nImportazione, sostituzione, eliminazione, copia e spostamento campioni.\nEditor Pattern: nome, BPM e campioni assegnati.\nAnnulla/ripristina e salvataggio di copie ESX.\nIl collaudo hardware è ancora da effettuare."),"Open Electribe",wxOK|wxICON_INFORMATION,this);},wxID_ABOUT);
@@ -551,77 +563,188 @@ private:
             } catch(const std::exception& e) {wxMessageBox(wxString::FromUTF8(e.what()),"Eliminazione non riuscita",wxOK|wxICON_ERROR,this);}
         });
     }
+    wxString slotName(int number) const {
+        esx::Sample s; s.number=number; s.channels=number<256?1:2; return text(s.slot());
+    }
+    wxString patternLines(const std::vector<int>& patterns) const {
+        if(patterns.empty()) return "Nessuno\n";
+        wxString rows;
+        for(int n:patterns) rows+=text(doc_->patterns()[n].slot())+wxString::FromUTF8(" · ")+text(doc_->patterns()[n].name)+"\n";
+        return rows;
+    }
+    const esx::Sample& sampleAt(int number) const {
+        return *std::find_if(doc_->samples().begin(),doc_->samples().end(),[number](const auto& s){return s.number==number;});
+    }
     void queueTransfer(bool move) {
-        if(fileDialogPending_ || closing_ || !doc_ || !selected_) return;
+        if(fileDialogPending_ || closing_ || !doc_) return;
         if(!commitEdits()) return;
-        int source=doc_->samples()[*selected_].number;
+        const auto sources=selectedNumbers();
+        if(sources.empty()) return;
         fileDialogPending_=true;
-        CallAfter([this,source,move] {
+        CallAfter([this,sources,move] {
             if(IsBeingDeleted()) return;
             struct PendingReset {bool& flag; ~PendingReset(){flag=false;}} reset{fileDialogPending_};
+            const auto mode=move?esx::SampleTransferMode::Move:esx::SampleTransferMode::Copy;
             try {
-                const auto current=*std::find_if(doc_->samples().begin(),doc_->samples().end(),[source](const auto& s){return s.number==source;});
-                auto slots=doc_->freeSlots(current.channels);
-                if(slots.empty()) throw std::runtime_error("Non ci sono slot liberi nel banco del campione. Libera uno slot per copiare o spostare.");
+                const bool mono=sources.front()<256;
+                if((sources.back()<256)!=mono) throw std::runtime_error("Seleziona campioni dello stesso tipo: soltanto mono oppure soltanto stereo.");
+                auto slots=doc_->freeSlots(mono?1:2);
+                if(slots.size()<sources.size()) throw std::runtime_error(wxString::Format(wxS("Il banco %s ha %zu slot liberi per %zu campioni. Libera altri slot per copiare o spostare."),mono?"mono":"stereo",slots.size(),sources.size()).utf8_string());
                 stop(); cleanup();
-                wxDialog dialog(this,wxID_ANY,move?"Sposta campione":"Copia campione",wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                const bool single=sources.size()==1;
+                const wxString title=single?(move?"Sposta campione":"Copia campione"):(move?"Sposta campioni":"Copia campioni");
+                wxDialog dialog(this,wxID_ANY,title,wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 auto* box=new wxBoxSizer(wxVERTICAL);
-                box->Add(label(&dialog,(move?"Sposta ":"Copia ")+text(current.slot())+wxString::FromUTF8(" · ")+text(current.name),16,true),0,wxALL,16);
+                const auto& first=sampleAt(sources.front());
+                box->Add(label(&dialog,single?(move?"Sposta ":"Copia ")+slotName(first.number)+wxString::FromUTF8(" · ")+text(first.name):(move?"Sposta ":"Copia ")+sampleCount(sources.size()),16,true),0,wxALL,16);
                 auto* description=label(&dialog,move?
-                    wxString::FromUTF8("Il campione lascia lo slot di origine. Tutte le sue assegnazioni nei pattern seguiranno il nuovo slot."):
-                    wxString::FromUTF8("Il campione viene duplicato. Le assegnazioni dell'originale restano sullo slot di origine."),11);
-                description->Wrap(560); box->Add(description,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
-                auto* grid=new wxBoxSizer(wxHORIZONTAL); grid->Add(label(&dialog,"Destinazione libera",11,true),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
-                wxArrayString choices; int preferred=0; bool preferredFound=false;
+                    wxString::FromUTF8(single?"Il campione lascia lo slot di origine. Tutte le sue assegnazioni nei pattern seguiranno il nuovo slot.":"I campioni lasciano gli slot di origine. Tutte le loro assegnazioni nei pattern seguiranno i nuovi slot."):
+                    wxString::FromUTF8(single?"Il campione viene duplicato. Le assegnazioni dell'originale restano sullo slot di origine.":"I campioni vengono duplicati. Le assegnazioni degli originali restano sugli slot di origine."),11);
+                description->Wrap(600); box->Add(description,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+                auto* grid=new wxBoxSizer(wxHORIZONTAL); grid->Add(label(&dialog,single?"Destinazione libera":"Primo slot libero",11,true),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
+                wxArrayString choices; int preferred=-1;
                 for(std::size_t i=0;i<slots.size();++i) {
-                    esx::Sample target; target.number=slots[i]; target.channels=current.channels;
                     int assignments=doc_->assignmentCount(slots[i]);
-                    choices.Add(text(target.slot())+wxString::Format(wxS(" · %d pattern assegnati"),assignments));
-                    if(!preferredFound && assignments==0) {preferred=static_cast<int>(i);preferredFound=true;}
+                    choices.Add(slotName(slots[i])+wxString::Format(wxS(" · %d pattern assegnati"),assignments));
+                    if(preferred<0 && assignments==0 && slots.size()-i>=sources.size()) preferred=static_cast<int>(i);
                 }
-                auto* destination=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,choices); destination->SetSelection(preferred); grid->Add(destination,1,wxEXPAND);
+                auto* destination=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,choices); destination->SetSelection(std::max(preferred,0)); grid->Add(destination,1,wxEXPAND);
                 box->Add(grid,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
-                auto* details=label(&dialog,"",11); details->SetMinSize(FromDIP(wxSize(560,70))); box->Add(details,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
-                auto* assignments=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(560,110)),wxTE_MULTILINE|wxTE_READONLY);
+                wxDataViewListCtrl* rows=nullptr;
+                if(!single) {
+                    rows=new wxDataViewListCtrl(&dialog,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(600,std::min<int>(200,40+int(sources.size())*24))),wxDV_ROW_LINES|wxBORDER_THEME);
+                    for(const auto& col:std::vector<std::pair<wxString,int>>{{"Origine",80},{"Nome",150},{"Destinazione",110},{"Pattern",80},{wxString::FromUTF8("Già assegnati"),120}})
+                        rows->AppendTextColumn(col.first,wxDATAVIEW_CELL_INERT,FromDIP(col.second));
+                    box->Add(rows,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+                }
+                auto* details=label(&dialog,"",11); details->SetMinSize(FromDIP(wxSize(600,50))); box->Add(details,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+                auto* assignments=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(600,110)),wxTE_MULTILINE|wxTE_READONLY);
                 box->Add(assignments,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
-                auto* warning=label(&dialog,"",10); warning->SetMinSize(FromDIP(wxSize(560,40))); box->Add(warning,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
-                auto* consent=new wxCheckBox(&dialog,wxID_ANY,"Confermo l'uso del nuovo suono nei pattern della destinazione.");
+                auto* warning=label(&dialog,"",10); warning->SetMinSize(FromDIP(wxSize(600,36))); box->Add(warning,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+                auto* consent=new wxCheckBox(&dialog,wxID_ANY,single?"Confermo l'uso del nuovo suono nei pattern della destinazione.":"Confermo l'uso dei nuovi suoni nei pattern delle destinazioni.");
                 box->Add(consent,0,wxLEFT|wxRIGHT|wxBOTTOM,16);
                 auto* hint=label(&dialog,"Audio completo, nome, loop, stretch, slice, livello e dati riservati conservati. Un solo Annulla recupera l'intera operazione.",10,false,true);
-                hint->Wrap(560); box->Add(hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+                hint->Wrap(600); box->Add(hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
                 auto* buttons=new wxStdDialogButtonSizer; auto* apply=new wxButton(&dialog,wxID_OK,move?"Sposta":"Copia");
                 buttons->AddButton(apply); auto* cancel=new wxButton(&dialog,wxID_CANCEL,"Annulla");buttons->AddButton(cancel);buttons->Realize();cancel->SetDefault();
                 box->Add(buttons,0,wxEXPAND|wxALL,16);
+                std::vector<std::pair<int,int>> plan;
                 auto refresh=[&] {
+                    plan.clear(); if(rows) rows->DeleteAllItems();
                     try {
-                        auto p=doc_->previewTransfer(source,slots.at(destination->GetSelection()),move);
+                        plan=doc_->planSampleTransfer(sources,slots.at(destination->GetSelection()));
+                        auto p=doc_->previewSampleBatch(plan,mode);
+                        if(rows) for(const auto& item:plan) {
+                            const auto& s=sampleAt(item.first); wxVector<wxVariant> row;
+                            row.push_back(slotName(item.first)); row.push_back(text(s.name)); row.push_back(slotName(item.second));
+                            row.push_back(wxString::Format(wxS("%zu"),s.patterns.size())); row.push_back(wxString::Format(wxS("%d"),doc_->assignmentCount(item.second)));
+                            rows->AppendItem(row);
+                        }
                         details->SetLabel("Memoria audio: "+number(p.audioBytesBefore/1048576.,3)+wxString::FromUTF8(" → ")+number(p.audioBytesAfter/1048576.,3)+" MiB / 24 MiB\n"+
-                            (move?wxString::Format(wxS("%zu assegnazioni aggiornate in %zu pattern."),p.assignmentsToUpdate,p.sourcePatterns.size()):wxString::Format(wxS("%zu pattern restano assegnati all'originale."),p.sourcePatterns.size())));
-                        details->Wrap(560);
-                        wxString rows=move?"Pattern che seguiranno il nuovo slot:\n":"Pattern dell'originale (assegnazioni invariate):\n";
-                        auto append=[&](const std::vector<int>& patterns) {
-                            if(patterns.empty()) rows+="Nessuno\n";
-                            for(int n:patterns) rows+=text(doc_->patterns()[n].slot())+wxString::FromUTF8(" · ")+text(doc_->patterns()[n].name)+"\n";
-                        };
-                        append(p.sourcePatterns); rows+="\nPattern dello slot di destinazione:\n";append(p.destinationPatterns);assignments->ChangeValue(rows);
+                            (move?wxString::Format(wxS("%zu assegnazioni aggiornate in %zu pattern."),p.assignmentsToUpdate,p.sourcePatterns.size()):wxString::Format(single?wxS("%zu pattern restano assegnati all'originale."):wxS("%zu pattern restano assegnati agli originali."),p.sourcePatterns.size())));
+                        details->Wrap(600);
+                        assignments->ChangeValue(wxString(move?(single?"Pattern che seguiranno il nuovo slot:\n":"Pattern che seguiranno i nuovi slot:\n"):(single?"Pattern dell'originale (assegnazioni invariate):\n":"Pattern degli originali (assegnazioni invariate):\n"))+patternLines(p.sourcePatterns)+
+                            (single?"\nPattern dello slot di destinazione:\n":"\nPattern che puntano agli slot di destinazione:\n")+patternLines(p.destinationPatterns));
                         bool assigned=!p.destinationPatterns.empty(); consent->Enable(assigned);
-                        warning->SetLabel(assigned?wxString::Format(wxS("Attenzione: %zu pattern puntano già allo slot vuoto di destinazione. Inizieranno a usare questo suono."),p.destinationPatterns.size()):"Lo slot di destinazione non ha assegnazioni: nessuna conferma aggiuntiva richiesta.");warning->Wrap(560);
+                        warning->SetLabel(assigned?wxString::Format(single?wxS("Attenzione: %zu pattern puntano già allo slot vuoto di destinazione. Inizieranno a usare questo suono."):wxS("Attenzione: %zu pattern puntano già a slot vuoti di destinazione. Inizieranno a usare i nuovi suoni."),p.destinationPatterns.size()):wxString(single?"Lo slot di destinazione non ha assegnazioni: nessuna conferma aggiuntiva richiesta.":"Gli slot di destinazione non hanno assegnazioni: nessuna conferma aggiuntiva richiesta."));warning->Wrap(600);
                         apply->Enable(!assigned || consent->GetValue());
-                    } catch(const std::exception& e) {details->SetLabel(wxString::FromUTF8(e.what()));details->Wrap(560);assignments->Clear();warning->SetLabel("");consent->Disable();apply->Disable();}
+                    } catch(const std::exception& e) {plan.clear();details->SetLabel(wxString::FromUTF8(e.what()));details->Wrap(600);assignments->Clear();warning->SetLabel("");consent->Disable();apply->Disable();}
                     dialog.Layout();
                 };
                 destination->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){consent->SetValue(false);refresh();});
                 consent->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){refresh();});
                 dialog.SetSizer(box);refresh();dialog.Fit();dialog.SetMinSize(dialog.GetSize());dialog.CentreOnParent();
-                if(dialog.ShowModal()!=wxID_OK) return;
-                auto target=slots.at(destination->GetSelection());
-                doc_->transferSample(source,target,move,consent->GetValue());
+                if(dialog.ShowModal()!=wxID_OK || plan.empty()) return;
+                doc_->transferSamples(plan,mode,consent->GetValue());
+                std::vector<int> targets; for(const auto& item:plan) targets.push_back(item.second);
                 selected_.reset();search_->ChangeValue("");filter_->SetSelection(0);
-                refreshLibrary(target);updateDocumentState();
-                esx::Sample slot;slot.number=target;slot.channels=current.channels;
-                showActivity((move?"Spostato ":"Copiato ")+text(current.slot())+wxString::FromUTF8(" → ")+text(slot.slot())+". Annulla recupera l'operazione; salva una copia ESX per conservarla.");
+                refreshLibrary();selectNumbers(targets);updateDocumentState();
+                showActivity(single?(move?"Spostato ":"Copiato ")+slotName(plan[0].first)+wxString::FromUTF8(" → ")+slotName(plan[0].second)+". Annulla recupera l'operazione; salva una copia ESX per conservarla."
+                    :(move?"Spostati ":"Copiati ")+sampleCount(plan.size())+wxString::FromUTF8(" in ")+slotName(plan.front().second)+wxString::FromUTF8("–")+slotName(plan.back().second)+". Un solo Annulla recupera l'operazione.");
             } catch(const std::exception& e) {wxMessageBox(wxString::FromUTF8(e.what()),move?"Spostamento non riuscito":"Copia non riuscita",wxOK|wxICON_ERROR,this);}
         });
+    }
+    void queueSwap() {
+        if(fileDialogPending_ || closing_ || !doc_ || !selected_) return;
+        if(!commitEdits()) return;
+        const int source=doc_->samples()[*selected_].number;
+        fileDialogPending_=true;
+        CallAfter([this,source] {
+            if(IsBeingDeleted()) return;
+            struct PendingReset {bool& flag; ~PendingReset(){flag=false;}} reset{fileDialogPending_};
+            try {
+                const auto current=sampleAt(source);
+                std::vector<int> others;
+                for(const auto& s:doc_->samples()) if(s.channels==current.channels && s.number!=source) others.push_back(s.number);
+                if(others.empty()) throw std::runtime_error("Nel banco non ci sono altri campioni con cui scambiare.");
+                stop(); cleanup();
+                wxDialog dialog(this,wxID_ANY,"Scambia campione",wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                auto* box=new wxBoxSizer(wxVERTICAL);
+                box->Add(label(&dialog,"Scambia "+slotName(source)+wxString::FromUTF8(" · ")+text(current.name),16,true),0,wxALL,16);
+                auto* description=label(&dialog,wxString::FromUTF8("I due campioni si scambiano di slot, con audio, nome, loop, stretch, slice e livello. Le assegnazioni nei pattern seguono i suoni: ogni pattern continua a suonare come prima."),11);
+                description->Wrap(560); box->Add(description,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+                auto* grid=new wxBoxSizer(wxHORIZONTAL); grid->Add(label(&dialog,"Scambia con",11,true),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
+                wxArrayString choices;
+                for(int n:others) {const auto& s=sampleAt(n); choices.Add(slotName(n)+wxString::FromUTF8(" · ")+text(s.name)+wxString::Format(wxS(" · %zu pattern"),s.patterns.size()));}
+                auto* target=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,choices); target->SetSelection(0); grid->Add(target,1,wxEXPAND);
+                box->Add(grid,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+                auto* details=label(&dialog,"",11); details->SetMinSize(FromDIP(wxSize(560,24))); box->Add(details,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+                auto* assignments=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(560,130)),wxTE_MULTILINE|wxTE_READONLY);
+                box->Add(assignments,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+                auto* hint=label(&dialog,"Memoria invariata. Un solo Annulla recupera lo scambio.",10,false,true);
+                box->Add(hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+                auto* buttons=new wxStdDialogButtonSizer; auto* apply=new wxButton(&dialog,wxID_OK,"Scambia");
+                buttons->AddButton(apply); auto* cancel=new wxButton(&dialog,wxID_CANCEL,"Annulla");buttons->AddButton(cancel);buttons->Realize();cancel->SetDefault();
+                box->Add(buttons,0,wxEXPAND|wxALL,16);
+                auto refresh=[&] {
+                    const int other=others.at(target->GetSelection());
+                    try {
+                        auto p=doc_->previewSampleBatch({{source,other}},esx::SampleTransferMode::Swap);
+                        details->SetLabel(wxString::Format(wxS("%zu assegnazioni aggiornate in %zu pattern."),p.assignmentsToUpdate,p.sourcePatterns.size()));
+                        assignments->ChangeValue("Pattern di "+slotName(source)+" (useranno "+slotName(other)+"):\n"+patternLines(current.patterns)+
+                            "\nPattern di "+slotName(other)+" (useranno "+slotName(source)+"):\n"+patternLines(sampleAt(other).patterns));
+                        apply->Enable();
+                    } catch(const std::exception& e) {details->SetLabel(wxString::FromUTF8(e.what()));assignments->Clear();apply->Disable();}
+                    details->Wrap(560); dialog.Layout();
+                };
+                target->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){refresh();});
+                dialog.SetSizer(box);refresh();dialog.Fit();dialog.SetMinSize(dialog.GetSize());dialog.CentreOnParent();
+                if(dialog.ShowModal()!=wxID_OK) return;
+                const int other=others.at(target->GetSelection());
+                doc_->transferSamples({{source,other}},esx::SampleTransferMode::Swap);
+                selected_.reset();search_->ChangeValue("");filter_->SetSelection(0);
+                refreshLibrary();selectNumbers({other});updateDocumentState();
+                showActivity("Scambiati "+slotName(source)+wxString::FromUTF8(" ↔ ")+slotName(other)+". Annulla recupera lo scambio; salva una copia ESX per conservarlo.");
+            } catch(const std::exception& e) {wxMessageBox(wxString::FromUTF8(e.what()),"Scambio non riuscito",wxOK|wxICON_ERROR,this);}
+        });
+    }
+    void copySamplesToClipboard(bool cut) {
+        if(fileDialogPending_ || closing_ || !doc_) return;
+        if(!commitEdits()) return;
+        const auto numbers=selectedNumbers();
+        if(numbers.empty()) return;
+        try {
+            std::vector<esx::SampleClip> clips;
+            for(int n:numbers) clips.push_back(doc_->copySample(n));
+            sampleClipboard_=std::move(clips);
+            showActivity((cut?"Tagliati ":"Copiati negli appunti ")+sampleCount(sampleClipboard_.size())+(cut?wxString::FromUTF8(": conferma l'eliminazione per completare il taglio."):wxString::FromUTF8(". Incolla li inserisce negli slot liberi, anche in un'altra libreria.")));
+            if(cut) queueDeletion();
+        } catch(const std::exception& e) {wxMessageBox(wxString::FromUTF8(e.what()),"Copia non riuscita",wxOK|wxICON_ERROR,this);}
+    }
+    void pasteSamplesFromClipboard() {
+        if(fileDialogPending_ || closing_ || !doc_ || sampleClipboard_.empty()) return;
+        if(!commitEdits()) return;
+        try {
+            const auto selection=selectedNumbers();
+            auto targets=doc_->planPaste(sampleClipboard_,selection.empty()?0:selection.front());
+            stop(); cleanup();
+            doc_->pasteSamples(sampleClipboard_,targets);
+            selected_.reset();search_->ChangeValue("");filter_->SetSelection(0);
+            refreshLibrary();selectNumbers(targets);updateDocumentState();
+            wxString where;
+            for(int n:targets) where+=(where.empty()?"":", ")+slotName(n);
+            showActivity("Incollati "+sampleCount(targets.size())+" in "+where+". Un solo Annulla recupera l'operazione.");
+        } catch(const std::exception& e) {wxMessageBox(wxString::FromUTF8(e.what()),"Incolla non riuscito",wxOK|wxICON_ERROR,this);}
     }
     void layoutMemoryFooter() {
         auto* bar=GetStatusBar();
@@ -847,7 +970,7 @@ private:
         stretch_=field("Stretch step",stretchValues); level_=field("Play level",levelValues);
         stretch_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){changeSampleParameter(true);});
         level_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){changeSampleParameter(false);});
-        stretch_->SetToolTip("Lunghezza per lo stretch ESX: Off oppure 1–128 sedicesimi. L'anteprima non simula lo stretch.");
+        stretch_->SetToolTip(wxString::FromUTF8("Lunghezza per lo stretch ESX: Off oppure 1–128 sedicesimi. I valori grezzi 128–254 equivalgono a Off e restano invariati finché non scegli un altro valore. L'anteprima non simula lo stretch."));
         level_->SetToolTip("Livello di ascolto e del campione ESX: 0 dB oppure +12 dB. Il PCM originale resta invariato.");
         properties->Add(grid,1,wxEXPAND|wxALL,12); ins->Add(properties,0,wxEXPAND|wxBOTTOM,14);
         usage_=label(inspector,"Assegnazioni nei pattern",11,true); ins->Add(usage_,0,wxBOTTOM,5);
@@ -910,14 +1033,14 @@ private:
         add(idDeleteSamples,wxString::FromUTF8("Elimina campioni…"),!numbers.empty());
         menu.AppendSeparator();
         add(idRenameSample,wxString::FromUTF8("Rinomina campione…"),single);
-        add(idCopySample,wxString::FromUTF8("Copia campione…"),single);
-        add(idMoveSample,wxString::FromUTF8("Sposta campione…"),single);
+        add(idCopySample,wxString::FromUTF8(single?"Copia campione…":"Copia campioni…"),!numbers.empty());
+        add(idMoveSample,wxString::FromUTF8(single?"Sposta campione…":"Sposta campioni…"),!numbers.empty());
+        add(idSwapSample,wxString::FromUTF8("Scambia campione con…"),single);
         menu.AppendSeparator();
-        // Text clipboard commands do not operate on samples. Never redirect
-        // them to a search/text field that happened to have focus previously.
-        // Dedicated IDs also prevent Cocoa from automatically enabling its
+        // Sample clipboard commands. Dedicated IDs never reach a search/text
+        // field that had focus earlier, and keep Cocoa from enabling its
         // standard text-edit selectors against another responder.
-        add(idContextCut,"Taglia",false); add(idContextCopy,"Copia",false); add(idContextPaste,"Incolla",false);
+        add(idContextCut,"Taglia",!numbers.empty()); add(idContextCopy,"Copia",!numbers.empty()); add(idContextPaste,"Incolla",!sampleClipboard_.empty());
         add(idContextSelectAll,"Seleziona tutto",!visible_.empty());
         // Dispatch only after the native popup closes, so modal dialogs and
         // file panels use the same handlers as the main menu without overlap.
@@ -1004,7 +1127,10 @@ private:
         while(stretch_->GetCount()>129) stretch_->Delete(stretch_->GetCount()-1);
         if(s.stretch==255) stretch_->SetSelection(0);
         else if(s.stretch<128) stretch_->SetSelection(s.stretch+1);
-        else stretch_->SetSelection(stretch_->Append(wxString::Format(wxS("Valore esistente (%d)"),s.stretch)));
+        // 128–254 are negative as a signed byte, like Off (255 = −1). The
+        // factory library uses 128 on some phrase loops; Stretch parts reject
+        // these samples as with Off. The raw byte is kept until a new choice.
+        else stretch_->SetSelection(stretch_->Append(wxString::Format(wxS("Off (valore originale %d)"),s.stretch)));
         while(level_->GetCount()>2) level_->Delete(level_->GetCount()-1);
         level_->SetSelection(s.level<=1?s.level:level_->Append(wxString::Format(wxS("Valore esistente (%d)"),s.level)));
         stretch_->Enable();level_->Enable();
