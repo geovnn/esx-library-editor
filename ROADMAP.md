@@ -1,6 +1,6 @@
 # Stato e prossimi passi
 
-Aggiornato l’11 dicembre 2026.
+Aggiornato il 12 dicembre 2026.
 
 ## Collaudo hardware da fare
 
@@ -39,7 +39,8 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [ ] Collaudo interattivo UI/audio Windows. Il controllo grafico di UTM attualmente va in timeout.
 - [ ] Build e collaudo su architetture Intel/x86_64, non coperte dalle VM ARM64.
 - [x] 0.7: elenco/ispettore Pattern, ricerca e banchi, nome/BPM, assegnazione campioni alle parti, ascolto e collegamento alla scheda Campioni, cronologia comune e salvataggio su copia verificato.
-- [ ] Sequencer Pattern, altri parametri delle parti, effetti, motion sequence, song e impostazioni globali.
+- [x] Clipboard e gestione Pattern/Parti: copia/taglia/incolla/inizializzazione di pattern (4280 byte) e parti compatibili (Drum, Keyboard, Stretch, Slice), copia/spostamento/scambio pattern con aggiornamento dei riferimenti nelle Song attive, scambio parti, menu `Pattern`, comandi `Modifica` contestuali al focus e menu di tasto destro.
+- [ ] Sequencer Pattern, modifica lunghezza, altri parametri delle parti, effetti, motion sequence, song e impostazioni globali.
 
 ## Collaudo UI 0.3
 
@@ -227,3 +228,14 @@ Compilazione macOS e 606 controlli superati in otto suite: 66 nuovi sul motore, 
 Confronto indipendente della copia ESX-Pattern-UI.esx con la fixture factory: B.02 rinominato PATUI07, tempo 128,7 BPM, Drum 1 assegnato a 001. Soltanto dieci byte differenti, tutti nei tre campi previsti; PCM e metadati dei campioni, altri pattern, step, effetti, motion sequence, Song, globali e dati riservati identici. SHA256 copia b1ec8931c063b88abed6f234e591978cca86ed9744aa2f2934896725bf959867. Originale invariato. Preview 0.7 separata dalla 0.6; hardware rimandato e VM non ripetute come richiesto.
 
 Il completamento dell’ascolto singolo ripristina il pulsante e libera player/file temporaneo; il controllo usa anche la durata del tratto per wxSound, che non segnala autonomamente la fine. La ripetizione del loop non viene interrotta da questo limite. Verificato nel test del pannello il completamento con pulizia, seguito da riavvio e stop al secondo clic.
+
+## Clipboard e gestione Pattern/Parti
+
+Implementati nel motore (`src/pattern_transfer.cpp`, `src/esx.cpp`) e nell’interfaccia (`src/pattern_panel.hpp`, `src/app.cpp`):
+
+- **Clipboard Pattern e Init**: copia, taglio (copia + ripristino Init) e incolla dell’intero blocco da 4280 byte con aggiornamento di nome, BPM, lunghezza (`bars`), assegnazioni dei campioni, riferimenti inversi `sample.patterns`, sequenze, effetti e motion sequence; ripristino Init con conferma se usato in Song attive.
+- **Trasferimenti Pattern e riferimenti Song**: anteprima e esecuzione di Copia, Sposta (con ripristino Init dell’origine) e Scambia tra i 256 slot, rilevando le Song attive (`patternSongReferences`) ed evitando di alterare le Song Init inutilizzate; aggiornamento atomico e singolo pass delle posizioni Song senza doppio scambio, con consenso esplicito per sovrascritture non-Init o slot referenziati.
+- **Clipboard e gestione Parti**: copia, taglio, incolla tra parti della stessa famiglia (`Drum`, `Keyboard`, `Stretch`, `Slice`, anche tra pattern diversi), scambio tra parti compatibili nello stesso pattern e inizializzazione singola; rifiuti atomici per famiglie incompatibili.
+- **Interfaccia**: menu dedicato `Pattern`, menu contestuali con tasto destro su elenco pattern e tabella parti (incluso sottomenu di scambio parte), e collegamento di `Modifica → Taglia/Copia/Incolla` al widget con focus senza interferire con la modifica del testo nei campi ricerca/nome/BPM.
+
+Verifiche macOS dopo l’ultima modifica: compilazione core e GUI Release con wxWidgets 3.3.4 statico; **656 controlli in otto suite CTest** (inclusi 116 controlli in `esx_pattern`, +50 sui nuovi casi), **50 controlli nativi** con eventi wx sintetici in `esx-pattern-panel-tests` e **40 controlli nativi** in `esx-wave-view-tests` sulla fixture `ESX-Factory-Data.esx` in lettura. Verifica binaria indipendente su copia di `ESX-Factory-Data.esx` dopo spostamento `C.01 → D.64` con aggiornamento Song: riconosciuti 104 slot Init (`C.25–D.64`), aggiornate soltanto origine, destinazione e le 5 posizioni di `C.01` nella Song 1 (`PartyOn!`), zero differenze fuori dalle aree attese e fixture originale invariata. Collaudo interattivo manuale dei nuovi dialoghi/menu popup con mouse reale, collaudo audio/VM e prova hardware ESX-1 restano da fare.

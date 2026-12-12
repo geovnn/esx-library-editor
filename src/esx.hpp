@@ -40,9 +40,37 @@ struct Pattern {
     std::string slot() const;
 };
 std::string patternPartName(int part);
+enum class PartFamily { Drum, Keyboard, Stretch, Slice };
+PartFamily patternPartFamily(int part);
+std::size_t patternPartOffset(int part);
+std::size_t patternPartSize(int part);
 bool patternSampleCompatible(int part,const Sample& sample);
 // Paired parts retain their assignments when their partner uses stereo.
 int patternStereoMaster(const Pattern& pattern,int part);
+struct PatternData {
+    std::array<std::uint8_t, 4280> bytes{};
+    bool operator==(const PatternData& other) const { return bytes == other.bytes; }
+    bool operator!=(const PatternData& other) const { return bytes != other.bytes; }
+};
+struct PartData {
+    PartFamily family = PartFamily::Drum;
+    std::vector<std::uint8_t> bytes;
+    bool operator==(const PartData& other) const { return family == other.family && bytes == other.bytes; }
+    bool operator!=(const PartData& other) const { return !(*this == other); }
+};
+enum class PatternTransferMode { Copy, Move, Swap };
+struct SongReference {
+    int song = 0;
+    std::vector<int> positions;
+    bool operator==(const SongReference& other) const { return song == other.song && positions == other.positions; }
+};
+struct PatternTransferPreview {
+    int source = 0, destination = 0;
+    PatternTransferMode mode = PatternTransferMode::Copy;
+    bool sourceIsInit = false, destinationIsInit = false;
+    std::vector<SongReference> sourceSongs, destinationSongs;
+    std::size_t sourceSongPositions = 0, destinationSongPositions = 0;
+};
 struct Song {
     int number = 0, length = 1, events = 0;
     std::string name;
@@ -82,6 +110,17 @@ public:
     bool renamePattern(std::size_t patternIndex,const std::string& name);
     bool setPatternTempo(std::size_t patternIndex,int tenthsBpm); // 200..3000
     bool setPatternSample(std::size_t patternIndex,int part,int sampleNumber); // -1 = Off
+    std::vector<SongReference> patternSongReferences(int patternIndex) const;
+    bool isInitPattern(std::size_t patternIndex) const;
+    PatternData copyPattern(std::size_t patternIndex) const;
+    bool pastePattern(std::size_t patternIndex, const PatternData& data);
+    bool resetPattern(std::size_t patternIndex);
+    PatternTransferPreview previewPatternTransfer(int source, int destination, PatternTransferMode mode) const;
+    bool transferPattern(int source, int destination, PatternTransferMode mode, bool updateSongs = true, bool allowOverwrite = false);
+    PartData copyPatternPart(std::size_t patternIndex, int part) const;
+    bool pastePatternPart(std::size_t patternIndex, int part, const PartData& data);
+    bool resetPatternPart(std::size_t patternIndex, int part);
+    bool swapPatternParts(std::size_t patternIndex, int firstPart, int secondPart);
     bool canUndo() const { return historyPosition_ != 0; }
     bool canRedo() const { return historyPosition_ != history_.size(); }
     bool undo();
@@ -142,6 +181,11 @@ private:
     struct HistoryEntry { std::vector<Edit> samples; std::vector<AssignmentEdit> assignments;std::vector<PatternByteEdit> patternBytes={}; };
     bool commitPatternHeader(std::size_t index,int field,const std::vector<std::uint8_t>& value);
     void applyPatternBytes(const std::vector<PatternByteEdit>& changes,bool forward);
+    std::uint8_t effectiveRawByte(std::size_t offset) const;
+    std::array<std::uint8_t, 4280> effectivePatternBytes(std::size_t index) const;
+    void stagePatternRange(HistoryEntry& entry, std::size_t index, std::size_t relStart, std::size_t relEnd, const std::uint8_t* data) const;
+    void stageSongRemap(HistoryEntry& entry, int source, int destination, bool swap) const;
+    bool commitPatternHistory(HistoryEntry entry);
     void applyName(int number, const NameBytes& value);
     void rebuildSamples();
     void rebuildPatterns();

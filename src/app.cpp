@@ -30,6 +30,7 @@ namespace {
 // visible literals and wxS for printf formats. wxGTK startup is tested in C locale.
 enum { idExportWav=wxID_HIGHEST+1, idRenameSample, idImportWav, idReplaceWav, idDeleteSamples, idCopySample, idMoveSample, idRenameLibrary, idMoveLibrary };
 enum { idContextCut=idMoveLibrary+1, idContextCopy, idContextPaste, idContextSelectAll };
+enum { idCopyPattern=idContextSelectAll+1, idCutPattern, idPastePattern, idCopyPatternTo, idMovePatternTo, idSwapPattern, idRenamePattern, idResetPattern, idCopyPart, idCutPart, idPastePart, idSwapPart, idResetPart };
 constexpr const char* sampleFilters[]={"Tutti i campioni","Mono","Stereo","Senza assegnazioni"};
 wxString text(const std::string& s) { return wxString::From8BitData(s.data(),s.size()); }
 wxString number(double value,int decimals=2) {
@@ -143,6 +144,24 @@ public:
         edit->Append(wxID_CUT,"Taglia\tCtrl+X"); edit->Append(wxID_COPY,"Copia\tCtrl+C");
         edit->Append(wxID_PASTE,"Incolla\tCtrl+V"); edit->Append(wxID_SELECTALL,"Seleziona tutto\tCtrl+A");
         menu->Append(edit,"Modifica");
+        auto* patternMenu=new wxMenu;
+        patternMenu->Append(idCopyPattern,"Copia pattern");
+        patternMenu->Append(idCutPattern,"Taglia pattern");
+        patternMenu->Append(idPastePattern,"Incolla pattern");
+        patternMenu->AppendSeparator();
+        patternMenu->Append(idCopyPatternTo,wxString::FromUTF8("Copia pattern in…"));
+        patternMenu->Append(idMovePatternTo,wxString::FromUTF8("Sposta pattern in…"));
+        patternMenu->Append(idSwapPattern,wxString::FromUTF8("Scambia pattern con…"));
+        patternMenu->AppendSeparator();
+        patternMenu->Append(idRenamePattern,"Rinomina pattern");
+        patternMenu->Append(idResetPattern,wxString::FromUTF8("Inizializza pattern…"));
+        patternMenu->AppendSeparator();
+        patternMenu->Append(idCopyPart,"Copia parte");
+        patternMenu->Append(idCutPart,"Taglia parte");
+        patternMenu->Append(idPastePart,"Incolla parte");
+        patternMenu->Append(idSwapPart,wxString::FromUTF8("Scambia parte con…"));
+        patternMenu->Append(idResetPart,"Inizializza parte");
+        menu->Append(patternMenu,"Pattern");
         auto* help=new wxMenu; help->Append(wxID_ABOUT,"Informazioni su Open Electribe"); menu->Append(help,"Aiuto");
         SetMenuBar(menu);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::OpenEsx);},wxID_OPEN);
@@ -161,6 +180,67 @@ public:
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueTransfer(false);},idCopySample);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueTransfer(true);},idMoveSample);
         Bind(wxEVT_MENU,[this](wxCommandEvent& e){if(list_->HasFocus()) {list_->SelectAll(); updateSelection();} else e.Skip();},wxID_SELECTALL);
+        auto clipboardTarget=[this] {
+            if(!doc_ || !tabs_ || fileDialogPending_ || closing_) return 0;
+            const int tab=tabs_->GetSelection();
+            if(tab==0 && list_ && list_->HasFocus()) return 1;
+            if(tab==1 && patternPanel_) {
+                if(patternPanel_->partsFocused()) return 3;
+                if(patternPanel_->patternsFocused()) return 2;
+            }
+            if(tab==2 && songs_ && songs_->HasFocus()) return 1;
+            return 0;
+        };
+        Bind(wxEVT_MENU,[this,clipboardTarget](wxCommandEvent& e){
+            const int target=clipboardTarget();
+            if(target==2) patternPanel_->cutPattern();
+            else if(target==3) patternPanel_->cutPart();
+            else if(target==0) e.Skip();
+        },wxID_CUT);
+        Bind(wxEVT_MENU,[this,clipboardTarget](wxCommandEvent& e){
+            const int target=clipboardTarget();
+            if(target==2) patternPanel_->copyPattern();
+            else if(target==3) patternPanel_->copyPart();
+            else if(target==0) e.Skip();
+        },wxID_COPY);
+        Bind(wxEVT_MENU,[this,clipboardTarget](wxCommandEvent& e){
+            const int target=clipboardTarget();
+            if(target==2) patternPanel_->pastePattern();
+            else if(target==3) patternPanel_->pastePart();
+            else if(target==0) e.Skip();
+        },wxID_PASTE);
+        for(int id:{wxID_CUT,wxID_COPY,wxID_PASTE}) {
+            Bind(wxEVT_UPDATE_UI,[this,clipboardTarget,id](wxUpdateUIEvent& e){
+                const int target=clipboardTarget();
+                if(target==0) {e.Skip();return;}
+                if(target==1) {e.Enable(false);return;}
+                if(target==2) e.Enable(id==wxID_PASTE?patternPanel_->canPastePattern():patternPanel_->selectedPattern().has_value());
+                else e.Enable(id==wxID_PASTE?patternPanel_->canPastePart():patternPanel_->selectedPattern().has_value());
+            },id);
+        }
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(patternPanel_) patternPanel_->copyPattern();},idCopyPattern);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(patternPanel_) patternPanel_->cutPattern();},idCutPattern);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(patternPanel_) patternPanel_->pastePattern();},idPastePattern);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(patternPanel_) patternPanel_->transferPatternDialog(esx::PatternTransferMode::Copy);},idCopyPatternTo);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(patternPanel_) patternPanel_->transferPatternDialog(esx::PatternTransferMode::Move);},idMovePatternTo);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(patternPanel_) patternPanel_->transferPatternDialog(esx::PatternTransferMode::Swap);},idSwapPattern);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(patternPanel_) patternPanel_->renamePatternFocus();},idRenamePattern);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(patternPanel_) patternPanel_->resetPattern(true);},idResetPattern);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(patternPanel_) patternPanel_->copyPart();},idCopyPart);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(patternPanel_) patternPanel_->cutPart();},idCutPart);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(patternPanel_) patternPanel_->pastePart();},idPastePart);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(patternPanel_) patternPanel_->swapPartDialog();},idSwapPart);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){if(patternPanel_) patternPanel_->resetPart();},idResetPart);
+        auto patternMenuEnabled=[this](int id) {
+            if(fileDialogPending_ || closing_ || !doc_ || !tabs_ || tabs_->GetSelection()!=1 || !patternPanel_ || !patternPanel_->selectedPattern()) return false;
+            if(id==idPastePattern) return patternPanel_->canPastePattern();
+            if(id==idResetPattern) return !doc_->isInitPattern(static_cast<std::size_t>(*patternPanel_->selectedPattern()));
+            if(id==idPastePart) return patternPanel_->canPastePart();
+            if(id==idSwapPart) return patternPanel_->canSwapPart();
+            return true;
+        };
+        for(int id:{idCopyPattern,idCutPattern,idPastePattern,idCopyPatternTo,idMovePatternTo,idSwapPattern,idRenamePattern,idResetPattern,idCopyPart,idCutPart,idPastePart,idSwapPart,idResetPart})
+            Bind(wxEVT_UPDATE_UI,[patternMenuEnabled,id](wxUpdateUIEvent& e){e.Enable(patternMenuEnabled(id));},id);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){undoEdit(false);},wxID_UNDO);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){undoEdit(true);},wxID_REDO);
         Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && doc_ && doc_->canUndo());},wxID_UNDO);
@@ -787,7 +867,7 @@ private:
         },[this]{patternPreview_.stop();},[this]{return patternPreview_.playing();},[this](int number){
             if(!commitEdits()) return;
             search_->ChangeValue("");filter_->SetSelection(0);populate(false);selectNumbers({number});tabs_->SetSelection(0);
-        });
+        },{},[this](const std::string& msg){showActivity(wxString::FromUTF8(msg));});
         tabs_->AddPage(patternPanel_,"Pattern");
     }
     void makeSongs() {

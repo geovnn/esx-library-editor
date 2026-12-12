@@ -8,7 +8,7 @@ std::size_t headerOffset(int number) {
     return number<256?0x1b0100+std::size_t(number)*40:0x1b2900+std::size_t(number-256)*44;
 }
 std::size_t partOffset(int pattern,int part) {
-    return 0x200+std::size_t(pattern)*4280+(part<9?24+part*34:part<11?330+(part-9)*274:878+(part-11)*32);
+    return 0x200+std::size_t(pattern)*4280+patternPartOffset(part);
 }
 std::uint32_t read32(const std::vector<std::uint8_t>& b,std::size_t p) {
     return (std::uint32_t(b.at(p))<<24)|(std::uint32_t(b.at(p+1))<<16)|(std::uint32_t(b.at(p+2))<<8)|b.at(p+3);

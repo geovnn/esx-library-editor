@@ -32,16 +32,20 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 - Lo stretch non è ancora simulato nell’ascolto.
 - Play level: 0 dB attenua l’anteprima di 12 dB rispetto al WAV; +12 dB mantiene il livello originale. PCM ed export restano intatti.
 
-### Pattern: fasi 1 e 2 completate
+### Pattern: fasi 1, 2 e gestione/clipboard completate
 
 - 256 slot, ricerca nome/slot, filtro per banco A–D.
 - Ispettore con nome editabile e BPM 20,0–300,0 con un decimale.
-- Lunghezza in sola lettura.
+- Lunghezza in sola lettura (aggiornata anche in `rebuildPatterns` dopo copia/incolla/spostamento).
 - Tabella delle 14 parti con campione: slot, nome, stato.
 - Cambio assegnazione e Off; gestione dei riferimenti mancanti o sconosciuti senza normalizzarli automaticamente.
 - Selezioni compatibili Stretch/Slice e indicazioni sulle coppie stereo.
 - Ascolto/stop del campione assegnato e apertura nella scheda Campioni.
 - L’ascolto non simula i parametri della parte o il pattern completo.
+- Clipboard Pattern (copia/taglia/incolla dell’intero blocco da 4280 byte) e ripristino Init.
+- Copia, spostamento e scambio Pattern tra i 256 slot con anteprima e aggiornamento dei riferimenti nelle Song attive.
+- Clipboard Parti (copia/taglia/incolla tra parti della stessa famiglia: Drum, Keyboard, Stretch, Slice), scambio tra parti compatibili e inizializzazione parte.
+- Comandi disponibili nel menu `Pattern`, nel menu `Modifica` (in base al focus) e nei menu contestuali di elenco pattern e tabella parti.
 
 ### Song
 
@@ -55,11 +59,11 @@ Annulla/Ripristina comprende campioni e pattern, resta disponibile dopo il salva
 
 Su macOS il pannello nel titolo gestisce nome, tag Finder e posizione del file. Questa gestione non salva le modifiche musicali pendenti. Non confondere l’autosalvataggio dei metadati Finder con quello dell’ESX.
 
-Clipboard dei campioni, pattern e parti: non ancora implementata.
+Clipboard dei campioni: non ancora implementata (quella di pattern e parti è implementata).
 
 ## File principali
 
-- `src/esx.*`: modello, parsing, serializzazione, cronologia e Pattern.
+- `src/esx.*` e `src/pattern_transfer.cpp`: modello, parsing, serializzazione, cronologia, Pattern, clipboard e trasferimenti Pattern/Parti con riferimenti Song.
 - `src/pattern_panel.hpp`: interfaccia del tab Pattern.
 - `src/app.cpp`: integrazione, menu, schede e ascolto.
 - `src/wave_view.hpp` e `src/waveform.hpp`: forma d’onda e navigazione.
@@ -71,9 +75,9 @@ Clipboard dei campioni, pattern e parti: non ancora implementata.
 
 ## Verifiche
 
-Passati **606 controlli in 8 suite CTest**, inclusi 66 sui Pattern. Passati **38 controlli del pannello con eventi wx sintetici su macOS**. Questi ultimi verificano anche le richieste di ascolto/stop, ma non costituiscono una misura della qualità sonora.
+Passati **656 controlli in 8 suite CTest**, inclusi 116 sui Pattern (`esx_pattern`). Passati **50 controlli del pannello Pattern** e **40 controlli della forma d’onda** con eventi wx sintetici su macOS (`ESX_BUILD_GUI_TESTS=ON`). Questi ultimi verificano anche le richieste di ascolto/stop, ma non costituiscono una misura della qualità sonora.
 
-La copia ESX prodotta dal pannello è stata confrontata integralmente: sono cambiati soltanto nome, BPM e puntatore della parte prevista. PCM, sequenze, effetti, motion sequence, Song e dati riservati invariati.
+La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 
 Sul Mac, workspace di build e artefatti:
 
@@ -112,13 +116,12 @@ I test nativi facoltativi richiedono `ESX_BUILD_GUI_TESTS=ON`, una sessione desk
 
 ## Backlog da valutare con l’utente
 
-- Clipboard e duplicazione di pattern e parti.
-- Copia/spostamento pattern, gestendo i riferimenti nelle Song.
-- Modifica della lunghezza, definendo come conservare gli step esclusi.
+- Clipboard dei campioni e operazioni multiple sui campioni.
+- Modifica della lunghezza dei pattern, definendo come conservare gli step esclusi.
 - Griglia e modifica degli step.
 - Altri parametri delle parti, effetti e motion sequence.
 - Sequencer e mixer per la riproduzione completa dei pattern.
 - Simulazione dello stretch nell’ascolto.
-- Editing delle Song e operazioni multiple sui campioni.
+- Editing delle Song.
 
 Il backlog descrive possibilità future: non è un ordine di implementarle tutte. Prosegui sull’attività concordata con l’utente, documenta i cambiamenti e distingui sempre verifiche eseguite e verifiche ancora pendenti.

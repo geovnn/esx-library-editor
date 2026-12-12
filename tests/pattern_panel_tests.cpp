@@ -65,6 +65,22 @@ class TestApp final : public wxApp {
         check(panel_->GetSize().x==760 && list_->GetSize().x>=150 && parts_->GetSize().x>=300 && parts_->GetScreenRect().GetRight()<=rightEdge && show_->GetScreenRect().GetRight()<=rightEdge,"Pattern inspector and actions must fit horizontally in a small window");
         while(doc_->canUndo()) doc_->undo();doc_->markSaved();panel_->refresh(doc_.get());
         check(doc_->serialize()==original && !doc_->isModified(),"All panel and sample operations must undo to the exact original fixture");
+        // Pattern & Part clipboard and management checks in native panel
+        choose(bank_,0);search_->SetValue("A.01");select(list_,0);
+        check(panel_->copyPattern() && panel_->canPastePattern(),"Copying pattern A.01 must populate pattern clipboard");
+        search_->SetValue("D.64");select(list_,0);
+        check(panel_->pastePattern() && doc_->patterns()[255].name==doc_->patterns()[0].name && doc_->patterns()[255].bars==doc_->patterns()[0].bars,"Pasting pattern into D.64 must update list and inspector metadata");
+        check(list_->GetTextValue(0,3)==wxString::Format(wxS("%d"),doc_->patterns()[0].bars),"Pattern list must show updated bars after paste");
+        check(panel_->cutPattern() && doc_->isInitPattern(255) && doc_->patterns()[255].name=="Init","Cutting pattern must copy to clipboard and reset slot to Init");
+        check(doc_->undo() && doc_->patterns()[255].name==doc_->patterns()[0].name,"Undo cut pattern must restore pasted pattern");panel_->refresh(doc_.get());
+        select(parts_,0);check(panel_->copyPart() && panel_->canPastePart(),"Copying Drum 1 must enable compatible part paste");
+        select(parts_,9);check(!panel_->canPastePart(),"Keyboard part must reject Drum clipboard compatibility");
+        select(parts_,4);check(panel_->pastePart() && doc_->patterns()[255].assignments[4]==doc_->patterns()[255].assignments[0],"Drum 1 must paste into Drum 5");
+        select(parts_,0);check(panel_->swapParts(1) && panel_->selectedPart()==1,"Swapping Drum 1 with Drum 2 must update part selection and assignments");
+        check(panel_->cutPart() && doc_->patterns()[255].assignments[1]==65535,"Cutting part must reset part assignment to Off");
+        check(panel_->resetPart()==false,"Re-resetting an already Init part must be a no-op");
+        while(doc_->canUndo()) doc_->undo();doc_->markSaved();panel_->refresh(doc_.get());
+        check(doc_->serialize()==original && !doc_->isModified(),"All pattern and part clipboard edits must undo cleanly to original");
         search_->SetValue("B.02");choose(bank_,2);select(parts_,0);choose(sample_,choice(1));
         name_->SetValue("PATUI07");tempo_->SetValue("128.7");check(panel_->commit(),"Save flush must confirm pending title and tempo");
         doc_->saveCopy(destination_,true);doc_->markSaved();auto reopened=esx::Document::load(destination_);

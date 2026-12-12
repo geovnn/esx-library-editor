@@ -54,7 +54,7 @@ std::size_t nameOffset(int sampleNumber) {
                              : 0x1b2900 + std::size_t(sampleNumber-256)*44;
 }
 std::size_t assignmentOffset(int pattern,int part) {
-    return 0x200+std::size_t(pattern)*4280+(part<9?24+part*34:part<11?330+(part-9)*274:878+(part-11)*32);
+    return 0x200+std::size_t(pattern)*4280+patternPartOffset(part);
 }
 std::array<std::uint8_t,8> encodeName(const std::string& input) {
     if(input.empty() || input.size()>8 || std::any_of(input.begin(),input.end(),[](unsigned char c){ return c<32 || c>126; }))
@@ -208,6 +208,21 @@ std::string patternPartName(int part) {
     if(part<0 || part>=14) throw std::runtime_error("Parte del pattern non valida.");
     return names[part];
 }
+PartFamily patternPartFamily(int part) {
+    if(part>=0 && part<9) return PartFamily::Drum;
+    if(part>=9 && part<11) return PartFamily::Keyboard;
+    if(part>=11 && part<13) return PartFamily::Stretch;
+    if(part==13) return PartFamily::Slice;
+    throw std::runtime_error("Parte del pattern non valida.");
+}
+std::size_t patternPartOffset(int part) {
+    if(part<0 || part>=14) throw std::runtime_error("Parte del pattern non valida.");
+    return part<9?24+std::size_t(part)*34:part<11?330+std::size_t(part-9)*274:878+std::size_t(part-11)*32;
+}
+std::size_t patternPartSize(int part) {
+    if(part<0 || part>=14) throw std::runtime_error("Parte del pattern non valida.");
+    return part<9?34:part<11?274:32;
+}
 bool patternSampleCompatible(int part,const Sample& sample) {
     if(part<0 || part>=14) return false;
     if(part==11 || part==12) return sample.stretch>=0 && sample.stretch<128;
@@ -246,7 +261,7 @@ bool Document::setPatternTempo(std::size_t index,int tenths) {
     if(tenths<200 || tenths>3000) throw std::runtime_error("Il tempo deve essere fra 20,0 e 300,0 BPM, con un solo decimale.");
     if(std::abs(patterns_[index].tempo-tenths/10.)<.00001) return false;
     const auto p=0x200+index*4280;
-    const auto packed=std::uint16_t(((tenths/10)<<7)|(tenths%10)|(bytes_.at(p+9)&0x70));
+    const auto packed=std::uint16_t(((tenths/10)<<7)|(tenths%10)|(effectiveRawByte(p+9)&0x70));
     return commitPatternHeader(index,8,{static_cast<std::uint8_t>(packed>>8),static_cast<std::uint8_t>(packed&255)});
 }
 bool Document::setPatternSample(std::size_t index,int part,int number) {
@@ -310,9 +325,10 @@ void Document::rebuildPatterns() {
     Reader r{bytes_};
     for(auto& pattern:patterns_) {
         const auto header=0x200+std::size_t(pattern.number)*4280;
-        std::vector<std::uint8_t> fields(bytes_.begin()+header,bytes_.begin()+header+10);
-        for(int i=0;i<10;++i) {auto it=patternOverrides_.find(header+i);if(it!=patternOverrides_.end()) fields[i]=it->second;}
+        std::vector<std::uint8_t> fields(bytes_.begin()+header,bytes_.begin()+header+12);
+        for(int i=0;i<12;++i) {auto it=patternOverrides_.find(header+i);if(it!=patternOverrides_.end()) fields[i]=it->second;}
         pattern.name=Reader{fields}.name(0);pattern.tempo=tempo(Reader{fields}.u16(8));
+        pattern.bars=(fields[11]&7)+1;
         pattern.samples.clear();
         for(int part=0;part<14;++part) {
             auto offset=assignmentOffset(pattern.number,part);

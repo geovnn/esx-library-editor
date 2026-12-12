@@ -20,13 +20,45 @@ class PatternPanel final : public wxPanel {
     wxButton *listen_,*show_;
     wxTimer timer_;
     std::vector<int> visible_,choices_;
+    std::optional<esx::PatternData> patternClipboard_;
+    std::optional<esx::PartData> partClipboard_;
     std::function<void()> changed_,stopPreview_;
     std::function<void(int)> audition_,showSample_;
     std::function<bool()> playing_;
-    std::function<void(const std::string&)> error_;
+    std::function<void(const std::string&)> error_,activity_;
     static wxString text(const std::string& value) {return wxString::From8BitData(value.data(),value.size());}
     static wxString bpm(double value) {auto s=wxString::Format(wxS("%.1f"),value);s.Replace(".",",");return s;}
     static wxStaticText* label(wxWindow* parent,const wxString& value) {return new wxStaticText(parent,wxID_ANY,value);}
+    static wxStaticText* label(wxWindow* parent,const wxString& value,int size,bool bold=false,bool muted=false) {
+        auto* item=new wxStaticText(parent,wxID_ANY,value);
+        auto font=item->GetFont();if(size>0) font.SetPointSize(size);if(bold) font=font.Bold();
+        item->SetFont(font);
+        if(muted) item->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+        return item;
+    }
+    void notifyActivity(const std::string& message) const {if(activity_) activity_(message);}
+    wxString formatSongReferences(const std::vector<esx::SongReference>& refs) const {
+        if(refs.empty()) return "Nessuna Song attiva\n";
+        wxString out;
+        for(const auto& ref:refs) {
+            const auto& song=doc_->songs()[ref.song];
+            wxString name=song.name.empty()?wxString("(senza nome)"):text(song.name);
+            out+=wxString::Format(wxS("%02d"),song.number+1)+wxString::FromUTF8(" · ")+name+" (pos. ";
+            for(std::size_t i=0;i<std::min<std::size_t>(8,ref.positions.size());++i) {
+                if(i) out+=", ";
+                out+=wxString::Format(wxS("%d"),ref.positions[i]+1);
+            }
+            if(ref.positions.size()>8) out+=wxString::FromUTF8(", …");
+            out+=")\n";
+        }
+        return out;
+    }
+    void finishMutation(const std::string& message) {
+        halt();
+        filter();
+        if(changed_) changed_();
+        notifyActivity(message);
+    }
     const esx::Sample* findSample(int number) const {
         if(doc_) for(const auto& s:doc_->samples()) if(s.number==number) return &s;
         return nullptr;
@@ -134,7 +166,9 @@ public:
         bank_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){if(commit()) filter();});
         list_->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED,[this](wxDataViewEvent&){if(updating_) return;const int row=list_->GetSelectedRow();if(row<0 || row>=int(visible_.size())) return;const int target=visible_[row];if(commit()) {selected_=target;part_=0;filter();}});
         list_->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED,[this](wxDataViewEvent&){name_->SetFocus();name_->SelectAll();});
+        list_->Bind(wxEVT_DATAVIEW_ITEM_CONTEXT_MENU,[this](wxDataViewEvent& e){patternContextMenu(e);});
         parts_->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED,[this](wxDataViewEvent&){if(updating_) return;const int row=parts_->GetSelectedRow();if(row>=0 && row<14) {part_=row;updatePart();}});
+        parts_->Bind(wxEVT_DATAVIEW_ITEM_CONTEXT_MENU,[this](wxDataViewEvent& e){partContextMenu(e);});
         name_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_) nameDirty_=true;});tempo_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_) tempoDirty_=true;});
         for(auto* field:{name_,tempo_}) {
             field->Bind(wxEVT_TEXT_ENTER,[this](wxCommandEvent&){commit();});
@@ -152,13 +186,257 @@ public:
         Bind(wxEVT_TIMER,[this](wxTimerEvent&){if(!playing_ || !playing_()) halt();});
         updateInspector();
     }
-    void callbacks(std::function<void()> changed,std::function<void(int)> audition,std::function<void()> stop,std::function<bool()> playing,std::function<void(int)> show,std::function<void(const std::string&)> error={}) {
+    void callbacks(std::function<void()> changed,std::function<void(int)> audition,std::function<void()> stop,std::function<bool()> playing,std::function<void(int)> show,std::function<void(const std::string&)> error={},std::function<void(const std::string&)> activity={}) {
         changed_=std::move(changed);audition_=std::move(audition);stopPreview_=std::move(stop);playing_=std::move(playing);showSample_=std::move(show);
-        error_=std::move(error);
+        error_=std::move(error);activity_=std::move(activity);
     }
     void refresh(esx::Document* doc) {
         if(doc_!=doc) {doc_=doc;selected_.reset();part_=0;nameDirty_=tempoDirty_=false;updating_=true;search_->ChangeValue("");bank_->SetSelection(0);updating_=false;}
         filter();
+    }
+    std::optional<int> selectedPattern() const {return selected_;}
+    int selectedPart() const {return part_;}
+    bool patternsFocused() const {return list_ && list_->HasFocus();}
+    bool partsFocused() const {return parts_ && parts_->HasFocus();}
+    bool hasPatternClipboard() const {return patternClipboard_.has_value();}
+    bool canPastePattern() const {return doc_ && selected_ && patternClipboard_.has_value();}
+    bool hasPartClipboard() const {return partClipboard_.has_value();}
+    bool canPastePart() const {return doc_ && selected_ && partClipboard_.has_value() && partClipboard_->family==esx::patternPartFamily(part_);}
+    bool canSwapPart() const {return doc_ && selected_ && part_!=13;}
+    void renamePatternFocus() {if(doc_ && selected_) {name_->SetFocus();name_->SelectAll();}}
+    bool copyPattern() {
+        if(!doc_ || !selected_ || !commit()) return false;
+        try {
+            patternClipboard_=doc_->copyPattern(*selected_);
+            notifyActivity("Pattern "+doc_->patterns()[*selected_].slot()+" copiato negli appunti.");
+            return true;
+        } catch(const std::exception& e) {report(e.what());return false;}
+    }
+    bool cutPattern() {
+        if(!doc_ || !selected_ || !commit()) return false;
+        try {
+            const int target=*selected_;
+            patternClipboard_=doc_->copyPattern(target);
+            if(doc_->resetPattern(target)) finishMutation("Pattern "+doc_->patterns()[target].slot()+" tagliato negli appunti e ripristinato a Init. Salva una copia ESX per conservare la modifica.");
+            else notifyActivity("Pattern "+doc_->patterns()[target].slot()+" copiato negli appunti (già Init).");
+            return true;
+        } catch(const std::exception& e) {report(e.what());return false;}
+    }
+    bool pastePattern() {
+        if(!canPastePattern() || !commit()) return false;
+        try {
+            const int target=*selected_;
+            if(doc_->pastePattern(target,*patternClipboard_)) finishMutation("Pattern incollato in "+doc_->patterns()[target].slot()+". Salva una copia ESX per conservare la modifica.");
+            else notifyActivity("Il pattern "+doc_->patterns()[target].slot()+" corrisponde già agli appunti.");
+            return true;
+        } catch(const std::exception& e) {report(e.what());return false;}
+    }
+    bool resetPattern(bool confirm=true) {
+        if(!doc_ || !selected_ || !commit()) return false;
+        try {
+            const int target=*selected_;
+            if(doc_->isInitPattern(target)) {notifyActivity("Il pattern "+doc_->patterns()[target].slot()+" è già Init.");return false;}
+            if(confirm) {
+                const auto refs=doc_->patternSongReferences(target);
+                wxString msg=wxString::FromUTF8("Inizializzare il pattern ")+text(doc_->patterns()[target].slot())+wxString::FromUTF8(" · ")+text(doc_->patterns()[target].name)+"?\n";
+                msg+=refs.empty()?wxString("Parti, sequenze, effetti e motion sequence verranno riportati ai valori Init (annullabile)."):
+                    wxString::Format(wxS("Attenzione: %zu Song attive puntano a questo pattern e riprodurranno il pattern Init."),refs.size());
+                wxMessageDialog dlg(this,msg,"Inizializza pattern",wxOK|wxCANCEL|wxICON_WARNING);
+                dlg.SetOKLabel("Inizializza");
+                if(dlg.ShowModal()!=wxID_OK) return false;
+            }
+            if(doc_->resetPattern(target)) {finishMutation("Pattern "+doc_->patterns()[target].slot()+" ripristinato a Init.");return true;}
+            return false;
+        } catch(const std::exception& e) {report(e.what());return false;}
+    }
+    bool copyPart() {
+        if(!doc_ || !selected_ || !commit()) return false;
+        try {
+            partClipboard_=doc_->copyPatternPart(*selected_,part_);
+            notifyActivity("Parte "+esx::patternPartName(part_)+" copiata negli appunti.");
+            return true;
+        } catch(const std::exception& e) {report(e.what());return false;}
+    }
+    bool cutPart() {
+        if(!doc_ || !selected_ || !commit()) return false;
+        try {
+            const int target=*selected_,part=part_;
+            partClipboard_=doc_->copyPatternPart(target,part);
+            if(doc_->resetPatternPart(target,part)) {updateInspector();if(changed_) changed_();notifyActivity("Parte "+esx::patternPartName(part)+" tagliata negli appunti e azzerata.");}
+            else notifyActivity("Parte "+esx::patternPartName(part)+" copiata negli appunti.");
+            return true;
+        } catch(const std::exception& e) {report(e.what());return false;}
+    }
+    bool pastePart() {
+        if(!canPastePart() || !commit()) return false;
+        try {
+            const int target=*selected_,part=part_;
+            if(doc_->pastePatternPart(target,part,*partClipboard_)) {updateInspector();if(changed_) changed_();notifyActivity("Parte incollata in "+esx::patternPartName(part)+".");}
+            else notifyActivity("La parte selezionata corrisponde già agli appunti.");
+            return true;
+        } catch(const std::exception& e) {report(e.what());return false;}
+    }
+    bool resetPart() {
+        if(!doc_ || !selected_ || !commit()) return false;
+        try {
+            const int target=*selected_,part=part_;
+            if(doc_->resetPatternPart(target,part)) {updateInspector();if(changed_) changed_();notifyActivity("Parte "+esx::patternPartName(part)+" inizializzata.");return true;}
+            notifyActivity("La parte "+esx::patternPartName(part)+" è già inizializzata.");
+            return false;
+        } catch(const std::exception& e) {report(e.what());return false;}
+    }
+    bool swapParts(int otherPart) {
+        if(!doc_ || !selected_ || !commit()) return false;
+        try {
+            const int target=*selected_,first=part_;
+            if(doc_->swapPatternParts(target,first,otherPart)) {
+                part_=otherPart;updateInspector();if(changed_) changed_();
+                notifyActivity("Parti "+esx::patternPartName(first)+" e "+esx::patternPartName(otherPart)+" scambiate.");
+                return true;
+            }
+            return false;
+        } catch(const std::exception& e) {report(e.what());return false;}
+    }
+    void swapPartDialog() {
+        if(!canSwapPart() || !commit()) return;
+        std::vector<int> candidates;
+        const auto family=esx::patternPartFamily(part_);
+        for(int p=0;p<14;++p) if(p!=part_ && esx::patternPartFamily(p)==family) candidates.push_back(p);
+        if(candidates.empty()) return;
+        wxDialog dialog(this,wxID_ANY,"Scambia parte",wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE);
+        auto* box=new wxBoxSizer(wxVERTICAL);
+        box->Add(label(&dialog,"Scambia "+text(esx::patternPartName(part_))+" nel pattern "+text(doc_->patterns()[*selected_].slot()),14,true),0,wxALL,16);
+        auto* row=new wxBoxSizer(wxHORIZONTAL);
+        row->Add(label(&dialog,"Scambia con",11,true),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
+        wxArrayString choices;
+        for(int p:candidates) choices.Add(text(esx::patternPartName(p))+wxString::FromUTF8(" · ")+assigned(doc_->patterns()[*selected_].assignments[p]));
+        auto* picker=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,choices);picker->SetSelection(0);
+        row->Add(picker,1,wxEXPAND);box->Add(row,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+        box->Add(label(&dialog,"Campione, parametri e sequenza delle due parti vengono scambiati. Un solo Annulla ripristina.",10,false,true),0,wxLEFT|wxRIGHT|wxBOTTOM,16);
+        auto* buttons=new wxStdDialogButtonSizer;
+        auto* apply=new wxButton(&dialog,wxID_OK,"Scambia");buttons->AddButton(apply);
+        auto* cancel=new wxButton(&dialog,wxID_CANCEL,"Annulla");buttons->AddButton(cancel);buttons->Realize();cancel->SetDefault();
+        box->Add(buttons,0,wxEXPAND|wxALL,16);
+        dialog.SetSizerAndFit(box);dialog.CentreOnParent();
+        if(dialog.ShowModal()==wxID_OK) swapParts(candidates.at(picker->GetSelection()));
+    }
+    void transferPatternDialog(esx::PatternTransferMode mode) {
+        if(!doc_ || !selected_ || !commit()) return;
+        const int source=*selected_;
+        const bool isCopy=mode==esx::PatternTransferMode::Copy;
+        const bool isMove=mode==esx::PatternTransferMode::Move;
+        const bool isSwap=mode==esx::PatternTransferMode::Swap;
+        const wxString verb=isCopy?"Copia":isMove?"Sposta":"Scambia";
+        wxDialog dialog(this,wxID_ANY,verb+" pattern",wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+        auto* box=new wxBoxSizer(wxVERTICAL);
+        const auto& src=doc_->patterns()[source];
+        box->Add(label(&dialog,verb+" "+text(src.slot())+wxString::FromUTF8(" · ")+text(src.name),16,true),0,wxALL,16);
+        auto* desc=label(&dialog,isCopy?
+            wxString::FromUTF8("Il pattern viene copiato nello slot scelto, sovrascrivendone il contenuto. I riferimenti nelle Song non cambiano."):
+            isMove?wxString::FromUTF8("Il pattern viene spostato nello slot scelto e l'origine viene ripristinata a Init."):
+            wxString::FromUTF8("I due pattern si scambiano di posto con tutti i propri 4280 byte."),11);
+        desc->Wrap(560);box->Add(desc,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+        std::vector<int> targets;wxArrayString choices;int preferred=-1;
+        for(int p=0;p<int(doc_->patterns().size());++p) {
+            if(p==source) continue;
+            const auto& pat=doc_->patterns()[p];
+            const bool init=doc_->isInitPattern(static_cast<std::size_t>(p));
+            const auto refs=doc_->patternSongReferences(p);
+            wxString title=text(pat.slot())+wxString::FromUTF8(" · ")+text(pat.name);
+            if(init) title+=wxString::FromUTF8(" · Init");
+            if(!refs.empty()) title+=wxString::Format(wxS(" · %zu Song"),refs.size());
+            targets.push_back(p);choices.Add(title);
+            if(preferred<0 && !isSwap && init && refs.empty()) preferred=static_cast<int>(targets.size()-1);
+        }
+        if(preferred<0) preferred=std::min<int>(source<int(targets.size())?source:0,int(targets.size())-1);
+        auto* grid=new wxBoxSizer(wxHORIZONTAL);
+        grid->Add(label(&dialog,isSwap?"Scambia con":"Destinazione",11,true),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
+        auto* destination=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,choices);destination->SetSelection(preferred);
+        grid->Add(destination,1,wxEXPAND);box->Add(grid,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+        auto* details=label(&dialog,"",11);details->SetMinSize(FromDIP(wxSize(560,60)));box->Add(details,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+        auto* songsBox=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(560,115)),wxTE_MULTILINE|wxTE_READONLY);
+        box->Add(songsBox,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+        wxCheckBox* updateSongs=nullptr;
+        if(!isCopy) {
+            updateSongs=new wxCheckBox(&dialog,wxID_ANY,isMove?"Aggiorna i riferimenti nelle Song (origine → destinazione)":"Aggiorna reciprocamente i riferimenti nelle Song");
+            updateSongs->SetValue(true);
+            box->Add(updateSongs,0,wxLEFT|wxRIGHT|wxBOTTOM,12);
+        }
+        auto* warning=label(&dialog,"",10);warning->SetMinSize(FromDIP(wxSize(560,40)));box->Add(warning,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,12);
+        wxCheckBox* consent=nullptr;
+        if(!isSwap) {
+            consent=new wxCheckBox(&dialog,wxID_ANY,"Confermo la sovrascrittura del pattern di destinazione.");
+            box->Add(consent,0,wxLEFT|wxRIGHT|wxBOTTOM,16);
+        }
+        auto* hint=label(&dialog,"Parti, sequenze, BPM, lunghezza, effetti e motion sequence vengono conservati. Un solo Annulla ripristina.",10,false,true);
+        hint->Wrap(560);box->Add(hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,16);
+        auto* buttons=new wxStdDialogButtonSizer;auto* apply=new wxButton(&dialog,wxID_OK,verb);
+        buttons->AddButton(apply);auto* cancel=new wxButton(&dialog,wxID_CANCEL,"Annulla");buttons->AddButton(cancel);buttons->Realize();cancel->SetDefault();
+        box->Add(buttons,0,wxEXPAND|wxALL,16);
+        auto refresh=[&] {
+            try {
+                const auto p=doc_->previewPatternTransfer(source,targets.at(destination->GetSelection()),mode);
+                const auto& dst=doc_->patterns()[p.destination];
+                wxString summary=wxString::Format(wxS("Destinazione %s · %s (%s BPM, %d battute)"),
+                    text(dst.slot()),text(dst.name),bpm(dst.tempo),dst.bars);
+                summary+=p.destinationIsInit?" · slot Init":" · contiene dati personalizzati";
+                summary+="\n";
+                if(isCopy) {
+                    summary+=wxString::Format(wxS("Song su destinazione: %zu (%zu posizioni invariate)."),p.destinationSongs.size(),p.destinationSongPositions);
+                } else if(isMove) {
+                    summary+=(updateSongs && updateSongs->GetValue())?
+                        wxString::Format(wxS("%zu posizioni in %zu Song passeranno a %s."),p.sourceSongPositions,p.sourceSongs.size(),text(dst.slot())):
+                        wxString::Format(wxS("%zu posizioni in %zu Song resteranno su %s (Init)."),p.sourceSongPositions,p.sourceSongs.size(),text(src.slot()));
+                } else {
+                    summary+=(updateSongs && updateSongs->GetValue())?
+                        wxString::Format(wxS("Scambio Song: %zu posizioni su %s ↔ %zu su %s."),p.sourceSongPositions,text(src.slot()),p.destinationSongPositions,text(dst.slot())):
+                        wxString::FromUTF8("I riferimenti nelle Song resteranno invariati.");
+                }
+                details->SetLabel(summary);details->Wrap(560);
+                wxString rows="Song sull'origine ("+text(src.slot())+"):\n"+formatSongReferences(p.sourceSongs);
+                rows+="\nSong sulla destinazione ("+text(dst.slot())+"):\n"+formatSongReferences(p.destinationSongs);
+                songsBox->ChangeValue(rows);
+                if(isSwap) {
+                    warning->SetLabel("Nessun dato dei pattern viene eliminato dallo scambio.");
+                    apply->Enable(true);
+                } else {
+                    const bool needsConsent=!p.destinationIsInit || !p.destinationSongs.empty();
+                    consent->Enable(needsConsent);
+                    if(needsConsent) {
+                        wxString warn="Attenzione: ";
+                        if(!p.destinationIsInit) warn+="il pattern di destinazione non è Init e verrà sovrascritto";
+                        if(!p.destinationIsInit && !p.destinationSongs.empty()) warn+="; ";
+                        if(!p.destinationSongs.empty()) warn+=wxString::Format(wxS("%zu Song puntano già alla destinazione"),p.destinationSongs.size());
+                        warn+=".";
+                        warning->SetLabel(warn);
+                    } else {
+                        warning->SetLabel("Lo slot di destinazione è Init e non è usato da alcuna Song: nessuna conferma aggiuntiva richiesta.");
+                    }
+                    apply->Enable(!needsConsent || consent->GetValue());
+                }
+                warning->Wrap(560);
+            } catch(const std::exception& e) {
+                details->SetLabel(wxString::FromUTF8(e.what()));details->Wrap(560);
+                songsBox->Clear();warning->SetLabel("");if(consent) consent->Disable();apply->Disable();
+            }
+            dialog.Layout();
+        };
+        destination->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){if(consent) consent->SetValue(false);refresh();});
+        if(updateSongs) updateSongs->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){refresh();});
+        if(consent) consent->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){refresh();});
+        dialog.SetSizer(box);refresh();dialog.Fit();dialog.SetMinSize(dialog.GetSize());dialog.CentreOnParent();
+        if(dialog.ShowModal()!=wxID_OK) return;
+        try {
+            const int target=targets.at(destination->GetSelection());
+            const bool remap=updateSongs?updateSongs->GetValue():false;
+            const bool allow=consent?consent->GetValue():true;
+            if(doc_->transferPattern(source,target,mode,remap,allow)) {
+                selected_=target;
+                if(bank_->GetSelection()>0 && target/64!=bank_->GetSelection()-1) bank_->SetSelection(0);
+                if(!search_->GetValue().empty()) search_->ChangeValue("");
+                finishMutation((isCopy?"Pattern copiato in ":isMove?"Pattern spostato in ":"Pattern scambiato con ")+doc_->patterns()[target].slot()+". Salva una copia ESX per conservare la modifica.");
+            }
+        } catch(const std::exception& e) {report(e.what());}
     }
     bool commit() {
         if(committing_ || updating_ || !doc_ || !selected_ || (!nameDirty_ && !tempoDirty_)) return true;
@@ -174,6 +452,76 @@ public:
             bool changed=false;if(nameDirty_) changed=doc_->renamePattern(*selected_,name_->GetValue().utf8_string());if(tempoDirty_) changed=doc_->setPatternTempo(*selected_,tenths)||changed;
             nameDirty_=tempoDirty_=false;if(changed) {filter();if(changed_) changed_();}committing_=false;return true;
         } catch(const std::exception& e) {nameDirty_=tempoDirty_=false;name_->ChangeValue(text(previous.name));tempo_->ChangeValue(bpm(previous.tempo));committing_=false;report(e.what());return false;}
+    }
+    void patternContextMenu(wxDataViewEvent& event) {
+        if(!doc_) return;
+        const auto item=event.GetItem();
+        if(!item.IsOk()) return;
+        const int row=list_->ItemToRow(item);
+        if(row<0 || row>=int(visible_.size())) return;
+        const int target=visible_[row];
+        if(!selected_ || *selected_!=target) {
+            if(!commit()) return;
+            selected_=target;part_=0;filter();
+        }
+        list_->SetFocus();
+        enum { idCopy=100, idCut, idPaste, idCopyTo, idMoveTo, idSwapTo, idRename, idReset };
+        wxMenu menu;
+        auto add=[&](int id,const wxString& title,bool enabled){menu.Append(id,title);menu.Enable(id,enabled);};
+        add(idCopy,"Copia pattern",true);
+        add(idCut,"Taglia pattern",true);
+        add(idPaste,"Incolla pattern",canPastePattern());
+        menu.AppendSeparator();
+        add(idCopyTo,wxString::FromUTF8("Copia pattern in…"),true);
+        add(idMoveTo,wxString::FromUTF8("Sposta pattern in…"),true);
+        add(idSwapTo,wxString::FromUTF8("Scambia pattern con…"),true);
+        menu.AppendSeparator();
+        add(idRename,"Rinomina pattern",true);
+        add(idReset,wxString::FromUTF8("Inizializza pattern…"),!doc_->isInitPattern(*selected_));
+        const int action=list_->GetPopupMenuSelectionFromUser(menu);
+        switch(action) {
+            case idCopy: copyPattern(); break;
+            case idCut: cutPattern(); break;
+            case idPaste: pastePattern(); break;
+            case idCopyTo: transferPatternDialog(esx::PatternTransferMode::Copy); break;
+            case idMoveTo: transferPatternDialog(esx::PatternTransferMode::Move); break;
+            case idSwapTo: transferPatternDialog(esx::PatternTransferMode::Swap); break;
+            case idRename: renamePatternFocus(); break;
+            case idReset: resetPattern(true); break;
+            default: break;
+        }
+    }
+    void partContextMenu(wxDataViewEvent& event) {
+        if(!doc_ || !selected_) return;
+        const auto item=event.GetItem();
+        if(!item.IsOk()) return;
+        const int row=parts_->ItemToRow(item);
+        if(row<0 || row>=14) return;
+        if(row!=part_) {part_=row;parts_->SelectRow(part_);updatePart();}
+        parts_->SetFocus();
+        enum { idCopy=200, idCut, idPaste, idReset, idSwapBase=300 };
+        wxMenu menu;
+        auto add=[&](int id,const wxString& title,bool enabled){menu.Append(id,title);menu.Enable(id,enabled);};
+        add(idCopy,"Copia parte",true);
+        add(idCut,"Taglia parte",true);
+        add(idPaste,"Incolla parte",canPastePart());
+        menu.AppendSeparator();
+        const auto family=esx::patternPartFamily(part_);
+        auto* swapMenu=new wxMenu;
+        int swapCount=0;
+        for(int p=0;p<14;++p) if(p!=part_ && esx::patternPartFamily(p)==family) {
+            swapMenu->Append(idSwapBase+p,text(esx::patternPartName(p))+wxString::FromUTF8(" · ")+assigned(doc_->patterns()[*selected_].assignments[p]));
+            ++swapCount;
+        }
+        auto* swapItem=menu.AppendSubMenu(swapMenu,"Scambia parte con");
+        swapItem->Enable(swapCount>0);
+        add(idReset,"Inizializza parte",true);
+        const int action=parts_->GetPopupMenuSelectionFromUser(menu);
+        if(action==idCopy) copyPart();
+        else if(action==idCut) cutPart();
+        else if(action==idPaste) pastePart();
+        else if(action==idReset) resetPart();
+        else if(action>=idSwapBase && action<idSwapBase+14) swapParts(action-idSwapBase);
     }
     void report(const std::string& message) {if(error_) {error_(message);return;}const auto value=wxString::FromUTF8(message);CallAfter([this,value]{if(!IsBeingDeleted()) wxMessageBox(value,"Pattern",wxOK|wxICON_ERROR,this);});}
 };

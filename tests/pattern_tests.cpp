@@ -21,6 +21,10 @@ std::vector<std::uint8_t> fixture() {
         const auto h=0x200+p*4280;std::copy_n("INIT",4,b.begin()+h);be16(b,h+8,(120<<7)|0x70);b[h+11]=0xe3;
         for(int part=0;part<14;++part) be16(b,offset(p,part),65535);
     }
+    // Song 0: active song referencing patterns 0, 1, 0, 2. Song 1: factory-blank unused song.
+    std::copy_n("SongOne ",8,b.begin()+0x130000);be16(b,0x130008,120<<7);b[0x13000b]=3;
+    b[0x130010]=0;b[0x130011]=1;b[0x130012]=0;b[0x130013]=2;
+    std::fill_n(b.begin()+0x130000+528,8,' ');be16(b,0x130000+528+8,120<<7);
     be32(b,esx::audioBase,0x80007fff);be32(b,esx::audioBase+8,0x017ffffe);be32(b,esx::audioBase+12,0x00ffffff);
     auto d=esx::Document::parse(b);esx::WavAudio mono{44100,1,std::vector<std::int16_t>(32,1000)},stereo{32000,2,std::vector<std::int16_t>(64,-1000)};
     d.importWav(mono,"MONO",0);d.importWav(mono,"SLICE",1);d.importWav(mono,"PLAIN",2);d.importWav(stereo,"STEREO",256);
@@ -105,5 +109,105 @@ void mixedTests() {
     for(int i=0;i<3;++i)d.undo();check(d.serialize()==raw,"Complete mixed undo must restore exact original ESX");
     for(int i=0;i<7;++i)d.redo();check(d.serialize()==edited && !d.isModified(),"Complete mixed redo must restore exact saved ESX");
 }
+void clipboardAndTransferTests() {
+    auto raw=fixture();
+    // Custom sequence & bar bytes on pattern 0 and 1, plus reserved bits on tempo.
+    raw[0x200+11]=0xe1; // 2 bars
+    raw[0x200+24+10]=0x55; // Drum 1 param byte
+    raw[0x200+24+20]=0xaa; // Drum 1 sequence byte
+    raw[0x200+330+50]=0x48; // Keyboard 1 note byte
+    raw[0x200+330+200]=0x14; // Keyboard 1 gate byte
+    raw[0x200+878+10]=0x33; // Stretch 1 param byte
+    raw[0x200+942+20]=0x77; // Slice sequence byte
+    raw[0x200+1500]=0x2a; // Motion/FX area byte
+    raw[0x200+4280+11]=0xe7; // Pattern 1: 8 bars
+    raw[0x200+4280+24+22]=0x3c; // Pattern 1 Drum 1 sequence byte
+
+    auto d=esx::Document::parse(raw);
+    d.renamePattern(0,"SRC01");d.setPatternTempo(0,1345);d.setPatternSample(0,0,0);d.setPatternSample(0,9,2);d.setPatternSample(0,11,0);d.setPatternSample(0,13,1);
+    d.renamePattern(1,"DST02");d.setPatternTempo(1,982);d.setPatternSample(1,0,2);
+
+    const auto clip=d.copyPattern(0);
+    check(d.pastePattern(10,clip),"Pasting pattern into another slot must succeed");
+    check(d.patterns()[10].name=="SRC01" && std::abs(d.patterns()[10].tempo-134.5)<.00001 && d.patterns()[10].bars==2,"Pasted pattern must preserve name, tempo and bars");
+    check(d.patterns()[10].assignments[0]==0 && d.patterns()[10].assignments[9]==2 && d.patterns()[10].assignments[11]==0 && d.patterns()[10].assignments[13]==1,"Pasted pattern must copy all sample pointers");
+    auto out=d.serialize();
+    check(out[0x200+10*4280+24+10]==0x55 && out[0x200+10*4280+24+20]==0xaa && out[0x200+10*4280+330+50]==0x48 && out[0x200+10*4280+1500]==0x2a,"Pasted pattern must copy full 4280 bytes including sequences and motion");
+    check(std::find(d.samples()[0].patterns.begin(),d.samples()[0].patterns.end(),10)!=d.samples()[0].patterns.end(),"Sample reverse references must include pasted pattern");
+    check(!d.pastePattern(10,clip),"Pasting identical pattern bytes must be a no-op");
+    check(d.setPatternSample(10,0,2) && d.patterns()[10].assignments[0]==2,"Sample assignment must remain editable after pattern paste");
+    d.transferSample(2,4,true);
+    check(d.patterns()[10].assignments[0]==4 && d.patterns()[10].assignments[9]==4,"Moving a sample must remap pasted pattern assignments");
+    check(d.undo() && d.undo(),"Undo sample move and assignment edit on pasted pattern");
+    check(d.undo() && d.patterns()[10].name=="INIT" && d.patterns()[10].bars==4,"Undo pattern paste must restore target bars, name and bytes");
+    check(std::find(d.samples()[0].patterns.begin(),d.samples()[0].patterns.end(),10)==d.samples()[0].patterns.end(),"Undo pattern paste must restore sample reverse references");
+    check(d.redo() && d.patterns()[10].name=="SRC01" && d.patterns()[10].bars==2,"Redo pattern paste must restore pasted pattern");
+
+    // Reset & isInitPattern
+    check(!d.isInitPattern(10),"Sequenced pattern must not report as Init");
+    check(d.resetPattern(10) && d.isInitPattern(10),"Reset pattern must produce an Init pattern");
+    check(d.patterns()[10].name=="Init" && d.patterns()[10].bars==1 && std::abs(d.patterns()[10].tempo-120.)<.00001 && d.patterns()[10].assignments[0]==65535,"Reset pattern must clear assignments and metadata");
+    check(!d.resetPattern(10),"Resetting an already Init pattern must be a no-op");
+    check(d.undo() && !d.isInitPattern(10) && d.patterns()[10].name=="SRC01","Undo reset must restore exact pattern");
+
+    // Song references and Pattern Copy / Move / Swap
+    const auto refs0=d.patternSongReferences(0);
+    check(refs0.size()==1 && refs0[0].song==0 && refs0[0].positions==std::vector<int>({0,2}),"Active song references must ignore inactive blank songs");
+    check(d.patternSongReferences(10).empty(),"Unused pattern must have zero song references");
+    const auto safeBefore=d.serialize();
+    reject([&]{d.previewPatternTransfer(0,0,esx::PatternTransferMode::Copy);},"Self-transfer accepted");
+    reject([&]{d.previewPatternTransfer(0,256,esx::PatternTransferMode::Move);},"Out-of-range destination accepted");
+    reject([&]{d.transferPattern(0,1,esx::PatternTransferMode::Copy,false,false);},"Overwriting non-Init pattern without consent accepted");
+    reject([&]{d.transferPattern(0,2,esx::PatternTransferMode::Move,true,false);},"Overwriting pattern referenced by Song without consent accepted");
+    check(d.serialize()==safeBefore,"Rejected pattern transfers must leave document untouched");
+
+    // Move 0 -> 15 (reset to Init, unused by Songs), remapping Song 0 positions 0 and 2
+    d.resetPattern(15);
+    const auto src0Bytes=d.copyPattern(0);
+    const auto movePrev=d.previewPatternTransfer(0,15,esx::PatternTransferMode::Move);
+    check(!movePrev.sourceIsInit && movePrev.destinationIsInit && movePrev.sourceSongPositions==2 && movePrev.destinationSongPositions==0,"Move preview must reflect source/dest state and song counts");
+    check(d.transferPattern(0,15,esx::PatternTransferMode::Move,true,false),"Moving into clean Init slot must succeed without overwrite consent");
+    check(d.isInitPattern(0) && d.copyPattern(15)==src0Bytes,"Move must put exact source bytes in destination and reset source to Init");
+    const auto movedRefs=d.patternSongReferences(15);
+    check(movedRefs.size()==1 && movedRefs[0].positions==std::vector<int>({0,2}) && d.patternSongReferences(0).empty(),"Move must remap active song references");
+    check(d.serialize()[0x130000+528+16]==0,"Blank inactive song must never be modified during pattern move");
+
+    // Swap 15 <-> 1, swapping Song 0 positions simultaneously (0,2: 15->1 and 1: 1->15)
+    const auto dst1Bytes=d.copyPattern(1);
+    check(d.transferPattern(15,1,esx::PatternTransferMode::Swap,true),"Swapping two patterns must succeed");
+    check(d.copyPattern(1)==src0Bytes && d.copyPattern(15)==dst1Bytes,"Swap must exchange full 4280-byte contents");
+    const auto swapped1=d.patternSongReferences(1),swapped15=d.patternSongReferences(15);
+    check(swapped1.size()==1 && swapped1[0].positions==std::vector<int>({0,2}) && swapped15.size()==1 && swapped15[0].positions==std::vector<int>({1}),"Swap must exchange song references without double-remapping");
+    d.markSaved();
+    const auto savedSwap=d.serialize();
+    auto reopened=esx::Document::parse(savedSwap);
+    check(reopened.patterns()[1].name=="SRC01" && reopened.patterns()[1].bars==2 && reopened.patternSongReferences(1)[0].positions==std::vector<int>({0,2}),"Swapped patterns and songs must survive reopen");
+    check(d.undo() && d.isModified() && d.redo() && !d.isModified(),"Undo/redo across swap save point must track dirty state");
+
+    // Part clipboard, swap and reset
+    const auto drumClip=d.copyPatternPart(1,0);
+    const auto kbdClip=d.copyPatternPart(1,9);
+    const auto stretchClip=d.copyPatternPart(1,11);
+    const auto sliceClip=d.copyPatternPart(1,13);
+    check(d.pastePatternPart(1,4,drumClip) && d.patterns()[1].assignments[4]==0,"Drum part must paste to another Drum slot");
+    check(d.copyPatternPart(1,4)==drumClip,"Pasted Drum part must match source parameters and sequence");
+    check(d.pastePatternPart(1,10,kbdClip) && d.copyPatternPart(1,10)==kbdClip,"Keyboard part must paste to Keyboard 2");
+    check(d.pastePatternPart(1,12,stretchClip) && d.copyPatternPart(1,12)==stretchClip,"Stretch part must paste to Stretch 2");
+    check(d.pastePatternPart(2,13,sliceClip) && d.copyPatternPart(2,13)==sliceClip,"Slice part must paste across patterns");
+    const auto beforeBadPart=d.serialize();
+    reject([&]{d.pastePatternPart(1,9,drumClip);},"Cross-family Drum->Keyboard paste accepted");
+    reject([&]{d.pastePatternPart(1,13,stretchClip);},"Cross-family Stretch->Slice paste accepted");
+    reject([&]{d.pastePatternPart(1,0,kbdClip);},"Cross-family Keyboard->Drum paste accepted");
+    reject([&]{d.swapPatternParts(1,0,9);},"Cross-family part swap accepted");
+    reject([&]{d.swapPatternParts(1,11,13);},"Stretch/Slice part swap accepted");
+    check(d.serialize()==beforeBadPart,"Rejected part operations must be atomic");
+    check(!d.swapPatternParts(1,0,0),"Self part swap must be a no-op");
+    d.setPatternSample(1,2,2);
+    const auto beforeDrum0=d.copyPatternPart(1,0),beforeDrum2=d.copyPatternPart(1,2);
+    check(d.swapPatternParts(1,0,2) && d.copyPatternPart(1,0)==beforeDrum2 && d.copyPatternPart(1,2)==beforeDrum0,"Swapping two Drum parts must exchange sample and sequence");
+    check(d.resetPatternPart(1,0) && d.patterns()[1].assignments[0]==65535,"Resetting a part must set sample Off and default bytes");
+    check(d.undo() && d.copyPatternPart(1,0)==beforeDrum2,"Undo part reset must restore swapped part");
+    check(d.undo() && d.copyPatternPart(1,0)==beforeDrum0 && d.copyPatternPart(1,2)==beforeDrum2,"Undo part swap must restore both parts");
 }
-int main() {try {metadataTests();assignmentTests();mixedTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+}
+int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
