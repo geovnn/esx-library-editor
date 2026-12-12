@@ -239,11 +239,21 @@ int patternStereoMaster(const Pattern& pattern,int part) {
     return master>=0 && pattern.assignments[master]>=256 && pattern.assignments[master]<384?master:-1;
 }
 bool Document::commitPatternHeader(std::size_t index,int field,const std::vector<std::uint8_t>& value) {
+    std::vector<std::pair<std::size_t,std::uint8_t>> fields;fields.reserve(value.size());
+    for(std::size_t i=0;i<value.size();++i) fields.push_back({std::size_t(field)+i,value[i]});
+    return commitPatternBytes(index,fields);
+}
+// Records the bytes (offsets relative to the pattern) that differ from their
+// current value as one undo step.
+bool Document::commitPatternBytes(std::size_t index,const std::vector<std::pair<std::size_t,std::uint8_t>>& fields) {
     if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
-    const auto offset=0x200+index*4280+field;HistoryEntry entry;
-    for(std::size_t i=0;i<value.size();++i) {
-        const auto it=patternOverrides_.find(offset+i);const auto before=it==patternOverrides_.end()?bytes_.at(offset+i):it->second;
-        if(before!=value[i]) entry.patternBytes.push_back({offset+i,before,value[i]});
+    const auto base=0x200+index*4280;HistoryEntry entry;std::set<std::size_t> seen;
+    for(const auto& [field,value]:fields) {
+        if(field>=4280) throw std::runtime_error("Offset del pattern non valido.");
+        const auto offset=base+field;
+        if(!seen.insert(offset).second) throw std::runtime_error("Byte del pattern modificato due volte nella stessa operazione.");
+        const auto it=patternOverrides_.find(offset);const auto before=it==patternOverrides_.end()?bytes_.at(offset):it->second;
+        if(before!=value) entry.patternBytes.push_back({offset,before,value});
     }
     if(entry.patternBytes.empty()) return false;
     history_.resize(historyPosition_);history_.push_back(std::move(entry));++historyPosition_;
@@ -373,9 +383,26 @@ std::string patternStepRowName(int row) {
     if(row<0 || row>15) throw std::runtime_error("Riga step non valida.");
     return patternStatusPartName(row);
 }
-bool patternStepRowEditable(int row) {
+bool patternRowHasNotes(int row) {
     if(row<0 || row>=patternStepRows) throw std::runtime_error("Riga step non valida.");
-    return row!=9 && row!=10;
+    return row==9 || row==10;
+}
+bool patternRowHasGates(int row) {return patternRowHasNotes(row) || row==14;}
+double patternGateSteps(int gate) {
+    if(gate<0 || gate>255) throw std::runtime_error("Gate non valido.");
+    if(gate<128) return (gate+1)*0.25;
+    if(gate<192) return 32+(gate-127)*0.5;
+    return 64+(gate-191);
+}
+std::string patternGateLabel(int gate) {
+    const int hundredths=int(std::lround(patternGateSteps(gate)*100));
+    const auto cents=std::to_string(hundredths%100);
+    return std::to_string(hundredths/100)+","+(cents.size()<2?"0":"")+cents;
+}
+std::string patternNoteName(int note) {
+    if(note<0 || note>127) throw std::runtime_error("Nota non valida.");
+    static const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+    return names[note%12]+std::to_string(note/12-1);
 }
 // Offset inside the pattern of the 16-byte step bitmap (or, for Keyboard rows,
 // of the 128 per-step note bytes).
@@ -386,10 +413,15 @@ static std::size_t patternStepOffset(int row) {
     if(row<14) return 878+std::size_t(row-11)*32+16;
     return row==14?974+12:1130+2;
 }
+// Offset of the 128 gate bytes (TABLE7 146..273, TABLE9 28..155).
+static std::size_t patternGateOffset(int row) {
+    if(!patternRowHasGates(row)) throw std::runtime_error(patternStepRowName(row)+" non ha gate.");
+    return row==14?974+28:330+std::size_t(row-9)*274+146;
+}
 PatternSteps Document::patternSteps(std::size_t index,int row) const {
     if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
     const auto base=0x200+index*4280+patternStepOffset(row);PatternSteps steps;
-    if(!patternStepRowEditable(row)) {
+    if(patternRowHasNotes(row)) {
         for(int s=0;s<patternStepCount;++s) steps[s]=!(effectiveRawByte(base+s)&0x80);
         return steps;
     }
@@ -398,7 +430,12 @@ PatternSteps Document::patternSteps(std::size_t index,int row) const {
 }
 bool Document::setPatternSteps(std::size_t index,int row,const PatternSteps& steps) {
     if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
-    if(!patternStepRowEditable(row)) throw std::runtime_error("Gli step delle parti Keyboard contengono note: non sono modificabili dalla griglia.");
+    if(patternRowHasNotes(row)) {
+        // Only the on/off bit changes: off steps keep their pitch.
+        std::vector<PatternStepEdit> edits;
+        for(int s=0;s<patternStepCount;++s) edits.push_back({s,steps[s],{},{}});
+        return editPatternSteps(index,row,edits);
+    }
     std::vector<std::uint8_t> bytes(16,0);
     for(int s=0;s<patternStepCount;++s) if(steps[s]) bytes[s/8]|=std::uint8_t(1u<<(s%8));
     return commitPatternHeader(index,int(patternStepOffset(row)),bytes);
@@ -406,9 +443,44 @@ bool Document::setPatternSteps(std::size_t index,int row,const PatternSteps& ste
 bool Document::setPatternStep(std::size_t index,int row,int step,bool on) {
     if(step<0 || step>=patternStepCount) throw std::runtime_error("Step non valido.");
     auto steps=patternSteps(index,row);
-    if(!patternStepRowEditable(row)) throw std::runtime_error("Gli step delle parti Keyboard contengono note: non sono modificabili dalla griglia.");
     if(steps[step]==on) return false;
     steps[step]=on;return setPatternSteps(index,row,steps);
+}
+PatternStep Document::patternStep(std::size_t index,int row,int step) const {
+    if(step<0 || step>=patternStepCount) throw std::runtime_error("Step non valido.");
+    PatternStep result;result.on=patternSteps(index,row)[step];
+    const auto base=0x200+index*4280;
+    if(patternRowHasNotes(row)) result.note=effectiveRawByte(base+patternStepOffset(row)+step)&0x7f;
+    if(patternRowHasGates(row)) result.gate=effectiveRawByte(base+patternGateOffset(row)+step);
+    return result;
+}
+bool Document::editPatternSteps(std::size_t index,int row,const std::vector<PatternStepEdit>& edits) {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    const bool notes=patternRowHasNotes(row),gates=patternRowHasGates(row);
+    const auto name=patternStepRowName(row);const auto base=0x200+index*4280;
+    // Bitmap rows: work on the 16 bytes, then write them once.
+    std::vector<std::uint8_t> bitmap;
+    if(!notes) for(int b=0;b<16;++b) bitmap.push_back(effectiveRawByte(base+patternStepOffset(row)+b));
+    std::map<std::size_t,std::uint8_t> fields;std::set<int> steps;
+    for(const auto& edit:edits) {
+        if(edit.step<0 || edit.step>=patternStepCount) throw std::runtime_error("Step non valido.");
+        if(!steps.insert(edit.step).second) throw std::runtime_error("Step modificato due volte nella stessa operazione.");
+        if(edit.note && !notes) throw std::runtime_error(name+" non ha note.");
+        if(edit.gate && !gates) throw std::runtime_error(name+" non ha gate.");
+        if(edit.note && (*edit.note<0 || *edit.note>127)) throw std::runtime_error("La nota deve essere fra C-1 e G9 (0–127).");
+        if(edit.gate && (*edit.gate<0 || *edit.gate>255)) throw std::runtime_error("Gate non valido.");
+        if(notes) {
+            const auto field=patternStepOffset(row)+std::size_t(edit.step);const auto current=effectiveRawByte(base+field);
+            const bool on=edit.on.value_or(!(current&0x80));const int note=edit.note.value_or(current&0x7f);
+            fields[field]=std::uint8_t((on?0:0x80)|note);
+        } else if(edit.on) {
+            auto& byte=bitmap[std::size_t(edit.step/8)];const auto bit=std::uint8_t(1u<<(edit.step%8));
+            byte=*edit.on?std::uint8_t(byte|bit):std::uint8_t(byte&~bit);
+        }
+        if(edit.gate) fields[patternGateOffset(row)+std::size_t(edit.step)]=std::uint8_t(*edit.gate);
+    }
+    if(!notes) for(int b=0;b<16;++b) fields[patternStepOffset(row)+std::size_t(b)]=bitmap[std::size_t(b)];
+    return commitPatternBytes(index,{fields.begin(),fields.end()});
 }
 bool Document::undo() {
     if(!canUndo()) return false;

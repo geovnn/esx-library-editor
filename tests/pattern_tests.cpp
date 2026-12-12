@@ -312,7 +312,7 @@ void stepTests() {
     check(d.patternSteps(12,15).count()==64 && d.patternSteps(12,15)[0] && !d.patternSteps(12,15)[1],"Accent step offset");
     check(d.patternSteps(12,10).count()==2 && d.patternSteps(12,10)[0] && d.patternSteps(12,10)[16] && d.patternSteps(12,9).none(),"Keyboard rows report steps holding a note");
     check(esx::patternStepRowName(15)=="Accent" && esx::patternStepRowName(14)=="Audio In" && esx::patternStepRowName(9)=="Keyboard 1","Step row names");
-    check(!esx::patternStepRowEditable(9) && !esx::patternStepRowEditable(10) && esx::patternStepRowEditable(15),"Keyboard rows are read-only in the grid");
+    check(esx::patternRowHasNotes(9) && esx::patternRowHasNotes(10) && !esx::patternRowHasNotes(14) && esx::patternRowHasGates(14) && !esx::patternRowHasGates(15) && !esx::patternRowHasGates(0),"Rows with notes and gates");
     // A single step toggles exactly one bit, as one undo step.
     struct Case {int row,step;bool on;std::size_t offset;std::uint8_t expected;};
     for(const auto& c:std::vector<Case>{{0,1,true,24+18,0x13},{0,0,false,24+18,0x10},{8,127,false,24+8*34+18+15,0x00},{11,0,true,878+16,0x01},
@@ -335,9 +335,7 @@ void stepTests() {
     // Masked steps (past Length or Last step) stay editable and untouched by parameter changes.
     e=d;e.setPatternParameter(12,esx::PatternParameter::Length,2);e.setPatternParameter(12,esx::PatternParameter::LastStep,12);
     check(e.patternSteps(12,0)==d.patternSteps(12,0),"Length and Last step keep step data");
-    // Keyboard rows and invalid inputs are refused atomically.
-    reject([&]{e.setPatternStep(12,9,0,true);},"Keyboard step edit accepted");
-    reject([&]{e.setPatternSteps(12,10,{});},"Keyboard row edit accepted");
+    // Invalid inputs are refused atomically.
     reject([&]{e.setPatternStep(12,0,128,true);},"Step 129 accepted");
     reject([&]{e.setPatternStep(12,0,-1,true);},"Negative step accepted");
     reject([&]{e.setPatternStep(12,16,0,true);},"Row 16 accepted");
@@ -351,5 +349,66 @@ void stepTests() {
     e.setPatternPartFlag(30,esx::PatternPartFlag::Accent,1,true);
     check(e.undo() && e.undo() && e.undo() && e.undo() && e.serialize()==raw,"Mixed step history unwinds exactly");
 }
+void noteTests() {
+    auto raw=fixture();const auto h=0x200+40*4280;const auto k1=h+330,k2=h+604,ai=h+974;
+    // Pattern 40: Keyboard 1 off steps keeping C4 (0xbc), E2 on step 1 and A3 kept on off step 2;
+    // Keyboard 2 all off at A0; Audio In step 1 on. Gates 0.75 by default, a few long ones.
+    for(int s=0;s<128;++s) {raw[k1+18+s]=0xbc;raw[k2+18+s]=0x95;raw[k1+146+s]=raw[k2+146+s]=raw[ai+28+s]=0x02;}
+    raw[k1+18]=40;raw[k1+18+1]=0x80|57;raw[k1+146]=0x03;raw[k1+146+5]=0xff;raw[ai+12]=0x01;raw[ai+28]=0x80;
+    raw[k1+17]=0x02;raw[k2]=0x81;raw[ai+11]=0x01;raw[h+1130]=0x77; // neighbours: motion status, sample MSB, accent level
+    auto d=esx::Document::parse(raw);
+    check(esx::patternGateSteps(0)==0.25 && esx::patternGateSteps(3)==1.0 && esx::patternGateSteps(127)==32 && esx::patternGateSteps(128)==32.5
+          && esx::patternGateSteps(191)==64 && esx::patternGateSteps(192)==65 && esx::patternGateSteps(255)==128,"Gate table *T7-1");
+    check(esx::patternGateLabel(2)=="0,75" && esx::patternGateLabel(3)=="1,00" && esx::patternGateLabel(128)=="32,50" && esx::patternGateLabel(255)=="128,00","Gate labels");
+    check(esx::patternNoteName(0)=="C-1" && esx::patternNoteName(60)=="C4" && esx::patternNoteName(61)=="C#4" && esx::patternNoteName(127)=="G9","Note names");
+    reject([]{esx::patternGateSteps(256);},"Gate 256 accepted");reject([]{esx::patternNoteName(128);},"Note 128 accepted");
+    auto st=d.patternStep(40,9,0);check(st.on && st.note==40 && st.gate==3,"Keyboard step on with note and gate");
+    st=d.patternStep(40,9,1);check(!st.on && st.note==57 && st.gate==2,"Off Keyboard step keeps its pitch");
+    st=d.patternStep(40,14,0);check(st.on && st.note==-1 && st.gate==0x80,"Audio In step has a gate but no note");
+    st=d.patternStep(40,0,0);check(st.note==-1 && st.gate==-1,"Drum step has neither note nor gate");
+    // Switching a Keyboard step on or off flips only the MSB and restores the kept pitch.
+    struct Byte {std::size_t offset;std::uint8_t value;};
+    auto expect=[&](const std::vector<Byte>& bytes){auto x=raw;for(const auto& b:bytes) x[b.offset]=b.value;return x;};
+    auto e=d;check(e.setPatternStep(40,9,1,true) && e.patternStep(40,9,1).note==57,"Keyboard step switched on");
+    check(e.serialize()==expect({{k1+18+1,57}}),"Switching on clears only the MSB");
+    check(e.setPatternStep(40,9,0,false) && e.serialize()==expect({{k1+18+1,57},{k1+18,0x80|40}}),"Switching off sets only the MSB");
+    check(e.undo() && e.undo() && e.serialize()==raw && !e.isModified(),"Keyboard step undo");
+    // Whole-row writes keep every pitch.
+    e=d;esx::PatternSteps all;all.set();check(e.setPatternSteps(40,10,all),"Keyboard row switched on");
+    for(int s=0;s<128;++s) check(e.patternStep(40,10,s).on && e.patternStep(40,10,s).note==0x15,"Row write keeps pitches");
+    check(e.setPatternSteps(40,10,{}) && e.serialize()==raw && e.undo() && e.undo() && !e.canUndo(),"Row clear restores the original bytes");
+    // Note and gate edits, one undo step each, only their bytes.
+    e=d;check(e.editPatternSteps(40,9,{{2,true,64,7}}),"Note, gate and state in one edit");
+    check(e.serialize()==expect({{k1+18+2,64},{k1+146+2,7}}),"Edit writes the note and gate bytes only");
+    check(e.editPatternSteps(40,9,{{1,{},62,{}}}) && !e.patternStep(40,9,1).on && e.patternStep(40,9,1).note==62,"Note change on an off step keeps it off");
+    check(e.editPatternSteps(40,9,{{0,{},{},255}}) && e.patternStep(40,9,0).gate==255 && e.patternStep(40,9,0).note==40,"Gate change keeps the note");
+    check(!e.editPatternSteps(40,9,{{0,true,40,255}}),"Unchanged edit is a no-op");
+    check(e.undo() && e.undo() && e.undo() && e.serialize()==raw,"Note edits undo one at a time");
+    // Several steps in one edit (e.g. repeat a bar with notes and gates, transposition).
+    e=d;std::vector<esx::PatternStepEdit> bar;for(int s=0;s<16;++s) bar.push_back({16+s,s==0,40+s,s});
+    check(e.editPatternSteps(40,9,bar) && e.patternStep(40,9,16).on && e.patternStep(40,9,31).note==55 && e.patternStep(40,9,31).gate==15,"Multi-step edit");
+    check(e.undo() && e.serialize()==raw && e.redo() && e.patternStep(40,9,20).note==44,"Multi-step edit is one undo step");
+    // Audio In: gate edits and step state touch their own bytes; the bitmap neighbour is kept.
+    e=d;check(e.editPatternSteps(40,14,{{1,true,{},9},{0,{},{},0}}),"Audio In state and gates");
+    check(e.serialize()==expect({{ai+12,0x03},{ai+28+1,9},{ai+28,0}}),"Audio In edit writes the bitmap and gate bytes only");
+    check(e.patternSteps(40,14)[0] && e.patternSteps(40,14)[1],"Audio In steps");
+    check(esx::Document::parse(e.serialize()).patternStep(40,14,1).gate==9,"Gate survives serialization");
+    // Drum and Accent rows accept state edits only.
+    e=d;check(e.editPatternSteps(40,15,{{3,true,{},{}}}) && e.patternSteps(40,15)[3],"Accent state edit");
+    reject([&]{e.editPatternSteps(40,0,{{0,{},60,{}}});},"Note on a Drum row accepted");
+    reject([&]{e.editPatternSteps(40,14,{{0,{},60,{}}});},"Note on Audio In accepted");
+    reject([&]{e.editPatternSteps(40,15,{{0,{},{},3}});},"Gate on Accent accepted");
+    reject([&]{e.editPatternSteps(40,9,{{0,{},128,{}}});},"Note 128 accepted");
+    reject([&]{e.editPatternSteps(40,9,{{0,{},-1,{}}});},"Negative note accepted");
+    reject([&]{e.editPatternSteps(40,9,{{0,{},{},256}});},"Gate 256 accepted");
+    reject([&]{e.editPatternSteps(40,9,{{128,true,{},{}}});},"Step 129 accepted");
+    reject([&]{e.editPatternSteps(40,9,{{4,true,{},{}},{4,false,{},{}}});},"Same step twice accepted");
+    reject([&]{e.editPatternSteps(256,9,{{0,true,{},{}}});},"Invalid pattern accepted");
+    reject([&]{e.patternStep(40,9,128);},"Step 129 read accepted");
+    check(e.undo() && e.serialize()==raw && !e.canUndo(),"Refused note edits are atomic");
+    // Notes travel with the Keyboard part clipboard.
+    e=d;e.editPatternSteps(40,9,{{5,true,72,{}}});e.pastePatternPart(41,10,e.copyPatternPart(40,9));
+    check(e.patternStep(41,10,5).on && e.patternStep(41,10,5).note==72 && e.patternStep(41,10,5).gate==255,"Pasted Keyboard part carries notes and gates");
 }
-int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+}
+int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

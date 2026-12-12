@@ -7,6 +7,7 @@
 #include <wx/srchctrl.h>
 #include <wx/splitter.h>
 #include <wx/dcbuffer.h>
+#include <wx/wrapsizer.h>
 #include <array>
 #include <memory>
 #include <functional>
@@ -30,6 +31,9 @@ class PatternPanel final : public wxPanel {
     wxStaticText* soloNote_{};
     wxScrolledWindow* sequencer_{};
     StepGrid* steps_{};
+    // Note editor for the focused sequencer step: note (Keyboard) and gate
+    // (Keyboard, Audio In), beside the Sequencer title.
+    wxStaticText* stepInfo_{};wxChoice *stepNote_{},*stepGate_{};
     // One sequencer row per sample part: name, warning mark (only when the
     // assignment needs attention), sample chooser, listen and show buttons.
     struct PartRow {
@@ -113,8 +117,48 @@ class PatternPanel final : public wxPanel {
             if(doc_->setPatternSteps(static_cast<std::size_t>(*selected_),row,next)) {
                 if(changed_) changed_();notifyActivity(message+" Salva una copia ESX per conservare la modifica.");
             }
-            return true;
+            updateStepEditor();return true;
         }catch(const std::exception& e){report(e.what());steps_->Refresh();return false;}
+    }
+    bool changeNotes(int row,const std::vector<esx::PatternStepEdit>& edits,const std::string& message) {
+        if(!doc_ || !selected_ || !commit()) return false;
+        try {
+            if(doc_->editPatternSteps(static_cast<std::size_t>(*selected_),row,edits)) {
+                if(changed_) changed_();notifyActivity(message+" Salva una copia ESX per conservare la modifica.");
+            }
+            steps_->Refresh();updateStepEditor();return true;
+        }catch(const std::exception& e){report(e.what());steps_->Refresh();updateStepEditor();return false;}
+    }
+    void updateStepEditor() {
+        if(!stepInfo_) return;
+        const bool valid=doc_ && selected_.has_value();const int row=steps_->focusRow(),index=steps_->focusedStepIndex();
+        const bool notes=valid && esx::patternRowHasNotes(row),gates=valid && esx::patternRowHasGates(row),editable=gates && steps_->focusedStepEditable();
+        wxString info;
+        if(!valid) info=wxString::FromUTF8("Nessun pattern selezionato");
+        else if(!gates) info=wxString::FromUTF8("Nota e gate: scegli uno step Keyboard o Audio In");
+        else {
+            const auto step=doc_->patternStep(static_cast<std::size_t>(*selected_),row,index);
+            info=wxString::Format(wxS("%s · battuta %d · step %d%s"),text(esx::patternStepRowName(row)),index/esx::patternStepsPerPage+1,index%esx::patternStepsPerPage+1,
+                !editable?wxString::FromUTF8(" (mascherato)"):step.on?wxString():wxString::FromUTF8(" (spento)"));
+            if(stepNote_->GetSelection()!=(notes?step.note:wxNOT_FOUND)) stepNote_->SetSelection(notes?step.note:wxNOT_FOUND);
+            if(stepGate_->GetSelection()!=step.gate) stepGate_->SetSelection(step.gate);
+        }
+        if(!gates) {stepNote_->SetSelection(wxNOT_FOUND);stepGate_->SetSelection(wxNOT_FOUND);}
+        if(stepInfo_->GetLabel()!=info) {stepInfo_->SetLabel(info);stepInfo_->GetParent()->Layout();}
+        stepNote_->Enable(notes && editable);stepGate_->Enable(editable);
+    }
+    void chooseStepNote() {
+        if(!doc_ || !selected_ || stepNote_->GetSelection()==wxNOT_FOUND) return;
+        const int row=steps_->focusRow(),index=steps_->focusedStepIndex(),note=stepNote_->GetSelection();
+        if(!esx::patternRowHasNotes(row) || !steps_->focusedStepEditable()) {updateStepEditor();return;}
+        // Choosing a note places it: the step is switched on.
+        changeNotes(row,{{index,true,note,{}}},esx::patternStepRowName(row)+": step "+std::to_string(index+1)+", nota "+esx::patternNoteName(note)+".");
+    }
+    void chooseStepGate() {
+        if(!doc_ || !selected_ || stepGate_->GetSelection()==wxNOT_FOUND) return;
+        const int row=steps_->focusRow(),index=steps_->focusedStepIndex(),gate=stepGate_->GetSelection();
+        if(!esx::patternRowHasGates(row) || !steps_->focusedStepEditable()) {updateStepEditor();return;}
+        changeNotes(row,{{index,{},{},gate}},esx::patternStepRowName(row)+": step "+std::to_string(index+1)+", gate "+esx::patternGateLabel(gate)+".");
     }
     bool changeStatus(int row,esx::PatternPartFlag flag,bool on) {
         if(!doc_ || !selected_ || row<0 || row>=esx::patternStatusParts) return false;
@@ -374,7 +418,28 @@ public:
         list_=new wxDataViewListCtrl(split,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_ROW_LINES|wxBORDER_THEME);list_->SetName("Elenco pattern");list_->SetMinSize(wxSize(0,0));
         for(const auto& c:std::vector<std::pair<wxString,int>>{{"Slot",65},{"Nome",170},{"BPM",75},{"Battute",65}}) list_->AppendTextColumn(c.first,wxDATAVIEW_CELL_INERT,c.second);
         auto* stepPane=new wxPanel(split);auto* stepSizer=new wxBoxSizer(wxVERTICAL);
-        auto* stepTitle=label(stepPane,"Sequencer");stepTitle->SetFont(stepTitle->GetFont().Bold());stepSizer->Add(stepTitle,0,wxTOP|wxBOTTOM,6);
+        // Title line with the note editor; it wraps under the title in narrow windows.
+        auto* titleLine=new wxWrapSizer(wxHORIZONTAL);
+        auto* stepTitle=label(stepPane,"Sequencer");stepTitle->SetFont(stepTitle->GetFont().Bold());titleLine->Add(stepTitle,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(16));
+        {
+            auto* editor=new wxBoxSizer(wxHORIZONTAL);
+            stepInfo_=new wxStaticText(stepPane,wxID_ANY,"");stepInfo_->SetName("Step selezionato");stepInfo_->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+            wxArrayString notes,gates;for(int n=0;n<128;++n) notes.Add(wxString::Format(wxS("%s (%d)"),text(esx::patternNoteName(n)),n));
+            for(int g=0;g<256;++g) gates.Add(text(esx::patternGateLabel(g)));
+            stepNote_=new wxChoice(stepPane,wxID_ANY,wxDefaultPosition,wxDefaultSize,notes);stepNote_->SetName("Nota dello step");
+            stepNote_->SetToolTip(wxString::FromUTF8("Nota dello step selezionato (C-1–G9). Sceglierla attiva lo step.\nNella griglia: Alt+↑/↓ semitono, Alt+Maiusc+↑/↓ ottava."));
+            stepGate_=new wxChoice(stepPane,wxID_ANY,wxDefaultPosition,wxDefaultSize,gates);stepGate_->SetName("Gate dello step");
+            stepGate_->SetToolTip(wxString::FromUTF8("Durata della nota in step: 1,00 = uno step, da 0,25 a 128. Se arriva alla nota successiva la ESX-1 suona legato.\nNella griglia: Alt+←/→ (con Maiusc a passi più ampi)."));
+            auto* noteLabel=label(stepPane,"Nota");auto* gateLabel=label(stepPane,"Gate");
+            for(wxWindow* w:{static_cast<wxWindow*>(stepInfo_),static_cast<wxWindow*>(stepNote_),static_cast<wxWindow*>(stepGate_),static_cast<wxWindow*>(noteLabel),static_cast<wxWindow*>(gateLabel)}) w->SetWindowVariant(wxWINDOW_VARIANT_SMALL);
+            editor->Add(noteLabel,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(4));editor->Add(stepNote_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(10));
+            editor->Add(gateLabel,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(4));editor->Add(stepGate_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(10));
+            editor->Add(stepInfo_,0,wxALIGN_CENTER_VERTICAL);
+            titleLine->Add(editor,0,wxALIGN_CENTER_VERTICAL);
+            stepNote_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){chooseStepNote();});
+            stepGate_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){chooseStepGate();});
+        }
+        stepSizer->Add(titleLine,0,wxEXPAND|wxTOP|wxBOTTOM,6);
         soloNote_=new wxStaticText(stepPane,wxID_ANY,"");soloNote_->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));soloNote_->Hide();stepSizer->Add(soloNote_,0,wxEXPAND|wxBOTTOM,4);
         // Part rows (native controls) and the step grid scroll together, row by row.
         sequencer_=new wxScrolledWindow(stepPane,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxHSCROLL);sequencer_->SetName("Sequencer del pattern");sequencer_->SetScrollRate(FromDIP(10),FromDIP(10));
@@ -386,6 +451,8 @@ public:
         steps_->onEdit([this](int row,const esx::PatternSteps& next,const std::string& message){return changeSteps(row,next,message);});
         steps_->onStatus([this](int row,esx::PatternPartFlag flag,bool on){return changeStatus(row,flag,on);});
         steps_->onRowClicked([this](int row){selectPart(row);});
+        steps_->onNotes([this](int row,const std::vector<esx::PatternStepEdit>& edits,const std::string& message){return changeNotes(row,edits,message);});
+        steps_->onCellChanged([this]{updateStepEditor();});
         split->SplitHorizontally(list_,stepPane,-FromDIP(590));
         // Once the splitter has its real height, give the sequencer the room for all
         // 16 rows; afterwards extra height goes to the pattern list (gravity 1).

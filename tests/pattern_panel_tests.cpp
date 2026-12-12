@@ -124,7 +124,32 @@ class TestApp final : public wxApp {
         diff=changedBytes(afterToggle,doc_->serialize());
         check(diff.size()==1 && doc_->serialize()[0x200+92+18]==(afterToggle[0x200+92+18]|0x3e),"Dragging Drum 3 over steps 2-6 must paint five steps in one byte");
         check(doc_->undo() && doc_->serialize()==afterToggle,"A painted drag must be a single undo step");panel_->refresh(doc_.get());
-        grid->toggleCell(9,0);check(doc_->serialize()==afterToggle,"Keyboard rows must stay read-only in the grid");
+        // Keyboard 1 of A.01: step 1 = A#1 (0x22) with gate 0x0c, step 2 off keeping C4 (0xbc), gate 0x02.
+        {const std::size_t k1=0x200+330,ai=0x200+974;
+         auto* note=find<wxChoice>("Nota dello step");auto* gate=find<wxChoice>("Gate dello step");auto* info=find<wxStaticText>("Step selezionato");
+         auto only=[&](std::size_t offset,std::uint8_t value){const auto now=doc_->serialize();const auto d=changedBytes(afterToggle,now);return d.size()==1 && d[0]==offset && now[offset]==value;};
+         grid->toggleCell(9,1);check(only(k1+18+1,0x3c),"Switching on a Keyboard step must clear only the MSB and restore the kept C4");
+         check(doc_->undo() && doc_->serialize()==afterToggle,"Keyboard step toggle must be undoable");panel_->refresh(doc_.get());
+         grid->focusCell(0,0);grid->paintCells(9,0,0);check(doc_->serialize()==afterToggle && grid->focusRow()==9 && grid->focusStep()==0,"A first click on an active Keyboard step must only select it");
+         grid->paintCells(9,0,0);check(only(k1+18,0xa2),"A second click on the selected Keyboard step must switch it off, keeping A#1");
+         doc_->undo();panel_->refresh(doc_.get());
+         grid->focusCell(9,0);
+         check(note->IsEnabled() && gate->IsEnabled() && note->GetSelection()==0x22 && gate->GetSelection()==0x0c && info->GetLabel().StartsWith("Keyboard 1"),"Note editor must show the focused Keyboard step");
+         choose(note,46);check(only(k1+18,46) && grid->focusRow()==9,"Choosing a note must change only that step's note byte");
+         doc_->undo();panel_->refresh(doc_.get());
+         choose(gate,3);check(only(k1+146,3),"Choosing a gate must change only that step's gate byte");
+         doc_->undo();panel_->refresh(doc_.get());
+         grid->focusCell(9,1);check(info->GetLabel().Contains("spento") && note->GetSelection()==60,"An off step must show its kept pitch");
+         choose(note,62);check(only(k1+18+1,62),"Choosing a note on an off step must switch it on");
+         grid->pressKey(WXK_UP,true);grid->pressKey(WXK_UP,true,true);check(doc_->serialize()[k1+18+1]==75 && note->GetSelection()==75,"Alt+Up must add a semitone and Alt+Shift+Up an octave");
+         grid->pressKey(WXK_RIGHT,true);check(doc_->serialize()[k1+146+1]==3 && gate->GetSelection()==3,"Alt+Right must lengthen the gate");
+         grid->pressKey(WXK_LEFT,true,true);check(doc_->serialize()[k1+146+1]==3,"A gate below 0,25 must be refused");
+         for(int i=0;i<4;++i) doc_->undo();panel_->refresh(doc_.get());check(doc_->serialize()==afterToggle,"Note editor edits must be single undo steps");
+         grid->focusCell(14,0);check(!note->IsEnabled() && gate->IsEnabled() && note->GetSelection()==wxNOT_FOUND,"Audio In must offer the gate only");
+         choose(gate,7);check(only(ai+28,7),"Audio In gate edit must change only its gate byte");
+         doc_->undo();panel_->refresh(doc_.get());
+         grid->focusCell(0,0);check(!note->IsEnabled() && !gate->IsEnabled(),"Drum steps have neither note nor gate");
+         grid->pressKey(WXK_UP,true);check(doc_->serialize()==afterToggle,"Alt+Up must do nothing on a Drum row");}
         grid->setPage(1);grid->toggleCell(0,15);check(grid->page()==1 && doc_->patternSteps(0,0)[31]!=esx::Document::parse(beforeSteps).patternSteps(0,0)[31],"Page 2 must edit steps 17-32");
         doc_->undo();panel_->refresh(doc_.get());
         check(grid->page()==1,"Refreshing the same pattern must keep the current page");
@@ -132,6 +157,8 @@ class TestApp final : public wxApp {
         const auto masked=doc_->serialize();
         grid->setPage(3);grid->toggleCell(0,0);grid->setPage(0);grid->toggleCell(0,13);
         check(doc_->serialize()==masked,"Steps past Length or Last step must not be editable");
+        grid->setPage(0);grid->focusCell(9,13);check(!find<wxChoice>("Nota dello step")->IsEnabled() && !find<wxChoice>("Gate dello step")->IsEnabled(),"Masked Keyboard steps must not be editable from the note editor");
+        grid->pressKey(WXK_UP,true);check(doc_->serialize()==masked,"Alt+Up must not edit a masked step");
         while(doc_->canUndo()) doc_->undo();doc_->markSaved();panel_->refresh(doc_.get());
         check(doc_->serialize()==original,"Step grid edits must undo to the original fixture");
         search_->SetValue("B.02");choose(bank_,2);part(0);choose(sample_,choice(1));

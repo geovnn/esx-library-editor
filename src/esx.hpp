@@ -83,9 +83,26 @@ constexpr int patternStepCount = 128;
 constexpr int patternStepsPerPage = 16;
 using PatternSteps = std::bitset<patternStepCount>;
 std::string patternStepRowName(int row);
-// Keyboard rows store one note per step (TABLE7, MSB set = no note): they are
-// shown as steps but edited by a note editor, so they are read-only here.
-bool patternStepRowEditable(int row);
+// Keyboard rows (9, 10) store one note byte per step instead of a bitmap
+// (TABLE7: MSB set = step off). Off steps keep their pitch in the low 7 bits,
+// so switching a step off and on again restores the same note, as on the
+// ESX-1. Keyboard rows and Audio In (14) also store one gate byte per step.
+bool patternRowHasNotes(int row);
+bool patternRowHasGates(int row);
+// Gate byte (0..255) as a length in steps, *T7-1: 0.25 to 32 in quarter steps,
+// then half steps to 64, then whole steps to 128. 1.0 = exactly one step.
+double patternGateSteps(int gate);
+std::string patternGateLabel(int gate); // "0,75", "1,00", "128,00"
+std::string patternNoteName(int note);  // 0..127 = C-1..G9, e.g. 60 = "C4"
+struct PatternStep { bool on = false; int note = -1; int gate = -1; };
+// One change to one step; unset fields are kept. note needs a Keyboard row,
+// gate a Keyboard or Audio In row.
+struct PatternStepEdit {
+    int step = 0;
+    std::optional<bool> on = {};
+    std::optional<int> note = {};
+    std::optional<int> gate = {};
+};
 enum class PatternParameter { Length, Beat, RollType, Swing, FxChain, LastStep, ArpScale, ArpCenterNote };
 // Valid range of the user-facing value of each parameter.
 std::pair<int,int> patternParameterRange(PatternParameter parameter);
@@ -177,6 +194,11 @@ public:
     // Replaces a whole row in one undo step; only changed bytes are recorded.
     bool setPatternSteps(std::size_t patternIndex, int row, const PatternSteps& steps);
     bool setPatternStep(std::size_t patternIndex, int row, int step, bool on);
+    // Step state with note (Keyboard rows) and gate (Keyboard, Audio In); -1
+    // when the row has no such data.
+    PatternStep patternStep(std::size_t patternIndex, int row, int step) const;
+    // Applies all edits as one undo step; only changed bytes are recorded.
+    bool editPatternSteps(std::size_t patternIndex, int row, const std::vector<PatternStepEdit>& edits);
     std::vector<SongReference> patternSongReferences(int patternIndex) const;
     bool isInitPattern(std::size_t patternIndex) const;
     PatternData copyPattern(std::size_t patternIndex) const;
@@ -258,6 +280,7 @@ private:
     struct PatternByteEdit {std::size_t offset;std::uint8_t before,after;};
     struct HistoryEntry { std::vector<Edit> samples; std::vector<AssignmentEdit> assignments;std::vector<PatternByteEdit> patternBytes={}; };
     bool commitPatternHeader(std::size_t index,int field,const std::vector<std::uint8_t>& value);
+    bool commitPatternBytes(std::size_t index,const std::vector<std::pair<std::size_t,std::uint8_t>>& fields);
     void applyPatternBytes(const std::vector<PatternByteEdit>& changes,bool forward);
     std::uint8_t effectiveRawByte(std::size_t offset) const;
     std::array<std::uint8_t, 4280> effectivePatternBytes(std::size_t index) const;
