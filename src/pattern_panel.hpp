@@ -34,6 +34,24 @@ class PatternPanel final : public wxPanel {
     // Note editor for the focused sequencer step: note (Keyboard) and gate
     // (Keyboard, Audio In), beside the Sequencer title.
     wxStaticText* stepInfo_{};wxChoice *stepNote_{},*stepGate_{};
+    // Sound parameters of the selected sequencer row (0..15), in the inspector.
+    // Sliders commit when released or after a pause, so that one drag is one
+    // undo step; choices and check boxes commit at once.
+    struct ParamControl {
+        esx::PartParameter parameter{};wxStaticText *caption{},*value{};wxSlider* slider{};wxChoice* choice{};wxCheckBox* check{};
+        std::vector<int> values; // choice item -> raw value
+    };
+    std::array<ParamControl,esx::partParameterCount> params_{};
+    std::vector<std::pair<wxStaticText*,std::vector<int>>> paramGroups_;
+    wxStaticText* partTitle_{};
+    wxScrolledWindow* inspector_{};
+    int paramRow_=0;
+    struct PendingParameter {int pattern,row;esx::PartParameter parameter;int value;};
+    std::optional<PendingParameter> pendingParameter_;
+    struct CallbackTimer final : wxTimer {std::function<void()> fire;void Notify() override {if(fire) fire();}};
+    CallbackTimer parameterTimer_;
+    // Preferred height of the sequencer pane; the pattern list takes the rest.
+    int sequencerHeight_=0;bool userSashDrag_=false;
     // One sequencer row per sample part: name, warning mark (only when the
     // assignment needs attention), sample chooser, listen and show buttons.
     struct PartRow {
@@ -159,6 +177,190 @@ class PatternPanel final : public wxPanel {
         const int row=steps_->focusRow(),index=steps_->focusedStepIndex(),gate=stepGate_->GetSelection();
         if(!esx::patternRowHasGates(row) || !steps_->focusedStepEditable()) {updateStepEditor();return;}
         changeNotes(row,{{index,{},{},gate}},esx::patternStepRowName(row)+": step "+std::to_string(index+1)+", gate "+esx::patternGateLabel(gate)+".");
+    }
+    static const char* parameterTitle(esx::PartParameter p) {
+        using P=esx::PartParameter;
+        switch(p) {
+            case P::Pitch: return "Pitch";case P::Glide: return "Glide";case P::StartPoint: return "Start point";case P::Level: return "Livello";
+            case P::Pan: return "Pan";case P::Reverse: return "Reverse";case P::Roll: return "Roll";case P::FilterType: return "Tipo";
+            case P::Cutoff: return "Cutoff";case P::Resonance: return "Risonanza";case P::EgIntensity: return "EG int.";case P::AmpEg: return "Amp EG";
+            case P::EgTime: return "EG time";case P::ModType: return "Forma";case P::ModDest: return "Destinazione";case P::ModSpeed: return "Velocità";
+            case P::ModDepth: return "Profondità";case P::BpmSync: return "Sincro BPM";case P::FxSend: return "Mandata FX";case P::FxSelect: return "Effetto";
+            case P::MotionStatus: return "Motion";
+        }
+        return "";
+    }
+    static const char* parameterTip(esx::PartParameter p) {
+        using P=esx::PartParameter;
+        switch(p) {
+            case P::Pitch: return "Intonazione del campione: 0 = originale.";
+            case P::Glide: return "Portamento fra le note della Keyboard (Off o 1–127).";
+            case P::StartPoint: return "Punto di partenza del campione.";
+            case P::Level: return "Volume della parte.";
+            case P::Pan: return "Posizione stereo: L, C (centro) o R.";
+            case P::Reverse: return "Riproduce il campione al contrario.";
+            case P::Roll: return "Ripete la parte a colpi rapidi (tipo di roll nei parametri del pattern).";
+            case P::FilterType: return "Tipo di filtro: passa basso, passa alto, passa banda o passa banda+.";
+            case P::Cutoff: return "Frequenza di taglio del filtro.";
+            case P::Resonance: return "Risonanza del filtro.";
+            case P::EgIntensity: return "Quanto l'inviluppo apre (positivo) o chiude (negativo) il filtro.";
+            case P::AmpEg: return "Gate: il suono dura quanto la nota. EG: il suono decade secondo EG time.";
+            case P::EgTime: return "Durata dell'inviluppo.";
+            case P::ModType: return "Forma dell'LFO di modulazione, o l'inviluppo (EG).";
+            case P::ModDest: return "Parametro modulato.";
+            case P::ModSpeed: return "Velocità della modulazione.";
+            case P::ModDepth: return "Profondità della modulazione: 0 = nessuna.";
+            case P::BpmSync: return "Sincronizza la velocità della modulazione al tempo del pattern.";
+            case P::FxSend: return "Invia la parte all'effetto scelto.";
+            case P::FxSelect: return "Effetto che riceve la parte.";
+            case P::MotionStatus: return "Riproduzione della motion sequence della parte: Off, Smooth (valori raccordati) o TrigHold (valore tenuto a ogni step).";
+        }
+        return "";
+    }
+    static wxString signedText(int value) {return value>0?wxString::Format(wxS("+%d"),value):value<0?wxString::FromUTF8("−")+wxString::Format(wxS("%d"),-value):wxString("0");}
+    static wxString parameterValueText(esx::PartParameter p,int value) {
+        using P=esx::PartParameter;
+        switch(p) {
+            case P::Pitch: case P::EgIntensity: case P::ModDepth: return signedText(value-64);
+            case P::Pan: return value==64?wxString("C"):value<64?wxString::Format(wxS("L%d"),64-value):wxString::Format(wxS("R%d"),value-64);
+            case P::Glide: return value==0?wxString("Off"):wxString::Format(wxS("%d"),value);
+            default: return wxString::Format(wxS("%d"),value);
+        }
+    }
+    static wxString parameterChoiceLabel(esx::PartParameter p,int value) {
+        using P=esx::PartParameter;
+        static const char* filters[]={"LPF (passa basso)","HPF (passa alto)","BPF (passa banda)","BPF+"};
+        static const char* shapes[]={"Dente di sega","Quadra","Triangolo","S&H","EG"};
+        static const char* targets[]={"Pitch","Cutoff","Amp","Pan"};
+        static const char* motion[]={"Off","Smooth","TrigHold"};
+        switch(p) {
+            case P::FilterType: return filters[value];
+            case P::AmpEg: return value?"EG":"Gate";
+            case P::ModType: return shapes[value];
+            case P::ModDest: return targets[value];
+            case P::FxSelect: return wxString::Format(wxS("FX%d"),value+1);
+            case P::MotionStatus: return motion[value];
+            default: return wxString::Format(wxS("%d"),value);
+        }
+    }
+    static bool sliderParameter(esx::PartParameter p) {
+        using P=esx::PartParameter;
+        return p==P::Pitch || p==P::Glide || p==P::StartPoint || p==P::Level || p==P::Pan || p==P::Cutoff || p==P::Resonance || p==P::EgIntensity || p==P::EgTime || p==P::ModSpeed || p==P::ModDepth;
+    }
+    static bool checkParameter(esx::PartParameter p) {
+        using P=esx::PartParameter;return p==P::Reverse || p==P::Roll || p==P::BpmSync || p==P::FxSend;
+    }
+    void updatePartParameters() {
+        if(!partTitle_) return;
+        const bool valid=doc_ && selected_.has_value();const int row=paramRow_;
+        const auto title=valid?wxString::FromUTF8("Parte · ")+text(esx::patternStepRowName(row)):wxString("Parte");
+        if(partTitle_->GetLabel()!=title) partTitle_->SetLabel(title);
+        bool layout=false;
+        for(auto& c:params_) {
+            const bool has=valid && esx::patternPartHasParameter(row,c.parameter);
+            wxWindow* control=c.slider?static_cast<wxWindow*>(c.slider):c.choice?static_cast<wxWindow*>(c.choice):static_cast<wxWindow*>(c.check);
+            if(control->IsShown()!=has) {c.caption->Show(has);control->Show(has);c.value->Show(has);layout=true;}
+            if(!has) continue;
+            const int value=doc_->patternPartParameter(static_cast<std::size_t>(*selected_),row,c.parameter);
+            if(c.slider) {
+                if(pendingParameter_ && pendingParameter_->row==row && pendingParameter_->parameter==c.parameter) continue; // being dragged
+                if(c.slider->GetValue()!=value) c.slider->SetValue(value);
+                c.value->SetLabel(parameterValueText(c.parameter,value));
+            } else if(c.check) {
+                c.check->SetValue(value!=0);
+            } else {
+                const auto range=esx::patternPartParameterRange(row,c.parameter);
+                std::vector<int> values;wxArrayString labels;
+                for(int v=range.first;v<=range.second;++v) if(esx::patternPartParameterValid(row,c.parameter,v)) {values.push_back(v);labels.Add(parameterChoiceLabel(c.parameter,v));}
+                if(std::find(values.begin(),values.end(),value)==values.end()) {values.push_back(value);labels.Add(wxString::Format(wxS("Valore esistente (%d)"),value));}
+                if(values!=c.values) {c.choice->Set(labels);c.values=values;}
+                c.choice->SetSelection(int(std::find(values.begin(),values.end(),value)-values.begin()));
+            }
+        }
+        for(auto& [heading,members]:paramGroups_) {
+            bool any=false;for(int i:members) any|=params_[std::size_t(i)].caption->IsShown();
+            if(heading->IsShown()!=any) {heading->Show(any);layout=true;}
+        }
+        if(layout && inspector_) {inspector_->Layout();inspector_->FitInside();}
+    }
+    // Writes one part parameter as one undo step.
+    bool writePartParameter(int pattern,int row,esx::PartParameter parameter,int value) {
+        if(!doc_ || pattern<0 || std::size_t(pattern)>=doc_->patterns().size()) return false;
+        try {
+            if(doc_->setPatternPartParameter(static_cast<std::size_t>(pattern),row,parameter,value)) {
+                const bool choice=!sliderParameter(parameter) && !checkParameter(parameter);
+                const auto shown=checkParameter(parameter)?wxString(value?"attivo":"disattivato"):choice?parameterChoiceLabel(parameter,value):parameterValueText(parameter,value);
+                const auto message=text(esx::patternStepRowName(row))+": "+wxString::FromUTF8(parameterTitle(parameter))+" "+shown+wxString::FromUTF8(". Salva una copia ESX per conservare la modifica.");
+                if(changed_) changed_();notifyActivity(message.utf8_string());
+            }
+            return true;
+        } catch(const std::exception& e) {report(e.what());updatePartParameters();return false;}
+    }
+    void flushPartParameter() {
+        parameterTimer_.Stop();
+        if(!pendingParameter_) return;
+        const auto pending=*pendingParameter_;pendingParameter_.reset();
+        writePartParameter(pending.pattern,pending.row,pending.parameter,pending.value);
+    }
+    void sliderMoved(std::size_t i) {
+        if(updating_ || !doc_ || !selected_) return;
+        auto& c=params_[i];const int value=c.slider->GetValue();c.value->SetLabel(parameterValueText(c.parameter,value));
+        if(pendingParameter_ && (pendingParameter_->pattern!=*selected_ || pendingParameter_->row!=paramRow_ || pendingParameter_->parameter!=c.parameter)) flushPartParameter();
+        pendingParameter_=PendingParameter{*selected_,paramRow_,c.parameter,value};
+        parameterTimer_.StartOnce(400);
+    }
+    void controlChanged(std::size_t i) {
+        if(updating_ || !doc_ || !selected_ || !commit()) return;
+        auto& c=params_[i];int value=0;
+        if(c.check) value=c.check->GetValue()?1:0;
+        else {const int item=c.choice->GetSelection();if(item<0 || std::size_t(item)>=c.values.size()) return;value=c.values[std::size_t(item)];}
+        if(c.choice && !esx::patternPartParameterValid(paramRow_,c.parameter,value)) {updatePartParameters();return;} // "Valore esistente" kept as is
+        writePartParameter(*selected_,paramRow_,c.parameter,value);
+    }
+    void buildPartParameters(wxWindow* inspector,wxSizer* right) {
+        using P=esx::PartParameter;
+        partTitle_=label(inspector,"Parte");partTitle_->SetFont(partTitle_->GetFont().Bold());partTitle_->SetName("Titolo parametri parte");
+        right->Add(partTitle_,0,wxBOTTOM,6);
+        const std::vector<std::pair<const char*,std::vector<P>>> groups{
+            {"Suono",{P::Level,P::Pan,P::Pitch,P::Glide,P::StartPoint,P::Reverse,P::Roll}},
+            {"Filtro",{P::FilterType,P::Cutoff,P::Resonance,P::EgIntensity}},
+            {"Inviluppo",{P::AmpEg,P::EgTime}},
+            {"Modulazione",{P::ModType,P::ModDest,P::ModSpeed,P::ModDepth,P::BpmSync}},
+            {"Effetto",{P::FxSend,P::FxSelect}},
+            {"Motion sequence",{P::MotionStatus}}};
+        for(const auto& [name,members]:groups) {
+            auto* heading=label(inspector,name);heading->SetWindowVariant(wxWINDOW_VARIANT_SMALL);heading->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+            right->Add(heading,0,wxTOP|wxBOTTOM,4);
+            auto* grid=new wxFlexGridSizer(3,4,6);grid->AddGrowableCol(1);
+            std::vector<int> indices;
+            for(const auto parameter:members) {
+                const auto i=static_cast<std::size_t>(parameter);auto& c=params_[i];c.parameter=parameter;indices.push_back(int(i));
+                const auto title=wxString::FromUTF8(parameterTitle(parameter)),tip=wxString::FromUTF8(parameterTip(parameter));
+                c.caption=label(inspector,title);c.caption->SetMinSize(wxSize(FromDIP(84),-1));c.caption->SetToolTip(tip);
+                c.value=label(inspector,"");c.value->SetMinSize(wxSize(FromDIP(34),-1));
+                wxWindow* control=nullptr;
+                if(sliderParameter(parameter)) {
+                    c.slider=new wxSlider(inspector,wxID_ANY,0,0,127);control=c.slider;
+                    c.slider->Bind(wxEVT_SLIDER,[this,i](wxCommandEvent&){sliderMoved(i);});
+                    for(auto type:{wxEVT_SCROLL_THUMBRELEASE,wxEVT_SCROLL_CHANGED}) c.slider->Bind(type,[this](wxScrollEvent& e){flushPartParameter();e.Skip();});
+                } else if(checkParameter(parameter)) {
+                    c.check=new wxCheckBox(inspector,wxID_ANY,"");control=c.check;
+                    c.check->Bind(wxEVT_CHECKBOX,[this,i](wxCommandEvent&){controlChanged(i);});
+                } else {
+                    c.choice=new wxChoice(inspector,wxID_ANY);c.choice->SetMinSize(wxSize(0,-1));control=c.choice;
+                    c.choice->Bind(wxEVT_CHOICE,[this,i](wxCommandEvent&){controlChanged(i);});
+                }
+                control->SetName("Parte "+title);control->SetToolTip(tip);
+                for(wxWindow* w:{static_cast<wxWindow*>(c.caption),control,static_cast<wxWindow*>(c.value)}) w->SetWindowVariant(wxWINDOW_VARIANT_SMALL);
+                grid->Add(c.caption,0,wxALIGN_CENTER_VERTICAL);grid->Add(control,1,(c.check?0:wxEXPAND)|wxALIGN_CENTER_VERTICAL);grid->Add(c.value,0,wxALIGN_CENTER_VERTICAL);
+            }
+            right->Add(grid,0,wxEXPAND|wxBOTTOM,4);paramGroups_.push_back({heading,indices});
+        }
+        parameterTimer_.fire=[this]{
+            // Keep waiting while the slider is still held.
+            if(wxGetMouseState().LeftIsDown()) {parameterTimer_.StartOnce(200);return;}
+            flushPartParameter();
+        };
     }
     bool changeStatus(int row,esx::PatternPartFlag flag,bool on) {
         if(!doc_ || !selected_ || row<0 || row>=esx::patternStatusParts) return false;
@@ -290,7 +492,9 @@ class PatternPanel final : public wxPanel {
     }
     // Selecting a part only moves the highlight: it targets the part clipboard and context menu.
     void selectPart(int part,bool focus=false) {
-        if(part<0 || part>=14) return;
+        if(part<0 || part>=esx::patternStepRows) return;
+        if(part!=paramRow_) {flushPartParameter();paramRow_=part;updatePartParameters();}
+        if(part>=14) return; // Audio In and Accent: parameters only, no sample part
         if(part!=part_) {part_=part;refreshRows();}
         if(focus) rows_[part].panel->SetFocus();
     }
@@ -327,7 +531,7 @@ class PatternPanel final : public wxPanel {
         if(valid) {
             const auto& p=doc_->patterns()[*selected_];slot_->SetLabel(text(p.slot()));name_->ChangeValue(text(p.name));tempo_->ChangeValue(bpm(p.tempo));
         } else {slot_->SetLabel("");name_->ChangeValue("Nessun pattern selezionato");tempo_->ChangeValue("");}
-        updateParameters();updateStatus();steps_->setPattern(doc_,valid?selected_:std::optional<int>{});updating_=false;updatePart();GetSizer()->Layout();
+        updateParameters();updateStatus();steps_->setPattern(doc_,valid?selected_:std::optional<int>{});updating_=false;updatePart();updatePartParameters();GetSizer()->Layout();
     }
     void filter() {
         updating_=true;list_->DeleteAllItems();visible_.clear();
@@ -395,6 +599,7 @@ class PatternPanel final : public wxPanel {
         for(int row=14;row<16;++row) {
             auto* box=new wxBoxSizer(wxHORIZONTAL);auto* name=new wxStaticText(partsBox_,wxID_ANY,text(esx::patternStepRowName(row)));name->SetWindowVariant(wxWINDOW_VARIANT_SMALL);
             box->Add(name,0,wxALIGN_CENTER_VERTICAL|wxLEFT,FromDIP(6));box->SetMinSize(wxSize(-1,height));
+            name->SetName("Riga "+text(esx::patternStepRowName(row)));name->Bind(wxEVT_LEFT_DOWN,[this,row](wxMouseEvent&){selectPart(row);});
             if(row==15) partsSizer->AddSpacer(steps_->accentGap());
             partsSizer->Add(box,0,wxEXPAND);
         }
@@ -454,14 +659,28 @@ public:
         steps_->onNotes([this](int row,const std::vector<esx::PatternStepEdit>& edits,const std::string& message){return changeNotes(row,edits,message);});
         steps_->onCellChanged([this]{updateStepEditor();});
         split->SplitHorizontally(list_,stepPane,-FromDIP(590));
-        // Once the splitter has its real height, give the sequencer the room for all
-        // 16 rows; afterwards extra height goes to the pattern list (gravity 1).
-        split->Bind(wxEVT_SIZE,[this,split,stepPane,seqSizer](wxSizeEvent& e){
-            e.Skip();if(sashPlaced_ || e.GetSize().y<FromDIP(200)) return;sashPlaced_=true;
-            CallAfter([split,stepPane,seqSizer,this]{
-                const int wanted=stepPane->GetSizer()->GetMinSize().y+seqSizer->GetMinSize().y+FromDIP(20);
-                split->SetSashPosition(std::max(split->GetMinimumPaneSize(),split->GetClientSize().y-wanted));
-            });
+        // The sequencer keeps a preferred height (all 16 rows at first, then whatever
+        // the user drags the sash to); the pattern list takes the remaining height,
+        // so shrinking and enlarging the window gives the sequencer its rows back.
+        auto sashFor=[this,split](int total){
+            const int keepList=std::min(FromDIP(100),total/3);
+            const int bottom=std::min(sequencerHeight_,total-keepList-split->GetSashSize());
+            return std::max(split->GetMinimumPaneSize(),total-bottom-split->GetSashSize());
+        };
+        split->Bind(wxEVT_SIZE,[this,split,stepPane,seqSizer,sashFor](wxSizeEvent& e){
+            e.Skip();if(sashPlaced_ || e.GetSize().y<FromDIP(200)) return;
+            sashPlaced_=true;sequencerHeight_=stepPane->GetSizer()->GetMinSize().y+seqSizer->GetMinSize().y+FromDIP(20);
+            CallAfter([split,sashFor]{split->SetSashPosition(sashFor(split->GetClientSize().y));});
+        });
+        // Window resizes: wxSplitterWindow asks for the new position here.
+        split->Bind(wxEVT_SPLITTER_SASH_POS_RESIZE,[this,sashFor](wxSplitterEvent& e){
+            if(sashPlaced_ && e.GetNewSize()>=FromDIP(200)) e.SetSashPosition(sashFor(e.GetNewSize()));
+        });
+        // Only a drag by the user changes the preferred height (resizes also send CHANGED).
+        split->Bind(wxEVT_SPLITTER_SASH_POS_CHANGING,[this](wxSplitterEvent& e){userSashDrag_=true;e.Skip();});
+        split->Bind(wxEVT_SPLITTER_SASH_POS_CHANGED,[this,split](wxSplitterEvent& e){
+            e.Skip();if(!userSashDrag_) return;userSashDrag_=false;
+            sequencerHeight_=split->GetClientSize().y-e.GetSashPosition()-split->GetSashSize();
         });
         left->Add(split,1,wxEXPAND);browser->SetSizer(left);browser->SetMinSize(wxSize(0,0));main->Add(browser,1,wxEXPAND|wxRIGHT,14);
         auto* inspector=new wxScrolledWindow(this,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL);inspector->SetMinSize(FromDIP(wxSize(290,0)));inspector->SetScrollRate(0,12);
@@ -489,13 +708,14 @@ public:
             parameters_[i]->Bind(wxEVT_CHOICE,[this,i](wxCommandEvent&){changeParameter(i);});
         }
         right->Add(grid,0,wxEXPAND|wxBOTTOM,14);
+        inspector_=inspector;buildPartParameters(inspector,right);
         inspector->SetSizer(right);main->Add(inspector,0,wxEXPAND);
         auto* outer=new wxBoxSizer(wxVERTICAL);outer->Add(main,1,wxEXPAND|wxALL,16);SetSizer(outer);
         browser->Bind(wxEVT_SIZE,[browser,filters](wxSizeEvent& e){const bool narrow=e.GetSize().x<browser->FromDIP(340);filters->SetOrientation(narrow?wxVERTICAL:wxHORIZONTAL);auto* item=filters->GetItem(std::size_t(0));item->SetFlag(narrow?wxEXPAND|wxBOTTOM:wxRIGHT);item->SetProportion(narrow?0:1);browser->Layout();e.Skip();});
         search_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_ && commit()) filter();});
         search_->Bind(wxEVT_SEARCH_CANCEL,[this](wxCommandEvent&){search_->SetValue("");});
         bank_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){if(commit()) filter();});
-        list_->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED,[this](wxDataViewEvent&){if(updating_) return;const int row=list_->GetSelectedRow();if(row<0 || row>=int(visible_.size())) return;const int target=visible_[row];if(commit()) {selected_=target;part_=0;filter();}});
+        list_->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED,[this](wxDataViewEvent&){if(updating_) return;const int row=list_->GetSelectedRow();if(row<0 || row>=int(visible_.size())) return;const int target=visible_[row];if(commit()) {selected_=target;part_=0;paramRow_=0;filter();}});
         list_->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED,[this](wxDataViewEvent&){name_->SetFocus();name_->SelectAll();});
         list_->Bind(wxEVT_DATAVIEW_ITEM_CONTEXT_MENU,[this](wxDataViewEvent& e){patternContextMenu(e);});
         name_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_) nameDirty_=true;});tempo_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_) tempoDirty_=true;});
@@ -766,6 +986,7 @@ public:
         } catch(const std::exception& e) {report(e.what());}
     }
     bool commit() {
+        if(!committing_) flushPartParameter();
         if(committing_ || updating_ || !doc_ || !selected_ || (!nameDirty_ && !tempoDirty_)) return true;
         const auto previous=doc_->patterns()[*selected_];committing_=true;
         try {

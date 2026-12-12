@@ -73,7 +73,18 @@ Per gli step: un clic attiva o disattiva uno step; trascinando lungo una riga si
 
 Le righe Keyboard mostrano il nome della nota in ogni step attivo (se la cella è abbastanza larga); Keyboard e Audio In mostrano sotto ogni step attivo una barra lunga quanto il gate, che prosegue sugli step successivi e anche dalla battuta precedente. Su queste righe il primo clic su uno step attivo lo seleziona e il secondo lo spegne; uno step spento conserva la sua nota, come sulla ESX-1 (byte della nota con il bit alto a 1), e riaccendendolo torna la stessa nota. Accanto al titolo «Sequencer», «Nota» e «Gate» modificano lo step selezionato: scegliere una nota accende lo step; il gate va da 0,25 a 128 step (1,00 = uno step; se arriva alla nota successiva la ESX-1 suona legato), con la scala a passi di 0,25, 0,5 e 1 della tabella *T7-1. Audio In ha solo il gate, le altre righe nessuno dei due. Da tastiera, sullo step selezionato: Alt+↑/↓ un semitono, Alt+Maiusc+↑/↓ un’ottava, Alt+←/→ il gate (con Maiusc a passi più ampi). Il tasto destro su una riga Keyboard traspone di un semitono o di un’ottava la battuta o tutta la parte, comprese le note conservate negli step spenti; la voce è disattivata se una nota uscirebbe da C-1–G9. Ogni modifica è un solo passo di Annulla. Formato secondo la TABLE7 (note ai byte 18–145, gate ai byte 146–273 della parte Keyboard) e la TABLE9 (gate Audio In ai byte 28–155).
 
-Il sequencer usa controlli compatti per mostrare tutte le 16 righe in una finestra normale; il divisore fra elenco dei pattern e sequencer si può trascinare. Nelle finestre piccole il sequencer scorre in verticale e in orizzontale.
+Nell’ispettore, sotto i parametri del pattern, la sezione «Parte» mostra i parametri di suono della riga selezionata nel sequencer (anche Audio In e Accent, che si selezionano con un clic sul nome o sugli step), raggruppati come sulla ESX-1:
+
+- Suono: livello, pan, pitch (Drum, Stretch, Slice) o glide (Keyboard), start point, reverse, roll;
+- Filtro: tipo (LPF, HPF, BPF, BPF+), cutoff, risonanza, EG int.;
+- Inviluppo: Amp EG (Gate o EG) ed EG time;
+- Modulazione: forma, destinazione, velocità, profondità, sincro BPM;
+- Effetto: mandata ed effetto scelto (FX1–FX3);
+- Motion sequence: Off, Smooth o TrigHold (Accent: Off o TrigHold).
+
+Ogni parte mostra solo i parametri che ha: Audio In non ha pitch, start point e reverse e modula solo Cutoff, Amp o Pan; Accent ha solo livello e motion. Pitch, EG int. e profondità sono mostrati da −63 a +63, il pan da L64 a R63 con C al centro. Un trascinamento del cursore è un solo passo di Annulla; menu e caselle scrivono subito. Sono scritti solo i bit del parametro: i bit riservati, che nei dati factory sono spesso diversi da zero, restano invariati. Formato secondo le tabelle TABLE6–TABLE10 della MIDI Implementation Korg. Il numero di slice per Drum e Keyboard non è ancora modificabile.
+
+Il sequencer usa controlli compatti per mostrare tutte le 16 righe in una finestra normale; il divisore fra elenco dei pattern e sequencer si può trascinare e il sequencer mantiene l’altezza scelta: quando la finestra si allarga di nuovo, lo spazio torna prima al sequencer. Nelle finestre piccole il sequencer scorre in verticale e in orizzontale.
 
 Su macOS il titolo mostra il nome e l’icona nativa del file: la freccia accanto al titolo apre il pannello AppKit con nome, tag Finder e posizione, come in TextEdit. Cmd+clic sul titolo apre il menu del percorso. «File → Rinomina libreria…» e «File → Sposta libreria…» danno accesso alle rispettive operazioni. Il nome deve mantenere l’estensione .esx; una destinazione esistente non viene sostituita da uno spostamento.
 
@@ -107,7 +118,7 @@ Sono inoltre disponibili **clipboard e gestione di pattern e parti** tramite il 
 - **Pattern**: copia/taglia/incolla dell’intero blocco da 4280 byte (parti, sequenze, effetti, motion sequence, titolo, BPM, lunghezza), ripristino Init, e dialoghi per **Copia pattern in…**, **Sposta pattern in…** e **Scambia pattern con…** con anteprima e aggiornamento opzionale dei riferimenti nelle Song attive.
 - **Parti**: copia/taglia/incolla tra parti della stessa famiglia (Drum, Keyboard, Stretch, Slice, anche fra pattern diversi), scambio tra parti compatibili nello stesso pattern e inizializzazione della singola parte.
 
-Restano da implementare la riproduzione del pattern e gli altri parametri delle parti.
+Restano da implementare la riproduzione del pattern, gli effetti e la motion sequence.
 
 Verifiche macOS: 656 controlli in otto suite, inclusi 116 sul motore Pattern (metadati, 2801 scelte BPM, assegnazioni, clipboard/trasferimenti pattern e parti, riferimenti Song); 50 verifiche con eventi wx sintetici sul pannello Pattern e 40 sulla forma d’onda in finestre native separate sulla fixture factory in sola lettura, più verifica binaria indipendente dello spostamento pattern con aggiornamento delle Song su `ESX-Factory-Data.esx` (cambiati soltanto origine, destinazione e le posizioni previste nella Song 1; originale invariato). Il test del pannello verifica le chiamate audio, non la qualità sonora; prove hardware rimandate e VM non ripetute. Il test nativo facoltativo si compila con `-DESX_BUILD_GUI_TESTS=ON` e richiede una sessione desktop e la fixture factory verificata.
 
@@ -125,7 +136,7 @@ Il file caricato viene aperto in lettura e mantenuto intatto. Una sola rinomina 
 
 L'importazione supporta WAV RIFF PCM classico a 16 bit. Float, PCM a 24/32 bit, WAV extensible, audio compresso, più di due canali e frequenze fuori da 8–96 kHz vengono rifiutati con un messaggio. I metadati WAV di loop/slice non sono trasferiti: viene importato il campione audio completo. Il controllo della capacità include anche intestazioni e padding dei blocchi, oltre alla memoria PCM.
 
-Non è ancora implementata la modifica degli altri parametri delle parti (filtro, modulazione, effetti, motion sequence). I WAV esportati contengono l'audio completo, senza gli effetti del pattern, il ritaglio start/end, il play level o i metadati di loop/slice. L’ascolto del campione rispetta invece Inizio/Fine, loop e Play level.
+Non sono ancora implementati la modifica degli effetti del pattern, della motion sequence e del numero di slice delle parti. I WAV esportati contengono l'audio completo, senza gli effetti del pattern, il ritaglio start/end, il play level o i metadati di loop/slice. L’ascolto del campione rispetta invece Inizio/Fine, loop e Play level.
 
 Su macOS l’ascolto singolo usa AVAudioPlayer; quello in loop usa AVAudioEngine/AVAudioPlayerNode con l’introduzione e il buffer ripetuto accodati prima dell’avvio. Il cursore segue il tempo del player. Windows/Linux riutilizzano wxSound con ripetizione nativa del tratto in loop e timer per il primo passaggio: quel passaggio può avere un’interruzione dipendente dal backend audio. Il fallback ha superato il controllo sintattico con gli header locali; le prove nelle VM non sono state ripetute.
 

@@ -349,6 +349,76 @@ void stepTests() {
     e.setPatternPartFlag(30,esx::PatternPartFlag::Accent,1,true);
     check(e.undo() && e.undo() && e.undo() && e.undo() && e.serialize()==raw,"Mixed step history unwinds exactly");
 }
+void partParameterTests() {
+    using P=esx::PartParameter;
+    auto raw=fixture();const auto h=0x200+50*4280;
+    // Pattern 50: reserved bits set everywhere they exist (flags b6-7, mod b3, Audio In flags b5-7).
+    for(int i=0;i<9;++i) {raw[h+24+34*i+13]=0xc0;raw[h+24+34*i+14]=0x08;raw[h+24+34*i+3]=0xff;}
+    for(int k=0;k<2;++k) {raw[h+330+274*k+13]=0xc0;raw[h+330+274*k+14]=0x08;raw[h+330+274*k+3]=0xff;}
+    for(int j=0;j<3;++j) {raw[h+878+32*j+11]=0xc0;raw[h+878+32*j+12]=0x08;}
+    raw[h+974+7]=0xe0;raw[h+974+8]=0x09;raw[h+1130]=64;
+    auto d=esx::Document::parse(raw);
+    // Expected byte positions from the Korg tables, written independently of the engine.
+    struct Where {int byte,shift,bits;};
+    auto where=[](int row,P p)->std::optional<Where>{
+        const bool drum=row<9,kbd=row==9||row==10,str=row>=11&&row<14,ain=row==14;
+        if(row==15) {if(p==P::Level) return Where{0,0,8};if(p==P::MotionStatus) return Where{1,0,8};return {};}
+        const int flags=drum||kbd?13:str?11:7,mod=drum||kbd?14:str?12:8;
+        switch(p) {
+            case P::Pitch: if(drum) return Where{8,0,8};if(str) return Where{6,0,8};return {};
+            case P::Glide: if(kbd) return Where{4,0,8};return {};
+            case P::FilterType: return Where{drum?4:kbd?5:str?2:0,0,8};
+            case P::Cutoff: return Where{drum?5:kbd?6:str?3:1,0,8};
+            case P::Resonance: return Where{drum?6:kbd?7:str?4:2,0,8};
+            case P::EgIntensity: return Where{drum?7:kbd?8:str?5:3,0,8};
+            case P::Level: return Where{drum||kbd?9:str?7:4,0,8};
+            case P::Pan: return Where{drum||kbd?10:str?8:5,0,8};
+            case P::EgTime: return Where{drum||kbd?11:str?9:6,0,8};
+            case P::StartPoint: if(ain) return {};return Where{drum||kbd?12:10,0,8};
+            case P::FxSelect: return Where{flags,0,2};
+            case P::FxSend: return Where{flags,2,1};
+            case P::Roll: return Where{flags,3,1};
+            case P::AmpEg: return Where{flags,4,1};
+            case P::Reverse: if(ain) return {};return Where{flags,5,1};
+            case P::ModDest: return Where{mod,0,3};
+            case P::ModType: return Where{mod,4,3};
+            case P::BpmSync: return Where{mod,7,1};
+            case P::ModSpeed: return Where{drum||kbd?15:str?13:9,0,8};
+            case P::ModDepth: return Where{drum||kbd?16:str?14:10,0,8};
+            case P::MotionStatus: return Where{drum||kbd?17:str?15:11,0,8};
+        }
+        return {};
+    };
+    auto partBase=[](int row)->std::size_t{return row<9?24+34*row:row<11?330+274*(row-9):row<14?878+32*(row-11):row==14?974:1130;};
+    int fields=0;
+    for(int row=0;row<16;++row) for(int i=0;i<esx::partParameterCount;++i) {
+        const auto p=static_cast<P>(i);const auto w=where(row,p);
+        check(esx::patternPartHasParameter(row,p)==w.has_value(),"Parameter presence follows the Korg tables");
+        if(!w) {reject([&]{d.patternPartParameter(50,row,p);},"Absent parameter read accepted");auto e=d;reject([&]{e.setPatternPartParameter(50,row,p,0);},"Absent parameter write accepted");continue;}
+        const auto offset=h+partBase(row)+std::size_t(w->byte);const int mask=((1<<w->bits)-1)<<w->shift;
+        check(d.patternPartParameter(50,row,p)==((raw[offset]&mask)>>w->shift),"Parameter read uses its own bits");
+        const auto range=esx::patternPartParameterRange(row,p);
+        // Write the highest valid value different from the current one.
+        int value=range.second;if(value==d.patternPartParameter(50,row,p)) value=range.first;
+        auto e=d;check(e.setPatternPartParameter(50,row,p,value) && e.patternPartParameter(50,row,p)==value,"Parameter write");
+        auto expected=raw;expected[offset]=std::uint8_t((raw[offset]&~mask)|(value<<w->shift));
+        check(e.serialize()==expected,"A parameter write changes only its own bits; reserved bits are kept");
+        check(esx::Document::parse(expected).patternPartParameter(50,row,p)==value,"Parameter survives serialization");
+        check(e.undo() && e.serialize()==raw && !e.isModified() && e.redo() && e.serialize()==expected,"Parameter undo and redo");
+        check(!e.setPatternPartParameter(50,row,p,value) && e.canUndo(),"Writing the current value is a no-op");
+        reject([&]{e.setPatternPartParameter(50,row,p,range.second+1);},"Value above range accepted");
+        reject([&]{e.setPatternPartParameter(50,row,p,range.first-1);},"Value below range accepted");
+        ++fields;
+    }
+    check(fields==9*20+2*20+3*20+17+2,"Every documented parameter is mapped");
+    check(esx::patternPartParameterRange(14,P::ModDest)==std::pair{1,3} && esx::patternPartParameterRange(0,P::ModDest)==std::pair{0,3},"Audio In modulates Cutoff, Amp or Pan only");
+    check(!esx::patternPartParameterValid(15,P::MotionStatus,1) && esx::patternPartParameterValid(15,P::MotionStatus,2) && esx::patternPartParameterValid(0,P::MotionStatus,1),"Accent motion is Off or TrigHold");
+    {auto e=d;reject([&]{e.setPatternPartParameter(50,15,P::MotionStatus,1);},"Accent Smooth accepted");reject([&]{e.setPatternPartParameter(256,0,P::Level,1);},"Invalid pattern accepted");
+     reject([&]{e.setPatternPartParameter(50,16,P::Level,1);},"Row 16 accepted");check(!e.canUndo() && e.serialize()==raw,"Refused parameter writes are atomic");}
+    // Parameters travel with the part clipboard.
+    {auto e=d;e.setPatternPartParameter(50,2,P::Cutoff,33);e.pastePatternPart(51,4,e.copyPatternPart(50,2));
+     check(e.patternPartParameter(51,4,P::Cutoff)==33 && e.patternPartParameter(51,4,P::ModType)==d.patternPartParameter(50,2,P::ModType),"Pasted Drum part carries its parameters");}
+}
 void noteTests() {
     auto raw=fixture();const auto h=0x200+40*4280;const auto k1=h+330,k2=h+604,ai=h+974;
     // Pattern 40: Keyboard 1 off steps keeping C4 (0xbc), E2 on step 1 and A3 kept on off step 2;
@@ -411,4 +481,4 @@ void noteTests() {
     check(e.patternStep(41,10,5).on && e.patternStep(41,10,5).note==72 && e.patternStep(41,10,5).gate==255,"Pasted Keyboard part carries notes and gates");
 }
 }
-int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();partParameterTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

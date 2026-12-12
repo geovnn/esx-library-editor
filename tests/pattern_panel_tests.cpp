@@ -161,6 +161,40 @@ class TestApp final : public wxApp {
         grid->pressKey(WXK_UP,true);check(doc_->serialize()==masked,"Alt+Up must not edit a masked step");
         while(doc_->canUndo()) doc_->undo();doc_->markSaved();panel_->refresh(doc_.get());
         check(doc_->serialize()==original,"Step grid edits must undo to the original fixture");
+        // Part parameters in the inspector, on A.01 House1.
+        {search_->SetValue("A.01");choose(bank_,0);select(list_,0);
+         const std::size_t drum3=0x200+92;auto* title=find<wxStaticText>("Titolo parametri parte");
+         part(2);check(title->GetLabel().EndsWith("Drum 3"),"Selecting a part must show its parameters");
+         auto* cutoff=find<wxSlider>("Parte Cutoff");auto* filter=find<wxChoice>("Parte Tipo");auto* reverse=find<wxCheckBox>("Parte Reverse");auto* dest=find<wxChoice>("Parte Destinazione");auto* motion=find<wxChoice>("Parte Motion");
+         const auto base=doc_->serialize();
+         check(cutoff->GetValue()==base[drum3+5] && filter->GetSelection()==base[drum3+4] && reverse->GetValue()==bool(base[drum3+13]&0x20),"Controls must show the stored Drum 3 values");
+         auto slide=[&](wxSlider* s,int v){s->SetValue(v);wxCommandEvent e(wxEVT_SLIDER,s->GetId());e.SetEventObject(s);e.SetInt(v);s->GetEventHandler()->ProcessEvent(e);};
+         auto release=[&](wxSlider* s){wxScrollEvent e(wxEVT_SCROLL_THUMBRELEASE,s->GetId(),s->GetValue());e.SetEventObject(s);s->GetEventHandler()->ProcessEvent(e);};
+         auto onlyByte=[&](std::size_t offset,std::uint8_t value){const auto now=doc_->serialize();const auto d=changedBytes(base,now);return d.size()==1 && d[0]==offset && now[offset]==value;};
+         slide(cutoff,100);slide(cutoff,80);slide(cutoff,61);check(doc_->serialize()==base,"A slider must not write while it is being dragged");
+         release(cutoff);check(onlyByte(drum3+5,61),"Releasing the slider must write only the Drum 3 cutoff byte");
+         check(doc_->undo() && doc_->serialize()==base,"A whole slider drag must be one undo step");panel_->refresh(doc_.get());
+         check(cutoff->GetValue()==base[drum3+5],"Undo must move the slider back");
+         slide(cutoff,12);check(panel_->commit() && onlyByte(drum3+5,12),"Saving or undoing must flush a pending slider value");doc_->undo();panel_->refresh(doc_.get());
+         choose(filter,1);check(onlyByte(drum3+4,1),"Filter type choice must write its byte");doc_->undo();panel_->refresh(doc_.get());
+         reverse->SetValue(!reverse->GetValue());{wxCommandEvent e(wxEVT_CHECKBOX,reverse->GetId());e.SetInt(reverse->GetValue());reverse->GetEventHandler()->ProcessEvent(e);}
+         check(onlyByte(drum3+13,std::uint8_t(base[drum3+13]^0x20)),"Reverse must flip only bit 5 of the flags byte");doc_->undo();panel_->refresh(doc_.get());
+         check(dest->GetCount()==4 && motion->GetCount()==3 && find<wxSlider>("Parte Pitch")->IsShown() && !find<wxSlider>("Parte Glide")->IsShown(),"Drum parameters: pitch, four destinations, three motion modes");
+         part(9);check(title->GetLabel().EndsWith("Keyboard 1") && find<wxSlider>("Parte Glide")->IsShown() && !find<wxSlider>("Parte Pitch")->IsShown(),"Keyboard has glide instead of pitch");
+         grid->paintCells(14,0,0);doc_->undo();panel_->refresh(doc_.get());
+         check(title->GetLabel().EndsWith("Audio In") && !reverse->IsShown() && !find<wxSlider>("Parte Start point")->IsShown() && dest->GetCount()==3,"Clicking Audio In must show its parameters, with three destinations and no reverse");
+         slide(find<wxSlider>("Parte Livello"),90);release(find<wxSlider>("Parte Livello"));check(onlyByte(0x200+974+4,90),"Audio In level byte");doc_->undo();panel_->refresh(doc_.get());
+         grid->focusCell(14,0);grid->pressKey(WXK_DOWN,false);
+         check(title->GetLabel().EndsWith("Accent") && motion->GetCount()==2 && !cutoff->IsShown() && find<wxSlider>("Parte Livello")->IsShown(),"Accent shows level and Off/TrigHold motion only");
+         choose(motion,1);check(onlyByte(0x200+1130+1,2),"Accent TrigHold must store 2");doc_->undo();panel_->refresh(doc_.get());
+         check(doc_->serialize()==base && panel_->selectedPart()==9,"Parameter edits undo exactly; Audio In and Accent leave the sample part selection");}
+        // The sequencer keeps its height when the window shrinks and grows again.
+        {auto* sequencer=find<wxScrolledWindow>("Sequencer del pattern");
+         auto settle=[&]{frame_->Layout();for(int i=0;i<3;++i) {wxTheApp->ProcessPendingEvents();frame_->Layout();}};
+         frame_->SetClientSize(1100,760);settle();const int tall=sequencer->GetSize().y;
+         frame_->SetClientSize(760,520);settle();const int small=sequencer->GetSize().y;
+         frame_->SetClientSize(1100,760);settle();
+         check(small<tall && sequencer->GetSize().y==tall,"Enlarging the window again must give the sequencer back its height");}
         search_->SetValue("B.02");choose(bank_,2);part(0);choose(sample_,choice(1));
         name_->SetValue("PATUI07");tempo_->SetValue("128.7");check(panel_->commit(),"Save flush must confirm pending title and tempo");
         doc_->saveCopy(destination_,true);doc_->markSaved();auto reopened=esx::Document::load(destination_);

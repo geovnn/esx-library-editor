@@ -267,7 +267,7 @@ private:
         SetFocus();const auto h=hit(e.GetPosition());
         if(h.row==-2) {setPage(h.page);return;}
         if(h.row<0) return;
-        if(rowClicked_ && h.row<14) rowClicked_(h.row);
+        if(rowClicked_) rowClicked_(h.row);
         if(h.status>=0) {toggleStatus(h.row,h.status);return;}
         if(h.step<0) return;
         const bool sameCell=h.row==focusRow_ && h.step==focusStep_;
@@ -326,7 +326,7 @@ private:
         case WXK_SPACE: case WXK_RETURN: case WXK_NUMPAD_ENTER: toggleFocused();return;
         default: e.Skip();return;
         }
-        if(rowClicked_ && focusRow_<14) rowClicked_(focusRow_);
+        if(rowClicked_) rowClicked_(focusRow_);
         ensureVisible(focusRow_);Refresh();focusChanged();
     }
     // The parent scrolls: bring the focused row into its visible area.
@@ -343,7 +343,7 @@ private:
         const auto h=hit(pos);const int row=h.row>=0?h.row:focusRow_;
         if(!valid()) return;
         focusRow_=row;if(h.row>=0 && h.step>=0) focusStep_=h.step;Refresh();focusChanged();
-        if(rowClicked_ && row<14) rowClicked_(row);
+        if(rowClicked_) rowClicked_(row);
         const auto name=esx::patternStepRowName(row);const auto current=doc_->patternSteps(std::size_t(*pattern_),row);
         const int base=page_*esx::patternStepsPerPage,bar=page_+1;const bool notes=esx::patternRowHasNotes(row),gates=esx::patternRowHasGates(row);
         wxMenu menu;

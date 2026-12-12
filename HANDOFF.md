@@ -38,6 +38,8 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 - Ispettore con nome editabile e BPM 20,0–300,0 con un decimale.
 - Parametri del pattern modificabili (byte 10–15 dell’intestazione): lunghezza, beat, last step, swing, roll type, catena FX, scala e nota centrale dell’arpeggiatore. API `setPatternParameter`/`patternParameter`; mappa ricavata dall’editor skratchdot (`PatternImpl.java`) e verificata sul manuale Korg e sui 256 pattern factory.
 - Sequencer sotto l’elenco, una riga per parte: menu del campione, ▶ ascolto, ↗ apertura nella scheda Campioni e ⚠ solo quando serve (righe native nel pannello); caselle di stato M/Sw/Acc/Out dei byte 16–23 (ordine TABLE22 della [MIDI Implementation ufficiale Korg](https://github.com/juvation/esx/blob/master/doc/ESX1midiimp.txt), mute in sola lettura nei pattern in modalità Solo) e 16 step di una delle 8 battute (`src/step_grid.hpp`), con clic, trascinamento, tastiera e menu contestuale; battute/step mascherati non modificabili. Editor delle note: nome della nota negli step Keyboard, barra del gate per Keyboard e Audio In, «Nota»/«Gate» accanto al titolo del sequencer per lo step selezionato, Alt+frecce, trasposizione dal menu contestuale. API `patternStep`/`editPatternSteps` (più step in un solo passo di Annulla, via `commitPatternBytes`); gli step Keyboard spenti conservano l’altezza (MSB=1).
+- Parametri di suono della riga selezionata nella sezione «Parte» dell’ispettore (TABLE6–TABLE10): API `PartParameter`, `patternPartHasParameter`, `patternPartParameterRange`, `patternPartParameterValid`, `patternPartParameter`/`setPatternPartParameter`; solo i bit del parametro sono scritti (bit riservati conservati; il bit 5 dei flag Audio In è riservato, non Reverse). I cursori scrivono al rilascio o dopo una pausa (un trascinamento = un passo di Annulla; `commit()` scrive un valore in sospeso). Slice No. non ancora modificabile.
+- Divisore elenco/sequencer: altezza preferita del sequencer aggiornata solo dai trascinamenti dell’utente (`wxEVT_SPLITTER_SASH_POS_CHANGING`), applicata nei ridimensionamenti con `wxEVT_SPLITTER_SASH_POS_RESIZE`.
 - Cambio assegnazione e Off; gestione dei riferimenti mancanti o sconosciuti senza normalizzarli automaticamente.
 - Selezioni compatibili Stretch/Slice e indicazioni sulle coppie stereo.
 - Ascolto/stop del campione assegnato e apertura nella scheda Campioni.
@@ -117,7 +119,7 @@ I test nativi facoltativi richiedono `ESX_BUILD_GUI_TESTS=ON`, una sessione desk
 
 ## Backlog da valutare con l’utente
 
-- Altri parametri delle parti, effetti e motion sequence.
+- Effetti del pattern, motion sequence e numero di slice delle parti.
 - Sequencer e mixer per la riproduzione completa dei pattern.
 - Simulazione dello stretch nell’ascolto.
 - Editing delle Song.

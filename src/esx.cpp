@@ -482,6 +482,85 @@ bool Document::editPatternSteps(std::size_t index,int row,const std::vector<Patt
     if(!notes) for(int b=0;b<16;++b) fields[patternStepOffset(row)+std::size_t(b)]=bitmap[std::size_t(b)];
     return commitPatternBytes(index,{fields.begin(),fields.end()});
 }
+namespace {
+struct PartField {std::size_t offset;int shift,bits;};
+// Byte offset (inside the pattern) and bit field of a row parameter.
+std::optional<PartField> partField(int row,PartParameter parameter) {
+    using P=PartParameter;
+    if(row<0 || row>=patternStepRows) throw std::runtime_error("Riga step non valida.");
+    if(row==15) {
+        if(parameter==P::Level) return PartField{1130,0,8};
+        if(parameter==P::MotionStatus) return PartField{1131,0,8};
+        return std::nullopt;
+    }
+    // Byte positions per family: Drum, Keyboard, Stretch/Slice, Audio In (-1 = absent).
+    struct Layout {int pitch,glide,filter,cutoff,resonance,egInt,level,pan,egTime,start,flags,mod,speed,depth,motion;};
+    static constexpr Layout drum{8,-1,4,5,6,7,9,10,11,12,13,14,15,16,17},keyboard{-1,4,5,6,7,8,9,10,11,12,13,14,15,16,17},
+                            stretch{6,-1,2,3,4,5,7,8,9,10,11,12,13,14,15},audio{-1,-1,0,1,2,3,4,5,6,-1,7,8,9,10,11};
+    const Layout& l=row<9?drum:row<11?keyboard:row<14?stretch:audio;
+    const std::size_t base=row<9?24+std::size_t(row)*34:row<11?330+std::size_t(row-9)*274:row<14?878+std::size_t(row-11)*32:974;
+    auto at=[&](int byte,int shift=0,int bits=8)->std::optional<PartField>{if(byte<0) return std::nullopt;return PartField{base+std::size_t(byte),shift,bits};};
+    switch(parameter) {
+        case P::Pitch: return at(l.pitch);
+        case P::Glide: return at(l.glide);
+        case P::StartPoint: return at(l.start);
+        case P::Level: return at(l.level);
+        case P::Pan: return at(l.pan);
+        case P::Reverse: return row==14?std::nullopt:at(l.flags,5,1); // Audio In bit 5 is reserved
+        case P::Roll: return at(l.flags,3,1);
+        case P::FilterType: return at(l.filter);
+        case P::Cutoff: return at(l.cutoff);
+        case P::Resonance: return at(l.resonance);
+        case P::EgIntensity: return at(l.egInt);
+        case P::AmpEg: return at(l.flags,4,1);
+        case P::EgTime: return at(l.egTime);
+        case P::ModType: return at(l.mod,4,3);
+        case P::ModDest: return at(l.mod,0,3);
+        case P::ModSpeed: return at(l.speed);
+        case P::ModDepth: return at(l.depth);
+        case P::BpmSync: return at(l.mod,7,1);
+        case P::FxSend: return at(l.flags,2,1);
+        case P::FxSelect: return at(l.flags,0,2);
+        case P::MotionStatus: return at(l.motion);
+    }
+    return std::nullopt;
+}
+}
+bool patternPartHasParameter(int row,PartParameter parameter) {return partField(row,parameter).has_value();}
+std::pair<int,int> patternPartParameterRange(int row,PartParameter parameter) {
+    using P=PartParameter;
+    if(!partField(row,parameter)) throw std::runtime_error(patternStepRowName(row)+" non ha questo parametro.");
+    switch(parameter) {
+        case P::Reverse: case P::Roll: case P::AmpEg: case P::BpmSync: case P::FxSend: return {0,1};
+        case P::FilterType: return {0,3};
+        case P::ModType: return {0,4};
+        case P::ModDest: return row==14?std::pair{1,3}:std::pair{0,3};
+        case P::FxSelect: return {0,2};
+        case P::MotionStatus: return {0,2};
+        default: return {0,127};
+    }
+}
+bool patternPartParameterValid(int row,PartParameter parameter,int value) {
+    const auto range=patternPartParameterRange(row,parameter);
+    if(value<range.first || value>range.second) return false;
+    return !(row==15 && parameter==PartParameter::MotionStatus && value==1); // Accent: Off or TrigHold
+}
+int Document::patternPartParameter(std::size_t index,int row,PartParameter parameter) const {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    const auto field=partField(row,parameter);
+    if(!field) throw std::runtime_error(patternStepRowName(row)+" non ha questo parametro.");
+    return (effectiveRawByte(0x200+index*4280+field->offset)>>field->shift)&((1<<field->bits)-1);
+}
+bool Document::setPatternPartParameter(std::size_t index,int row,PartParameter parameter,int value) {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    const auto field=partField(row,parameter);
+    if(!field) throw std::runtime_error(patternStepRowName(row)+" non ha questo parametro.");
+    if(!patternPartParameterValid(row,parameter,value)) throw std::runtime_error("Valore non valido per "+patternStepRowName(row)+".");
+    const auto current=effectiveRawByte(0x200+index*4280+field->offset);
+    const int mask=((1<<field->bits)-1)<<field->shift;
+    const auto next=std::uint8_t((current&~mask)|(value<<field->shift));
+    return commitPatternHeader(index,int(field->offset),{next});
+}
 bool Document::undo() {
     if(!canUndo()) return false;
     const auto& batch=history_[historyPosition_-1];

@@ -103,6 +103,23 @@ struct PatternStepEdit {
     std::optional<int> note = {};
     std::optional<int> gate = {};
 };
+// Sound parameters of each sequencer row (TABLE6 Drum, TABLE7 Keyboard,
+// TABLE8 Stretch/Slice, TABLE9 Audio In, TABLE10 Accent). Values are the raw
+// stored values: 0..127 (Pitch, EG Intensity and Mod Depth centred on 64, Pan
+// 64 = centre, Glide 0 = Off), FilterType 0..3 (LPF/HPF/BPF/BPF+), AmpEg 0..1
+// (Gate/EG), ModType 0..4 (Saw/Square/Triangle/S&H/EG), ModDest 0..3
+// (Pitch/Cutoff/Amp/Pan; Audio In 1..3), FxSelect 0..2 (FX1..FX3),
+// MotionStatus 0..2 (Off/Smooth/TrigHold; Accent 0 or 2), flags 0..1.
+// Only the parameter's own bits are written: reserved bits are kept.
+enum class PartParameter {
+    Pitch, Glide, StartPoint, Level, Pan, Reverse, Roll,
+    FilterType, Cutoff, Resonance, EgIntensity, AmpEg, EgTime,
+    ModType, ModDest, ModSpeed, ModDepth, BpmSync, FxSend, FxSelect, MotionStatus
+};
+constexpr int partParameterCount = 21;
+bool patternPartHasParameter(int row, PartParameter parameter);
+std::pair<int,int> patternPartParameterRange(int row, PartParameter parameter);
+bool patternPartParameterValid(int row, PartParameter parameter, int value);
 enum class PatternParameter { Length, Beat, RollType, Swing, FxChain, LastStep, ArpScale, ArpCenterNote };
 // Valid range of the user-facing value of each parameter.
 std::pair<int,int> patternParameterRange(PatternParameter parameter);
@@ -197,6 +214,8 @@ public:
     // Step state with note (Keyboard rows) and gate (Keyboard, Audio In); -1
     // when the row has no such data.
     PatternStep patternStep(std::size_t patternIndex, int row, int step) const;
+    int patternPartParameter(std::size_t patternIndex, int row, PartParameter parameter) const;
+    bool setPatternPartParameter(std::size_t patternIndex, int row, PartParameter parameter, int value);
     // Applies all edits as one undo step; only changed bytes are recorded.
     bool editPatternSteps(std::size_t patternIndex, int row, const std::vector<PatternStepEdit>& edits);
     std::vector<SongReference> patternSongReferences(int patternIndex) const;

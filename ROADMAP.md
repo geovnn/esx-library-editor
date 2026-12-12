@@ -44,7 +44,8 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] Maschere per parte del pattern (mute, swing, uscita L/R–3/4, accent) secondo la MIDI Implementation Korg; pattern in modalità Solo con mute in sola lettura.
 - [x] Griglia degli step per Drum, Stretch, Slice, Audio In e Accent (128 step in 8 battute); le righe Keyboard, inizialmente in sola lettura, sono ora modificabili con l’editor delle note.
 - [x] Editor delle note Keyboard (nota e gate) e gate Audio In.
-- [ ] Riproduzione del pattern, altri parametri delle parti, effetti, motion sequence, song e impostazioni globali.
+- [x] Parametri di suono delle parti (filtro, livello, pan, pitch/glide, inviluppo, modulazione, mandata FX, motion) per tutte le 16 righe.
+- [ ] Riproduzione del pattern, effetti, motion sequence, numero di slice, song e impostazioni globali.
 
 ## Collaudo UI 0.3
 
@@ -300,3 +301,13 @@ Motore: `patternStep` legge stato, nota e gate di uno step; `editPatternSteps` a
 Interfaccia: nomi delle note nelle celle Keyboard, barre del gate per Keyboard e Audio In (anche dalla battuta precedente), primo clic su uno step attivo = selezione e secondo clic = spegnimento, «Nota» e «Gate» accanto al titolo «Sequencer» (si dispongono su una seconda riga nelle finestre strette), Alt+↑/↓ semitono, Alt+Maiusc+↑/↓ ottava, Alt+←/→ gate, trasposizione di battuta o parte e ripetizione della battuta con note e gate dal menu contestuale.
 
 Verifiche: 451 controlli del motore Pattern (166 nuovi: tabella dei gate, nomi delle note, MSB, scritture di riga che conservano le altezze, modifiche multiple atomiche, rifiuti, Audio In, appunti delle parti); 85 controlli nativi del pannello (byte esatti per accensione, nota, gate, Alt+frecce, Audio In, step mascherati, primo/secondo clic). 9 suite CTest superate. Collaudo interattivo macOS con mouse e tastiera reali su copia della fixture: selezione di A#1 su Keyboard 1 di A.01, Option+↑ e Option+Maiusc+↑ fino a B2, Option+→ gate 3,25 → 3,50, «Trasponi la battuta 1 → +1 semitono» dal menu contestuale, quattro Annulla dal menu con ritorno allo stato iniziale, finestra a 760×520. Non verificati: ascolto delle note (l’ascolto non simula il sequencer), Windows/Linux, strumento.
+
+## Parametri delle parti e divisore
+
+Motore: `PartParameter` con 21 parametri e mappa per famiglia secondo le tabelle TABLE6 (Drum), TABLE7 (Keyboard), TABLE8 (Stretch/Slice), TABLE9 (Audio In) e TABLE10 (Accent) della MIDI Implementation Korg; la mappa è stata confrontata con i 256 pattern factory: tutti i valori sono negli intervalli previsti (tipo filtro 0–3, forma 0–4, effetto 0–2, motion 0–2, destinazioni Audio In solo 1–3). I dati factory hanno bit riservati non nulli (bit 6–7 dei flag, bit 3 del byte di modulazione, byte 3 a 0xff) e il bit 5 dei flag Audio In, che la tabella non assegna a Reverse, è attivo in 55 pattern: le scritture toccano solo i bit del parametro. Slice No. resta da fare (numerazione da confermare).
+
+Interfaccia: sezione «Parte» nell’ispettore per la riga selezionata (righe dei campioni, Audio In e Accent), con cursori, menu e caselle; parametri assenti nascosti; valori fuori intervallo mostrati come «Valore esistente» e conservati. I cursori scrivono al rilascio, o dopo 0,4 s senza movimento a pulsante rilasciato, e prima di Annulla, salvataggio o cambio di pattern.
+
+Divisore: wxSplitterWindow invia `SASH_POS_CHANGED` anche durante i ridimensionamenti, e questo sovrascriveva l’altezza preferita. Ora l’altezza preferita del sequencer cambia solo con un trascinamento (`SASH_POS_CHANGING`) e viene applicata con `SASH_POS_RESIZE`; l’elenco dei pattern conserva almeno 100 punti.
+
+Verifiche: 3261 controlli del motore Pattern (ogni parametro di ogni riga contro una tabella degli offset scritta separatamente: presenza, lettura, scrittura dei soli bit, bit riservati, rilettura, Annulla/Ripristina, intervalli, Accent Off/TrigHold, appunti delle parti); 102 controlli nativi del pannello (cursore che non scrive durante il trascinamento e scrive un solo byte al rilascio, valore in sospeso scritto da `commit()`, menu, casella Reverse su un solo bit, Keyboard/Audio In/Accent, altezza del sequencer ripristinata dopo 760×520). 9 suite CTest superate. Collaudo interattivo macOS con mouse reale su copia della fixture: trascinamento del Livello di Drum 1 da 73 a 29, un Annulla riporta 73 e un Ripristina 29; finestra a 760×520 e ritorno a 1380×836 con tutte le 16 righe; clic su «Audio In» con i soli parametri previsti. Non verificati: effetto sonoro dei parametri (l’ascolto non li simula), Windows/Linux, strumento.
