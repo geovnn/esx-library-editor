@@ -1,0 +1,124 @@
+# Passaggio del progetto Open Electribe
+
+Devi proseguire lo sviluppo di Open Electribe, editor per Korg ESX-1.
+
+## Repository e contesto
+
+Repository originale sul Mac:
+
+`/Users/giovanni/Desktop/open-electribe`
+
+- Branch: `main`.
+- Commit di riferimento del codice: `3c1dc1d23a34c373f1bbc61e0135dbc2118d8062`.
+- Versione attuale: **0.7.0 Preview**.
+
+È una ricreazione funzionale dell’editor:
+<https://github.com/skratchdot/open-electribe-editor>
+
+Il nostro codice è in C++17 con wxWidgets; su macOS usa anche Objective-C++/AppKit e AVFoundation. L’obiettivo è multipiattaforma con controlli nativi. Non migrare a Electron o a un’interfaccia web.
+
+Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e le istruzioni locali. Lavora su un branch dedicato; se altri agenti lavorano contemporaneamente, usa un checkout e una build separati. Non modificare o scartare il lavoro altrui.
+
+## Funzionalità completate
+
+### Campioni
+
+- Apertura ESX, ricerca e filtri con conteggi.
+- Importazione, esportazione WAV, sostituzione, eliminazione singola e multipla, copia/spostamento singoli verso slot liberi.
+- Nome modificabile direttamente nel titolo.
+- Marker grafici Inizio, Fine e Inizio loop; zoom e navigazione.
+- Ascolto/stop cliccando sull’onda, con intervallo, loop e Play level.
+- Stretch step e Play level modificabili e salvati nell’ESX.
+- Lo stretch non è ancora simulato nell’ascolto.
+- Play level: 0 dB attenua l’anteprima di 12 dB rispetto al WAV; +12 dB mantiene il livello originale. PCM ed export restano intatti.
+
+### Pattern: fasi 1 e 2 completate
+
+- 256 slot, ricerca nome/slot, filtro per banco A–D.
+- Ispettore con nome editabile e BPM 20,0–300,0 con un decimale.
+- Lunghezza in sola lettura.
+- Tabella delle 14 parti con campione: slot, nome, stato.
+- Cambio assegnazione e Off; gestione dei riferimenti mancanti o sconosciuti senza normalizzarli automaticamente.
+- Selezioni compatibili Stretch/Slice e indicazioni sulle coppie stereo.
+- Ascolto/stop del campione assegnato e apertura nella scheda Campioni.
+- L’ascolto non simula i parametri della parte o il pattern completo.
+
+### Song
+
+Panoramica in sola lettura.
+
+## Salvataggio e cronologia
+
+Le modifiche musicali restano in memoria, senza autosalvataggio. Salva copia ESX scrive atomicamente e verifica la rilettura. Il file caricato è protetto dalla sovrascrittura.
+
+Annulla/Ripristina comprende campioni e pattern, resta disponibile dopo il salvataggio e si perde chiudendo la sessione. I campi pendenti vengono confermati prima di salvare o cambiare scheda.
+
+Su macOS il pannello nel titolo gestisce nome, tag Finder e posizione del file. Questa gestione non salva le modifiche musicali pendenti. Non confondere l’autosalvataggio dei metadati Finder con quello dell’ESX.
+
+Clipboard dei campioni, pattern e parti: non ancora implementata.
+
+## File principali
+
+- `src/esx.*`: modello, parsing, serializzazione, cronologia e Pattern.
+- `src/pattern_panel.hpp`: interfaccia del tab Pattern.
+- `src/app.cpp`: integrazione, menu, schede e ascolto.
+- `src/wave_view.hpp` e `src/waveform.hpp`: forma d’onda e navigazione.
+- `src/sample_*.cpp`: operazioni e parametri dei campioni.
+- `src/file_save.cpp`: salvataggio atomico e protezione dell’originale.
+- `src/audio_macos.mm` e `src/audio_wx.cpp`: backend audio.
+- `tests/pattern_tests.cpp`: test del motore Pattern.
+- `tests/pattern_panel_tests.cpp`: test nativi del pannello.
+
+## Verifiche
+
+Passati **606 controlli in 8 suite CTest**, inclusi 66 sui Pattern. Passati **38 controlli del pannello con eventi wx sintetici su macOS**. Questi ultimi verificano anche le richieste di ascolto/stop, ma non costituiscono una misura della qualità sonora.
+
+La copia ESX prodotta dal pannello è stata confrontata integralmente: sono cambiati soltanto nome, BPM e puntatore della parte prevista. PCM, sequenze, effetti, motion sequence, Song e dati riservati invariati.
+
+Sul Mac, workspace di build e artefatti:
+
+`/Users/giovanni/Documents/Codex/2026-12-07/vo`
+
+In quel workspace:
+
+- `work/esx-v05-build` è la build attuale 0.7, nonostante il nome.
+- `work/wx-build/wx-config` è il wx-config locale, wxWidgets 3.3.4.
+- `work/fixtures/ESX-Factory-Data.esx` è la fixture da usare in lettura.
+- `work/ui-pattern-panel` contiene copia ESX e verifica binaria.
+- `outputs` contiene app, launcher, ZIP e report `open-electribe-v07-verifica.json`.
+
+Build standard: seguire `README.md`.
+
+Per testare soltanto il motore:
+
+```sh
+cmake -S . -B build-agent -DESX_BUILD_GUI=OFF
+cmake --build build-agent --parallel
+ctest --test-dir build-agent --output-on-failure
+```
+
+I test nativi facoltativi richiedono `ESX_BUILD_GUI_TESTS=ON`, una sessione desktop e la fixture factory verificata.
+
+## Vincoli importanti
+
+- Non modificare mai l’ESX originale dell’utente.
+- Conservare byte sconosciuti, dati riservati e valori esistenti.
+- Testare salvataggio, riapertura, cronologia e operazioni miste.
+- La finestra deve restare utilizzabile a 760×520.
+- Conservare le scelte UI già concordate: azioni nei menu, titolo campione editabile, memoria nel footer a sinistra, conteggi dei campioni nel filtro.
+- Il collaudo fisico ESX-1 è rimandato e non blocca lo sviluppo.
+- L’utente ha esplicitamente sospeso le prove nelle VM Windows/Kali: non riprenderle senza una nuova richiesta.
+- Non dichiarare collaudi manuali, audio o hardware non effettuati.
+
+## Backlog da valutare con l’utente
+
+- Clipboard e duplicazione di pattern e parti.
+- Copia/spostamento pattern, gestendo i riferimenti nelle Song.
+- Modifica della lunghezza, definendo come conservare gli step esclusi.
+- Griglia e modifica degli step.
+- Altri parametri delle parti, effetti e motion sequence.
+- Sequencer e mixer per la riproduzione completa dei pattern.
+- Simulazione dello stretch nell’ascolto.
+- Editing delle Song e operazioni multiple sui campioni.
+
+Il backlog descrive possibilità future: non è un ordine di implementarle tutte. Prosegui sull’attività concordata con l’utente, documenta i cambiamenti e distingui sempre verifiche eseguite e verifiche ancora pendenti.
