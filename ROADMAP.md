@@ -47,7 +47,7 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] Parametri di suono delle parti (filtro, livello, pan, pitch/glide, inviluppo, modulazione, mandata FX, motion) per tutte le 16 righe.
 - [x] Effetti del pattern FX1–FX3: tipo, Edit 1/2 con i nomi della ESX-1, interruttore della motion sequence.
 - [x] Motion sequence: visualizzazione e modifica dei valori delle registrazioni esistenti.
-- [ ] Creazione ed eliminazione delle registrazioni di motion sequence.
+- [x] Creazione ed eliminazione delle registrazioni di motion sequence.
 - [ ] Riproduzione del pattern, numero di slice, song e impostazioni globali.
 
 ## Collaudo UI 0.3
@@ -330,3 +330,11 @@ Formato (TABLE12/TABLE25 della MIDI Implementation Korg): 24 registrazioni da 13
 Interfaccia: corsia sotto Accent nella griglia, allineata agli step, con barre per i valori, linea del centro (64), step mascherati attenuati e avviso se la Motion della parte o dell’effetto è disattivata; menu della registrazione mostrata nella colonna delle parti; selezione automatica della registrazione della parte scelta.
 
 Verifiche: 3837 controlli del motore Pattern (537 nuovi: riconoscimento dei 512 numeri di operazione confrontato con i 289 della tabella Korg, nomi, testi dei valori con le soglie *T1-2/3/4/5/7, lettura, scrittura dei soli byte dei valori, cancellazione con i bit bassi conservati, Annulla/Ripristina, rifiuti, appunti dei pattern); 125 controlli nativi del pannello (disegno di una rampa su 4 step in un solo passo di Annulla, cancellazione con Alt, tastiera, cambio registrazione, cambio pattern, parte con registrazione, pattern senza motion). 9 suite CTest superate. Collaudo interattivo macOS con mouse reale su copia della fixture: rampa disegnata sugli step 6–10 di «Drum 2 · Level» in A.01 e Annulla dal menu con ritorno ai valori originali. Non verificati: riproduzione della motion (nessun motore audio di pattern), Windows/Linux, strumento.
+
+## Motion sequence (seconda fase)
+
+Motore: `patternMotionOperations` elenca i 289 numeri di operazione registrabili; `addPatternMotion` rifiuta numeri non registrabili, doppioni e la 25ª registrazione, inserisce la nuova registrazione senza valori (128 × 0x80) mantenendo l’ordine per numero di operazione come nei dati factory, riscrive i 24 slot (vuoti = 0xffff + 0x80) e, se necessario, attiva la Motion della parte (Smooth, TrigHold per Accent) o dell’effetto nello stesso passo di Annulla; `removePatternMotion` compatta gli slot successivi e lascia invariati gli interruttori Motion.
+
+Interfaccia: pulsanti «+» e «−» accanto al menu della corsia. Il menu di «+» propone i parametri della parte selezionata, poi i sottomenu «Altre parti» ed «Effetti» (Edit con i nomi del tipo scelto); i parametri già registrati sono disattivati. «+» è disattivato con 24 registrazioni, «−» senza registrazioni.
+
+Verifiche: 3866 controlli del motore Pattern (29 nuovi: inserimento ordinato, attivazione della Motion, rifiuti, limite di 24, eliminazione con compattazione, Annulla/Ripristina); 133 controlli nativi del pannello (aggiunta di un parametro di parte e di un Edit di effetto, rifiuto del doppione, disegno sulla nuova registrazione, eliminazione, Annulla). 9 suite CTest superate. Collaudo interattivo macOS con mouse reale su copia della fixture: in A.04 aggiunta di «Drum 1 · Pitch» dal menu «+» (corsia vuota, Motion di Drum 1 da Off a Smooth), rampa disegnata su 7 step, eliminazione con «−» (selettore tornato a «Drum 4 · Cutoff», Motion di Drum 1 rimasta Smooth), tre Annulla dal menu fino allo stato iniziale con Motion Off. File su disco invariato. Non verificati: riproduzione sulla ESX-1 delle registrazioni create, Windows/Linux.

@@ -226,6 +226,19 @@ class TestApp final : public wxApp {
          part(4);check(grid->motionSlot()==1 && motion->GetSelection()==1,"Selecting Drum 5 must show its Pitch motion");
          search_->SetValue("A.03");select(list_,0);check(grid->motionSlot()==-1 && !motion->IsEnabled(),"A pattern without motion must disable the chooser");
          const auto none=doc_->serialize();grid->drawMotion(0,3,0,127);check(doc_->serialize()==none,"Drawing without a motion must not write");
+         // Adding and removing recordings (A.03 has none; Drum 3 Motion is Off there).
+         auto* add=find<wxButton>("Aggiungi motion sequence");auto* remove=find<wxButton>("Elimina motion sequence");
+         check(add->IsEnabled() && !remove->IsEnabled(),"Without recordings only + is available");
+         const std::size_t a03=0x200+2*4280,slots=a03+1160;
+         const auto before=doc_->serialize();const int motionBefore=before[a03+24+2*34+17];
+         check(panel_->addMotionSequence(0x46) && grid->motionSlot()==0 && motion->IsEnabled() && motion->GetString(0)==wxString::FromUTF8("Drum 3 · Cutoff") && remove->IsEnabled(),"Adding Drum 3 Cutoff must show it in the lane");
+         {const auto now=doc_->serialize();check(now[slots]==0x00 && now[slots+1]==0x46 && (now[slots+2]&0x80) && now[a03+24+2*34+17]==(motionBefore?motionBefore:1),"The new slot starts without values and Drum 3 Motion is on");}
+         grid->drawMotion(0,0,100,100);check(doc_->patternMotions(2)[0].values[0]>=99,"The new recording can be drawn");
+         check(panel_->addMotionSequence(0x1e5) && grid->motionSlot()==1 && motion->GetCount()==2,"Adding FX1 Edit 1 after Drum 3 Cutoff");
+         check(!panel_->addMotionSequence(0x46) && errors_>0,"A duplicate recording must be refused with a message");
+         choose(motion,0);check(panel_->removeMotionSequence() && motion->GetCount()==1 && grid->motionSlot()==0 && motion->GetString(0).StartsWith("FX1"),"Removing Drum 3 Cutoff must move FX1 Edit 1 to the first slot");
+         while(doc_->serialize()!=before && doc_->canUndo()) doc_->undo();panel_->refresh(doc_.get());
+         check(doc_->serialize()==before && grid->motionSlot()==-1,"Motion additions and removals must undo exactly");
          search_->SetValue("");}
         // The sequencer keeps its height when the window shrinks and grows again.
         {auto* sequencer=find<wxScrolledWindow>("Sequencer del pattern");

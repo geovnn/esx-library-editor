@@ -46,7 +46,7 @@ class PatternPanel final : public wxPanel {
     wxStaticText* partTitle_{};
     // Motion sequence shown in the lane under the sequencer: slots in the
     // order of motionChoice_ items.
-    wxChoice* motionChoice_{};std::vector<int> motionSlots_;std::optional<int> motionPattern_;
+    wxChoice* motionChoice_{};std::vector<int> motionSlots_;wxButton *motionAdd_{},*motionRemove_{};std::optional<int> motionPattern_;
     wxScrolledWindow* inspector_{};
     int paramRow_=0;
     // A slider value not yet written: a part parameter (effect < 0) or an effect Edit.
@@ -481,6 +481,71 @@ class PatternPanel final : public wxPanel {
         steps_->setMotionSlot(slot);
         motionChoice_->SetSelection(slot<0?0:int(std::find(slots.begin(),slots.end(),slot)-slots.begin()));
         motionChoice_->Enable(!slots.empty());
+        motionAdd_->Enable(doc_ && selected_ && slots.size()<std::size_t(esx::patternMotionSlots));motionRemove_->Enable(!slots.empty());
+    }
+    // Text after "Part · " in a motion name.
+    static wxString motionParameterLabel(int operation) {
+        auto name=wxString::FromUTF8(esx::patternMotionName(operation));const int dot=name.Find(wxString::FromUTF8(" · "));
+        return dot==wxNOT_FOUND?name:name.Mid(std::size_t(dot)+3);
+    }
+    // Menu of recordable parameters: the selected part's first, then the other
+    // parts and the effects in submenus; parameters already recorded are disabled.
+    void addMotionMenu() {
+        if(!doc_ || !selected_ || !commit()) return;
+        const auto index=static_cast<std::size_t>(*selected_);std::set<int> used;
+        for(const auto& m:doc_->patternMotions(index)) used.insert(m.operation);
+        if(used.size()>=std::size_t(esx::patternMotionSlots)) {wxBell();return;}
+        std::map<int,int> ids;wxMenu menu;
+        auto add=[&](wxMenu& target,int op,const wxString& label){const int id=wxWindow::NewControlId();target.Append(id,label);target.Enable(id,!used.count(op));ids[id]=op;};
+        const auto ops=esx::patternMotionOperations();
+        auto rowOps=[&](int row){std::vector<int> r;for(int op:ops) if(esx::patternMotionEffect(op)<0 && esx::patternMotionRow(op)==row) r.push_back(op);return r;};
+        const int row=paramRow_;
+        menu.Append(wxID_ANY,text(esx::patternStepRowName(row)))->Enable(false);
+        for(int op:rowOps(row)) add(menu,op,motionParameterLabel(op));
+        menu.AppendSeparator();
+        auto* parts=new wxMenu;
+        for(int r=0;r<esx::patternStepRows;++r) {
+            if(r==row) continue;
+            auto* sub=new wxMenu;for(int op:rowOps(r)) add(*sub,op,motionParameterLabel(op));
+            parts->AppendSubMenu(sub,text(esx::patternStepRowName(r)));
+        }
+        menu.AppendSubMenu(parts,"Altre parti");
+        auto* effects=new wxMenu;
+        for(int fx=0;fx<esx::patternEffectCount;++fx) {
+            const int type=doc_->patternEffectParameter(index,fx,esx::EffectParameter::Type);
+            for(int edit=1;edit<=2;++edit) {
+                const int op=0x1e4+fx*4+edit;
+                const auto name=type<esx::patternEffectTypes?wxString::FromUTF8(esx::patternEffectEditName(type,edit)):wxString::Format(wxS("Edit %d"),edit);
+                add(*effects,op,wxString::Format(wxS("FX%d · "),fx+1)+name);
+            }
+        }
+        menu.AppendSubMenu(effects,"Effetti");
+        const int chosen=motionAdd_->GetPopupMenuSelectionFromUser(menu,wxPoint(0,motionAdd_->GetSize().y));
+        const auto it=ids.find(chosen);if(it!=ids.end()) addMotion(it->second);
+    }
+    bool addMotion(int operation) {
+        if(!doc_ || !selected_ || !commit()) return false;
+        try {
+            const int slot=doc_->addPatternMotion(static_cast<std::size_t>(*selected_),operation);
+            steps_->setMotionSlot(slot);
+            if(changed_) changed_();
+            notifyActivity("Motion sequence "+esx::patternMotionName(operation)+" aggiunta: disegna i valori nella corsia. Salva una copia ESX per conservare la modifica.");
+            updateMotion();return true;
+        } catch(const std::exception& e) {report(e.what());return false;}
+    }
+    bool removeMotion() {
+        if(!doc_ || !selected_ || steps_->motionSlot()<0 || !commit()) return false;
+        try {
+            const auto index=static_cast<std::size_t>(*selected_);const int slot=steps_->motionSlot();std::string name;
+            for(const auto& m:doc_->patternMotions(index)) if(m.slot==slot) {try {name=esx::patternMotionName(m.operation);} catch(const std::runtime_error&) {name="registrazione";}}
+            if(doc_->removePatternMotion(index,slot)) {
+                const auto remaining=doc_->patternMotions(index);
+                steps_->setMotionSlot(remaining.empty()?-1:std::min(slot,int(remaining.size())-1));
+                if(changed_) changed_();notifyActivity("Motion sequence "+name+" eliminata. Salva una copia ESX per conservare la modifica.");
+                updateMotion();
+            }
+            return true;
+        } catch(const std::exception& e) {report(e.what());return false;}
     }
     // Shows the first motion sequence of a part, if it has one and another part's is shown.
     void showPartMotion(int row) {
@@ -747,7 +812,16 @@ class PatternPanel final : public wxPanel {
             auto* title=new wxStaticText(partsBox_,wxID_ANY,"Motion sequence");title->SetWindowVariant(wxWINDOW_VARIANT_SMALL);
             motionChoice_=new wxChoice(partsBox_,wxID_ANY);motionChoice_->SetName("Motion sequence mostrata");motionChoice_->SetWindowVariant(wxWINDOW_VARIANT_SMALL);
             motionChoice_->SetToolTip(wxString::FromUTF8("Parametro registrato mostrato nella corsia a destra. La ESX-1 lo riproduce se la Motion della parte (o dell'effetto) è attiva."));
-            box->Add(title,0,wxLEFT|wxTOP,FromDIP(6));box->Add(motionChoice_,0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,FromDIP(4));
+            motionAdd_=new wxButton(partsBox_,wxID_ANY,"+",wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);motionAdd_->SetName("Aggiungi motion sequence");
+            motionRemove_=new wxButton(partsBox_,wxID_ANY,wxString::FromUTF8("−"),wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);motionRemove_->SetName("Elimina motion sequence");
+            motionAdd_->SetToolTip(wxString::FromUTF8("Aggiungi una motion sequence: scegli parte e parametro. Gli step partono senza valori; la Motion della parte o dell'effetto viene attivata."));
+            motionRemove_->SetToolTip(wxString::FromUTF8("Elimina la motion sequence mostrata (si può annullare)."));
+            for(wxWindow* w:{static_cast<wxWindow*>(motionAdd_),static_cast<wxWindow*>(motionRemove_)}) w->SetWindowVariant(wxWINDOW_VARIANT_SMALL);
+            auto* line=new wxBoxSizer(wxHORIZONTAL);line->Add(motionChoice_,1,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(4));
+            line->Add(motionAdd_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(2));line->Add(motionRemove_,0,wxALIGN_CENTER_VERTICAL);
+            box->Add(title,0,wxLEFT|wxTOP,FromDIP(6));box->Add(line,0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,FromDIP(4));
+            motionAdd_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){addMotionMenu();});
+            motionRemove_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){removeMotion();});
             box->SetMinSize(wxSize(-1,steps_->motionHeight()));partsSizer->Add(box,0,wxEXPAND);
             motionChoice_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){
                 const int item=motionChoice_->GetSelection();
@@ -889,6 +963,9 @@ public:
     }
     std::optional<int> selectedPattern() const {return selected_;}
     int selectedPart() const {return part_;}
+    // Same paths as the + and − buttons beside the motion chooser (the + button asks for the parameter).
+    bool addMotionSequence(int operation) {return addMotion(operation);}
+    bool removeMotionSequence() {return removeMotion();}
     bool patternsFocused() const {return list_ && list_->HasFocus();}
     bool partsFocused() const {
         for(const wxWindow* w=wxWindow::FindFocus();w;w=w->GetParent()) if(w==partsBox_) return true;

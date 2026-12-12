@@ -498,6 +498,50 @@ void motionTests() {
     e.editPatternMotion(70,1,{{9,9}});e.pastePattern(71,e.copyPattern(70));
     check(e.patternMotions(71).size()==2 && e.patternMotions(71)[1].values[9]==9,"Pasted pattern carries its motion sequences");
 }
+void motionSlotTests() {
+    const auto ops=esx::patternMotionOperations();
+    check(ops.size()==289 && std::is_sorted(ops.begin(),ops.end()) && ops.front()==0x4 && ops.back()==0x1ee,"Recordable operations list");
+    auto raw=fixture();const auto h=0x200+80*4280;auto slot=[&](int m){return h+1160+std::size_t(m)*130;};
+    // Pattern 80: slots 0-1 used (Drum 2 Level 0x2a, Keyboard 2 Cutoff 0x146); Drum 3 motion Off, Drum 2 Smooth, FX2 motion off.
+    for(int m=0;m<24;++m) {raw[slot(m)]=raw[slot(m)+1]=0xff;for(int s=0;s<128;++s) raw[slot(m)+2+s]=0x80;}
+    raw[slot(0)]=0x00;raw[slot(0)+1]=0x2a;for(int s=0;s<128;++s) raw[slot(0)+2+s]=std::uint8_t(s);
+    raw[slot(1)]=0x01;raw[slot(1)+1]=0x46;for(int s=0;s<128;++s) raw[slot(1)+2+s]=std::uint8_t(s|0x80);
+    raw[h+24+2*34+17]=0;raw[h+24+34+17]=1;raw[h+1148+4+3]=0;raw[h+1131]=0;
+    auto d=esx::Document::parse(raw);
+    // Insertion keeps the order by operation number and switches the part Motion on.
+    auto e=d;check(e.addPatternMotion(80,0x46)==1,"Drum 3 Cutoff goes between Drum 2 and Keyboard 2");
+    auto m=e.patternMotions(80);
+    check(m.size()==3 && m[0].operation==0x2a && m[1].operation==0x46 && m[2].operation==0x146 && m[2].values[5]==-1,"Slots stay packed and ordered");
+    bool empty=true;for(int s=0;s<128;++s) empty&=m[1].values[std::size_t(s)]==-1;check(empty,"A new recording has no values");
+    check(e.patternPartParameter(80,2,esx::PartParameter::MotionStatus)==1,"Adding switches the part Motion to Smooth");
+    {auto now=e.serialize();check(now[slot(1)]==0x00 && now[slot(1)+1]==0x46 && now[slot(1)+2]==0x80 && now[slot(2)+1]==0x46 && now[slot(2)+2+5]==0x85,"Raw slot bytes after insertion");}
+    check(e.undo() && e.serialize()==raw && !e.isModified(),"Adding is one undo step, Motion switch included");
+    // Part already playing motion: status unchanged. Effect edits switch the effect Motion on; Accent uses TrigHold.
+    e=d;e.addPatternMotion(80,0x2b);check(e.patternPartParameter(80,1,esx::PartParameter::MotionStatus)==1 && e.patternMotions(80)[1].operation==0x2b,"Drum 2 Pan after Drum 2 Level; Smooth kept");
+    e=d;check(e.addPatternMotion(80,0x1ea)==2 && e.patternEffectParameter(80,1,esx::EffectParameter::Motion)==1,"FX2 Edit 2 appended, FX2 Motion on");
+    e=d;check(e.addPatternMotion(80,0x4)==0 && e.patternMotions(80)[1].operation==0x2a,"Drum 1 Pitch first");
+    e=d;e.addPatternMotion(80,0x1e0);check(e.patternPartParameter(80,15,esx::PartParameter::MotionStatus)==2,"Accent Motion switched to TrigHold");
+    e=d;reject([&]{e.addPatternMotion(80,0x2a);},"Duplicate recording accepted");
+    reject([&]{e.addPatternMotion(80,0x17);},"Motion status recorded");
+    reject([&]{e.addPatternMotion(80,0x1e4);},"FX type recorded");
+    reject([&]{e.addPatternMotion(80,0x124);},"Keyboard pitch recorded");
+    reject([&]{e.addPatternMotion(256,0x4);},"Invalid pattern accepted");
+    check(!e.canUndo() && e.serialize()==raw,"Refused additions are atomic");
+    // Full pattern: 24 recordings.
+    for(int i=0;i<22;++i) e.addPatternMotion(80,ops[std::size_t(60+i)]);
+    check(e.patternMotions(80).size()==24,"24 recordings");
+    {const auto full=e.serialize();reject([&]{e.addPatternMotion(80,0x4);},"25th recording accepted");check(e.serialize()==full,"Refused 25th recording is atomic");}
+    // Removal packs the following recordings and leaves an empty last slot.
+    e=d;check(e.removePatternMotion(80,0),"Remove first recording");
+    m=e.patternMotions(80);check(m.size()==1 && m[0].slot==0 && m[0].operation==0x146 && m[0].values[5]==-1,"Following recording moves up");
+    {auto now=e.serialize();check(now[slot(1)]==0xff && now[slot(1)+1]==0xff && now[slot(1)+2]==0x80 && now[slot(0)+2+5]==0x85,"Freed slot is empty; moved bytes kept exactly");}
+    check(e.patternPartParameter(80,1,esx::PartParameter::MotionStatus)==1,"Removing keeps the Motion switch");
+    check(e.undo() && e.serialize()==raw,"Removing is one undo step");
+    reject([&]{e.removePatternMotion(80,2);},"Removing an empty slot accepted");
+    reject([&]{e.removePatternMotion(80,24);},"Slot 25 accepted");
+    check(e.removePatternMotion(80,1) && e.removePatternMotion(80,0) && e.patternMotions(80).empty(),"All recordings removed");
+    check(e.undo() && e.undo() && e.serialize()==raw,"Removals undo in order");
+}
 void noteTests() {
     auto raw=fixture();const auto h=0x200+40*4280;const auto k1=h+330,k2=h+604,ai=h+974;
     // Pattern 40: Keyboard 1 off steps keeping C4 (0xbc), E2 on step 1 and A3 kept on off step 2;
@@ -560,4 +604,4 @@ void noteTests() {
     check(e.patternStep(41,10,5).on && e.patternStep(41,10,5).note==72 && e.patternStep(41,10,5).gate==255,"Pasted Keyboard part carries notes and gates");
 }
 }
-int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();partParameterTests();effectTests();motionTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();partParameterTests();effectTests();motionTests();motionSlotTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

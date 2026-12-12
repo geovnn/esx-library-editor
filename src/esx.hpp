@@ -154,6 +154,8 @@ int patternMotionEffect(int operation);
 std::string patternMotionName(int operation);
 // A value as the ESX-1 shows it: signed, L/C/R, On/Off, filter or LFO names.
 std::string patternMotionValueText(int operation, int value);
+// All recordable operation numbers (TABLE25 "Motion Seq" column), ascending.
+std::vector<int> patternMotionOperations();
 // One change to one step of a motion sequence: value 0..127, or -1 to clear it.
 struct PatternMotionEdit { int step = 0; int value = -1; };
 enum class PatternParameter { Length, Beat, RollType, Swing, FxChain, LastStep, ArpScale, ArpCenterNote };
@@ -256,6 +258,13 @@ public:
     std::vector<PatternMotion> patternMotions(std::size_t patternIndex) const;
     // Applies all edits to one used slot as one undo step.
     bool editPatternMotion(std::size_t patternIndex, int slot, const std::vector<PatternMotionEdit>& edits);
+    // Adds an empty recording (no value on any step) for a recordable parameter,
+    // keeping the used slots packed and ordered by operation number as in the
+    // factory data, and switches the part or effect Motion on (Smooth for parts)
+    // if it was off, in the same undo step. Returns the new slot.
+    int addPatternMotion(std::size_t patternIndex, int operation);
+    // Removes a recording and packs the following ones; Motion switches are kept.
+    bool removePatternMotion(std::size_t patternIndex, int slot);
     bool setPatternEffectParameter(std::size_t patternIndex, int effect, EffectParameter parameter, int value);
     bool setPatternPartParameter(std::size_t patternIndex, int row, PartParameter parameter, int value);
     // Applies all edits as one undo step; only changed bytes are recorded.

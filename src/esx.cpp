@@ -673,6 +673,68 @@ std::string patternMotionValueText(int operation,int value) {
         default: return std::to_string(value);
     }
 }
+std::vector<int> patternMotionOperations() {
+    std::vector<int> result;
+    for(int op=0;op<0x1f0;++op) {
+        if(patternMotionEffect(op)>=0 || (op<0x1e4 && motionParameter(op))) result.push_back(op);
+    }
+    return result;
+}
+namespace {
+using MotionBlock=std::array<std::uint8_t,130>;
+MotionBlock emptyMotionBlock() {MotionBlock b;b.fill(0x80);b[0]=b[1]=0xff;return b;}
+}
+int Document::addPatternMotion(std::size_t index,int operation) {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    const auto recordable=patternMotionOperations();
+    if(!std::binary_search(recordable.begin(),recordable.end(),operation)) throw std::runtime_error("Questo parametro non si può registrare nella motion sequence.");
+    const auto base=0x200+index*4280+1160;
+    std::vector<MotionBlock> blocks;
+    for(int slot=0;slot<patternMotionSlots;++slot) {
+        MotionBlock b;for(std::size_t i=0;i<b.size();++i) b[i]=effectiveRawByte(base+std::size_t(slot)*130+i);
+        const int op=(b[0]<<8)|b[1];
+        if(op==patternMotionEmpty) continue;
+        if(op==operation) throw std::runtime_error(patternMotionName(operation)+" ha già una motion sequence.");
+        blocks.push_back(b);
+    }
+    if(blocks.size()>=std::size_t(patternMotionSlots)) throw std::runtime_error("Il pattern ha già 24 motion sequence, il massimo della ESX-1.");
+    MotionBlock added=emptyMotionBlock();added[0]=std::uint8_t(operation>>8);added[1]=std::uint8_t(operation&255);
+    auto at=std::find_if(blocks.begin(),blocks.end(),[&](const MotionBlock& b){return ((b[0]<<8)|b[1])>operation;});
+    const int slot=int(at-blocks.begin());blocks.insert(at,added);
+    std::vector<std::pair<std::size_t,std::uint8_t>> fields;
+    for(int s=0;s<patternMotionSlots;++s) {
+        const auto b=std::size_t(s)<blocks.size()?blocks[std::size_t(s)]:emptyMotionBlock();
+        for(std::size_t i=0;i<b.size();++i) fields.push_back({1160+std::size_t(s)*130+i,b[i]});
+    }
+    // Switch the Motion of the part (Smooth) or effect on, so the ESX-1 plays it.
+    const int fx=patternMotionEffect(operation),row=patternMotionRow(operation);
+    if(fx>=0) {if(patternEffectParameter(index,fx,EffectParameter::Motion)==0) fields.push_back({1148+std::size_t(fx)*4+3,1});}
+    else {
+        const auto field=partField(row,PartParameter::MotionStatus);
+        if(field && patternPartParameter(index,row,PartParameter::MotionStatus)==0) fields.push_back({field->offset,std::uint8_t(row==15?2:1)});
+    }
+    commitPatternBytes(index,fields);
+    return slot;
+}
+bool Document::removePatternMotion(std::size_t index,int slot) {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(slot<0 || slot>=patternMotionSlots) throw std::runtime_error("Motion sequence non valida.");
+    const auto base=0x200+index*4280+1160;
+    std::vector<MotionBlock> blocks;bool found=false;
+    for(int s=0;s<patternMotionSlots;++s) {
+        MotionBlock b;for(std::size_t i=0;i<b.size();++i) b[i]=effectiveRawByte(base+std::size_t(s)*130+i);
+        if(((b[0]<<8)|b[1])==patternMotionEmpty) continue;
+        if(s==slot) {found=true;continue;}
+        blocks.push_back(b);
+    }
+    if(!found) throw std::runtime_error("Motion sequence vuota.");
+    std::vector<std::pair<std::size_t,std::uint8_t>> fields;
+    for(int s=0;s<patternMotionSlots;++s) {
+        const auto b=std::size_t(s)<blocks.size()?blocks[std::size_t(s)]:emptyMotionBlock();
+        for(std::size_t i=0;i<b.size();++i) fields.push_back({1160+std::size_t(s)*130+i,b[i]});
+    }
+    return commitPatternBytes(index,fields);
+}
 std::vector<PatternMotion> Document::patternMotions(std::size_t index) const {
     if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
     std::vector<PatternMotion> result;
