@@ -188,6 +188,22 @@ class TestApp final : public wxApp {
          check(title->GetLabel().EndsWith("Accent") && motion->GetCount()==2 && !cutoff->IsShown() && find<wxSlider>("Parte Livello")->IsShown(),"Accent shows level and Off/TrigHold motion only");
          choose(motion,1);check(onlyByte(0x200+1130+1,2),"Accent TrigHold must store 2");doc_->undo();panel_->refresh(doc_.get());
          check(doc_->serialize()==base && panel_->selectedPart()==9,"Parameter edits undo exactly; Audio In and Accent leave the sample part selection");}
+        // Pattern effects on A.01 House1.
+        {const auto base=doc_->serialize();const std::size_t fx=0x200+1148;
+         auto* type=find<wxChoice>("Tipo FX2");auto* edit1=find<wxSlider>("FX2 Edit 1");auto* motion=find<wxCheckBox>("FX2 Motion");
+         auto slide=[&](wxSlider* s,int v){s->SetValue(v);wxCommandEvent e(wxEVT_SLIDER,s->GetId());e.SetEventObject(s);e.SetInt(v);s->GetEventHandler()->ProcessEvent(e);};
+         auto release=[&](wxSlider* s){wxScrollEvent e(wxEVT_SCROLL_THUMBRELEASE,s->GetId(),s->GetValue());e.SetEventObject(s);s->GetEventHandler()->ProcessEvent(e);};
+         auto onlyByte=[&](std::size_t offset,std::uint8_t value){const auto now=doc_->serialize();const auto d=changedBytes(base,now);return d.size()==1 && d[0]==offset && now[offset]==value;};
+         check(type->GetSelection()==base[fx+4] && edit1->GetValue()==base[fx+5] && motion->GetValue()==bool(base[fx+7]),"Effect controls must show FX2 of A.01");
+         choose(type,13);check(onlyByte(fx+4,13),"Choosing EQ must write only the FX2 type byte");
+         slide(edit1,100);slide(edit1,127);check(doc_->serialize()[fx+5]==base[fx+5],"An effect slider must not write while dragged");
+         release(edit1);{const auto now=doc_->serialize();check(changedBytes(base,now).size()==2 && now[fx+5]==127,"Releasing must write only the FX2 Edit 1 byte");}
+         check(doc_->undo() && doc_->undo() && doc_->serialize()==base,"Effect type and drag are one undo step each");panel_->refresh(doc_.get());
+         check(type->GetSelection()==base[fx+4],"Undo must restore the effect type");
+         motion->SetValue(!motion->GetValue());{wxCommandEvent e(wxEVT_CHECKBOX,motion->GetId());e.SetInt(motion->GetValue());motion->GetEventHandler()->ProcessEvent(e);}
+         check(onlyByte(fx+7,std::uint8_t(!base[fx+7])),"Motion switch must write its byte");doc_->undo();panel_->refresh(doc_.get());
+         slide(find<wxSlider>("FX3 Edit 2"),3);check(panel_->commit() && onlyByte(fx+8+2,3),"A pending effect value must be flushed by commit");doc_->undo();panel_->refresh(doc_.get());
+         check(doc_->serialize()==base,"Effect edits must undo exactly");}
         // The sequencer keeps its height when the window shrinks and grows again.
         {auto* sequencer=find<wxScrolledWindow>("Sequencer del pattern");
          auto settle=[&]{frame_->Layout();for(int i=0;i<3;++i) {wxTheApp->ProcessPendingEvents();frame_->Layout();}};

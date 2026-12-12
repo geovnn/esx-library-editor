@@ -419,6 +419,39 @@ void partParameterTests() {
     {auto e=d;e.setPatternPartParameter(50,2,P::Cutoff,33);e.pastePatternPart(51,4,e.copyPatternPart(50,2));
      check(e.patternPartParameter(51,4,P::Cutoff)==33 && e.patternPartParameter(51,4,P::ModType)==d.patternPartParameter(50,2,P::ModType),"Pasted Drum part carries its parameters");}
 }
+void effectTests() {
+    using E=esx::EffectParameter;
+    auto raw=fixture();const auto h=0x200+60*4280;
+    // Pattern 60: FX1 Reverb, FX2 BPM Sync Delay with motion on, FX3 EQ; neighbours set.
+    const std::uint8_t fx[12]={0,40,90,0, 1,45,64,1, 13,70,20,0};for(int i=0;i<12;++i) raw[h+1148+i]=fx[i];
+    raw[h+1147]=0x5a;raw[h+1160]=0x12;
+    auto d=esx::Document::parse(raw);
+    check(d.patternEffectParameter(60,0,E::Edit1)==40 && d.patternEffectParameter(60,1,E::Type)==1 && d.patternEffectParameter(60,1,E::Motion)==1 && d.patternEffectParameter(60,2,E::Edit2)==20,"Effect bytes at 1148, 1152, 1156");
+    check(esx::patternEffectTypeName(0)=="Reverb" && esx::patternEffectTypeName(13)=="EQ" && esx::patternEffectTypeName(15)=="HPF","Effect names (TABLE24)");
+    check(esx::patternEffectEditName(1,1)=="Time" && esx::patternEffectEditName(8,2)=="Offset" && esx::patternEffectEditName(10,1)=="Sensitivity" && esx::patternEffectEditName(13,2)=="High Gain (12kHz)","Edit names per type");
+    check(esx::patternEffectEditText(13,1,64)=="0" && esx::patternEffectEditText(13,2,127)=="+63" && esx::patternEffectEditText(8,2,1)=="-63" && esx::patternEffectEditText(8,1,1)=="1","Signed edits for EQ and Talking Mod offset");
+    check(esx::patternEffectEditText(1,1,0)=="1/64" && esx::patternEffectEditText(1,1,127)=="1/1" && esx::patternEffectEditText(3,1,64)=="3/16" && esx::patternEffectEditText(2,1,64)=="64" && esx::patternEffectEditText(1,2,64)=="64","BPM Sync divisions for delay times only");
+    reject([]{esx::patternEffectTypeName(16);},"Type 17 accepted");reject([]{esx::patternEffectEditName(0,3);},"Edit 3 accepted");reject([]{esx::patternEffectEditText(0,1,128);},"Edit value 128 accepted");
+    struct Case {int fx;E parameter;int value;};
+    for(const auto& c:std::vector<Case>{{0,E::Type,15},{0,E::Edit1,0},{1,E::Edit2,127},{1,E::Motion,0},{2,E::Type,4},{2,E::Motion,1},{2,E::Edit1,99}}) {
+        auto e=d;check(e.setPatternEffectParameter(60,c.fx,c.parameter,c.value) && e.patternEffectParameter(60,c.fx,c.parameter)==c.value,"Effect write");
+        auto expected=raw;expected[h+1148+std::size_t(c.fx)*4+std::size_t(c.parameter)]=std::uint8_t(c.value);
+        check(e.serialize()==expected,"An effect write changes exactly one byte");
+        check(e.undo() && e.serialize()==raw && e.redo() && e.serialize()==expected,"Effect undo and redo");
+    }
+    auto e=d;check(!e.setPatternEffectParameter(60,0,E::Edit1,40) && !e.canUndo(),"Unchanged effect value is a no-op");
+    reject([&]{e.setPatternEffectParameter(60,0,E::Type,16);},"Effect type 16 accepted");
+    reject([&]{e.setPatternEffectParameter(60,0,E::Edit1,128);},"Edit 128 accepted");
+    reject([&]{e.setPatternEffectParameter(60,0,E::Motion,2);},"Motion 2 accepted");
+    reject([&]{e.setPatternEffectParameter(60,3,E::Type,0);},"FX4 accepted");
+    reject([&]{e.setPatternEffectParameter(60,-1,E::Type,0);},"FX0 accepted");
+    reject([&]{e.setPatternEffectParameter(256,0,E::Type,0);},"Invalid pattern accepted");
+    reject([&]{e.patternEffectParameter(60,3,E::Type);},"FX4 read accepted");
+    check(!e.canUndo() && e.serialize()==raw,"Refused effect writes are atomic");
+    // Effects travel with the pattern clipboard.
+    e.setPatternEffectParameter(60,2,E::Type,7);e.pastePattern(61,e.copyPattern(60));
+    check(e.patternEffectParameter(61,2,E::Type)==7 && e.patternEffectParameter(61,1,E::Motion)==1,"Pasted pattern carries its effects");
+}
 void noteTests() {
     auto raw=fixture();const auto h=0x200+40*4280;const auto k1=h+330,k2=h+604,ai=h+974;
     // Pattern 40: Keyboard 1 off steps keeping C4 (0xbc), E2 on step 1 and A3 kept on off step 2;
@@ -481,4 +514,4 @@ void noteTests() {
     check(e.patternStep(41,10,5).on && e.patternStep(41,10,5).note==72 && e.patternStep(41,10,5).gate==255,"Pasted Keyboard part carries notes and gates");
 }
 }
-int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();partParameterTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();partParameterTests();effectTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

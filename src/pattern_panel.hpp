@@ -46,7 +46,11 @@ class PatternPanel final : public wxPanel {
     wxStaticText* partTitle_{};
     wxScrolledWindow* inspector_{};
     int paramRow_=0;
-    struct PendingParameter {int pattern,row;esx::PartParameter parameter;int value;};
+    // A slider value not yet written: a part parameter (effect < 0) or an effect Edit.
+    struct PendingParameter {int pattern,row;esx::PartParameter parameter;int value;int effect=-1;esx::EffectParameter effectParameter=esx::EffectParameter::Edit1;};
+    // Pattern effects FX1..FX3 in the inspector.
+    struct EffectControls {wxChoice* type{};wxStaticText *caption1{},*caption2{},*value1{},*value2{};wxSlider *edit1{},*edit2{};wxCheckBox* motion{};};
+    std::array<EffectControls,esx::patternEffectCount> effects_{};
     std::optional<PendingParameter> pendingParameter_;
     struct CallbackTimer final : wxTimer {std::function<void()> fire;void Notify() override {if(fire) fire();}};
     CallbackTimer parameterTimer_;
@@ -263,7 +267,7 @@ class PatternPanel final : public wxPanel {
             if(!has) continue;
             const int value=doc_->patternPartParameter(static_cast<std::size_t>(*selected_),row,c.parameter);
             if(c.slider) {
-                if(pendingParameter_ && pendingParameter_->row==row && pendingParameter_->parameter==c.parameter) continue; // being dragged
+                if(pendingParameter_ && pendingParameter_->effect<0 && pendingParameter_->row==row && pendingParameter_->parameter==c.parameter) continue; // being dragged
                 if(c.slider->GetValue()!=value) c.slider->SetValue(value);
                 c.value->SetLabel(parameterValueText(c.parameter,value));
             } else if(c.check) {
@@ -300,12 +304,13 @@ class PatternPanel final : public wxPanel {
         parameterTimer_.Stop();
         if(!pendingParameter_) return;
         const auto pending=*pendingParameter_;pendingParameter_.reset();
-        writePartParameter(pending.pattern,pending.row,pending.parameter,pending.value);
+        if(pending.effect>=0) writeEffectParameter(pending.pattern,pending.effect,pending.effectParameter,pending.value);
+        else writePartParameter(pending.pattern,pending.row,pending.parameter,pending.value);
     }
     void sliderMoved(std::size_t i) {
         if(updating_ || !doc_ || !selected_) return;
         auto& c=params_[i];const int value=c.slider->GetValue();c.value->SetLabel(parameterValueText(c.parameter,value));
-        if(pendingParameter_ && (pendingParameter_->pattern!=*selected_ || pendingParameter_->row!=paramRow_ || pendingParameter_->parameter!=c.parameter)) flushPartParameter();
+        if(pendingParameter_ && (pendingParameter_->effect>=0 || pendingParameter_->pattern!=*selected_ || pendingParameter_->row!=paramRow_ || pendingParameter_->parameter!=c.parameter)) flushPartParameter();
         pendingParameter_=PendingParameter{*selected_,paramRow_,c.parameter,value};
         parameterTimer_.StartOnce(400);
     }
@@ -316,6 +321,99 @@ class PatternPanel final : public wxPanel {
         else {const int item=c.choice->GetSelection();if(item<0 || std::size_t(item)>=c.values.size()) return;value=c.values[std::size_t(item)];}
         if(c.choice && !esx::patternPartParameterValid(paramRow_,c.parameter,value)) {updatePartParameters();return;} // "Valore esistente" kept as is
         writePartParameter(*selected_,paramRow_,c.parameter,value);
+    }
+    static wxString effectValueText(int type,int edit,int value) {
+        return wxString::FromUTF8(esx::patternEffectEditText(type,edit,value)); // divisions and signed values as on the ESX-1
+    }
+    void updateEffects() {
+        if(!effects_[0].type) return;
+        const bool valid=doc_ && selected_.has_value();
+        for(int fx=0;fx<esx::patternEffectCount;++fx) {
+            auto& c=effects_[std::size_t(fx)];
+            for(wxWindow* w:{static_cast<wxWindow*>(c.type),static_cast<wxWindow*>(c.edit1),static_cast<wxWindow*>(c.edit2),static_cast<wxWindow*>(c.motion)}) w->Enable(valid);
+            if(!valid) {c.type->SetSelection(wxNOT_FOUND);c.value1->SetLabel("");c.value2->SetLabel("");c.motion->SetValue(false);continue;}
+            const auto index=static_cast<std::size_t>(*selected_);
+            const int type=doc_->patternEffectParameter(index,fx,esx::EffectParameter::Type);
+            // Out-of-range types are shown and kept; their Edit names are unknown.
+            const bool known=type<esx::patternEffectTypes;
+            if(int(c.type->GetCount())>esx::patternEffectTypes) c.type->Delete(esx::patternEffectTypes);
+            if(!known) c.type->Append(wxString::Format(wxS("Valore esistente (%d)"),type));
+            c.type->SetSelection(known?type:esx::patternEffectTypes);
+            c.caption1->SetLabel(known?wxString::FromUTF8(esx::patternEffectEditName(type,1)):wxString("Edit 1"));
+            c.caption2->SetLabel(known?wxString::FromUTF8(esx::patternEffectEditName(type,2)):wxString("Edit 2"));
+            const int pendingEdit=pendingParameter_ && pendingParameter_->effect==fx?(pendingParameter_->effectParameter==esx::EffectParameter::Edit1?1:2):0;
+            for(int edit=1;edit<=2;++edit) {
+                if(edit==pendingEdit) continue; // being dragged
+                auto* slider=edit==1?c.edit1:c.edit2;auto* value=edit==1?c.value1:c.value2;
+                const int v=std::min(127,doc_->patternEffectParameter(index,fx,edit==1?esx::EffectParameter::Edit1:esx::EffectParameter::Edit2));
+                if(slider->GetValue()!=v) slider->SetValue(v);
+                value->SetLabel(known?effectValueText(type,edit,v):wxString::Format(wxS("%d"),v));
+            }
+            c.motion->SetValue(doc_->patternEffectParameter(index,fx,esx::EffectParameter::Motion)!=0);
+        }
+    }
+    bool writeEffectParameter(int pattern,int fx,esx::EffectParameter parameter,int value) {
+        if(!doc_ || pattern<0 || std::size_t(pattern)>=doc_->patterns().size()) return false;
+        try {
+            const auto index=static_cast<std::size_t>(pattern);
+            if(doc_->setPatternEffectParameter(index,fx,parameter,value)) {
+                const int type=doc_->patternEffectParameter(index,fx,esx::EffectParameter::Type);
+                wxString what;
+                if(parameter==esx::EffectParameter::Type) what=wxString::FromUTF8("tipo ")+text(esx::patternEffectTypeName(value));
+                else if(parameter==esx::EffectParameter::Motion) what=value?wxString::FromUTF8("motion sequence attiva"):wxString::FromUTF8("motion sequence disattivata");
+                else {const int edit=parameter==esx::EffectParameter::Edit1?1:2;what=type<esx::patternEffectTypes?text(esx::patternEffectEditName(type,edit))+" "+effectValueText(type,edit,value):wxString::Format(wxS("Edit %d %d"),edit,value);}
+                const auto message=wxString::Format(wxS("FX%d: "),fx+1)+what+wxString::FromUTF8(". Salva una copia ESX per conservare la modifica.");
+                if(changed_) changed_();notifyActivity(message.utf8_string());
+            }
+            return true;
+        } catch(const std::exception& e) {report(e.what());updateEffects();return false;}
+    }
+    void effectSliderMoved(int fx,int edit) {
+        if(updating_ || !doc_ || !selected_) return;
+        auto& c=effects_[std::size_t(fx)];auto* slider=edit==1?c.edit1:c.edit2;const int value=slider->GetValue();
+        const int type=doc_->patternEffectParameter(static_cast<std::size_t>(*selected_),fx,esx::EffectParameter::Type);
+        (edit==1?c.value1:c.value2)->SetLabel(type<esx::patternEffectTypes?effectValueText(type,edit,value):wxString::Format(wxS("%d"),value));
+        const auto parameter=edit==1?esx::EffectParameter::Edit1:esx::EffectParameter::Edit2;
+        if(pendingParameter_ && (pendingParameter_->effect!=fx || pendingParameter_->effectParameter!=parameter || pendingParameter_->pattern!=*selected_)) flushPartParameter();
+        PendingParameter pending{*selected_,0,esx::PartParameter::Level,value};pending.effect=fx;pending.effectParameter=parameter;pendingParameter_=pending;
+        parameterTimer_.StartOnce(400);
+    }
+    void effectChanged(int fx,esx::EffectParameter parameter) {
+        if(updating_ || !doc_ || !selected_ || !commit()) return;
+        auto& c=effects_[std::size_t(fx)];int value=0;
+        if(parameter==esx::EffectParameter::Type) {value=c.type->GetSelection();if(value<0 || value>=esx::patternEffectTypes) {updateEffects();return;}}
+        else value=c.motion->GetValue()?1:0;
+        writeEffectParameter(*selected_,fx,parameter,value);
+    }
+    void buildEffects(wxWindow* inspector,wxSizer* right) {
+        auto* title=label(inspector,"Effetti");title->SetFont(title->GetFont().Bold());right->Add(title,0,wxBOTTOM,6);
+        wxArrayString types;for(int t=0;t<esx::patternEffectTypes;++t) types.Add(text(esx::patternEffectTypeName(t)));
+        for(int fx=0;fx<esx::patternEffectCount;++fx) {
+            auto& c=effects_[std::size_t(fx)];const auto name=wxString::Format(wxS("FX%d"),fx+1);
+            auto* grid=new wxFlexGridSizer(3,4,6);grid->AddGrowableCol(1);
+            auto* caption=label(inspector,name);caption->SetMinSize(wxSize(FromDIP(84),-1));caption->SetFont(caption->GetFont().Bold());
+            c.type=new wxChoice(inspector,wxID_ANY,wxDefaultPosition,wxDefaultSize,types);c.type->SetName("Tipo "+name);c.type->SetMinSize(wxSize(0,-1));
+            c.type->SetToolTip(wxString::FromUTF8("Tipo di effetto. Le parti lo ricevono con «Mandata FX»; «Catena FX» collega gli effetti fra loro."));
+            grid->Add(caption,0,wxALIGN_CENTER_VERTICAL);grid->Add(c.type,1,wxEXPAND|wxALIGN_CENTER_VERTICAL);grid->AddSpacer(0);
+            for(int edit=1;edit<=2;++edit) {
+                auto*& cap=edit==1?c.caption1:c.caption2;auto*& slider=edit==1?c.edit1:c.edit2;auto*& value=edit==1?c.value1:c.value2;
+                cap=label(inspector,wxString::Format(wxS("Edit %d"),edit));cap->SetMinSize(wxSize(FromDIP(84),-1));
+                slider=new wxSlider(inspector,wxID_ANY,0,0,127);slider->SetName(wxString::Format(wxS("%s Edit %d"),name,edit));
+                slider->SetToolTip(wxString::FromUTF8("Parametro dell'effetto (Edit "+std::to_string(edit)+" sulla ESX-1). Per i delay BPM Sync il tempo è mostrato come divisione dello step, ricavata dividendo 0–127 in 14 parti uguali: non verificata sullo strumento."));
+                value=label(inspector,"");value->SetMinSize(wxSize(FromDIP(34),-1));
+                slider->Bind(wxEVT_SLIDER,[this,fx,edit](wxCommandEvent&){effectSliderMoved(fx,edit);});
+                for(auto type:{wxEVT_SCROLL_THUMBRELEASE,wxEVT_SCROLL_CHANGED}) slider->Bind(type,[this](wxScrollEvent& e){flushPartParameter();e.Skip();});
+                grid->Add(cap,0,wxALIGN_CENTER_VERTICAL);grid->Add(slider,1,wxEXPAND|wxALIGN_CENTER_VERTICAL);grid->Add(value,0,wxALIGN_CENTER_VERTICAL);
+            }
+            auto* motionCaption=label(inspector,"Motion");motionCaption->SetToolTip(wxString::FromUTF8("Riproduce la motion sequence registrata per questo effetto."));
+            c.motion=new wxCheckBox(inspector,wxID_ANY,"");c.motion->SetName(name+" Motion");c.motion->SetToolTip(motionCaption->GetToolTipText());
+            grid->Add(motionCaption,0,wxALIGN_CENTER_VERTICAL);grid->Add(c.motion,0,wxALIGN_CENTER_VERTICAL);grid->AddSpacer(0);
+            for(auto item:grid->GetChildren()) if(auto* w=item->GetWindow()) w->SetWindowVariant(wxWINDOW_VARIANT_SMALL);
+            c.type->Bind(wxEVT_CHOICE,[this,fx](wxCommandEvent&){effectChanged(fx,esx::EffectParameter::Type);});
+            c.motion->Bind(wxEVT_CHECKBOX,[this,fx](wxCommandEvent&){effectChanged(fx,esx::EffectParameter::Motion);});
+            right->Add(grid,0,wxEXPAND|wxBOTTOM,FromDIP(8));
+        }
+        right->AddSpacer(FromDIP(6));
     }
     void buildPartParameters(wxWindow* inspector,wxSizer* right) {
         using P=esx::PartParameter;
@@ -531,7 +629,7 @@ class PatternPanel final : public wxPanel {
         if(valid) {
             const auto& p=doc_->patterns()[*selected_];slot_->SetLabel(text(p.slot()));name_->ChangeValue(text(p.name));tempo_->ChangeValue(bpm(p.tempo));
         } else {slot_->SetLabel("");name_->ChangeValue("Nessun pattern selezionato");tempo_->ChangeValue("");}
-        updateParameters();updateStatus();steps_->setPattern(doc_,valid?selected_:std::optional<int>{});updating_=false;updatePart();updatePartParameters();GetSizer()->Layout();
+        updateParameters();updateStatus();steps_->setPattern(doc_,valid?selected_:std::optional<int>{});updating_=false;updatePart();updateEffects();updatePartParameters();GetSizer()->Layout();
     }
     void filter() {
         updating_=true;list_->DeleteAllItems();visible_.clear();
@@ -708,7 +806,7 @@ public:
             parameters_[i]->Bind(wxEVT_CHOICE,[this,i](wxCommandEvent&){changeParameter(i);});
         }
         right->Add(grid,0,wxEXPAND|wxBOTTOM,14);
-        inspector_=inspector;buildPartParameters(inspector,right);
+        inspector_=inspector;buildEffects(inspector,right);buildPartParameters(inspector,right);
         inspector->SetSizer(right);main->Add(inspector,0,wxEXPAND);
         auto* outer=new wxBoxSizer(wxVERTICAL);outer->Add(main,1,wxEXPAND|wxALL,16);SetSizer(outer);
         browser->Bind(wxEVT_SIZE,[browser,filters](wxSizeEvent& e){const bool narrow=e.GetSize().x<browser->FromDIP(340);filters->SetOrientation(narrow?wxVERTICAL:wxHORIZONTAL);auto* item=filters->GetItem(std::size_t(0));item->SetFlag(narrow?wxEXPAND|wxBOTTOM:wxRIGHT);item->SetProportion(narrow?0:1);browser->Layout();e.Skip();});

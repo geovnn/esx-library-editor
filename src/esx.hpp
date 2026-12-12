@@ -120,6 +120,18 @@ constexpr int partParameterCount = 21;
 bool patternPartHasParameter(int row, PartParameter parameter);
 std::pair<int,int> patternPartParameterRange(int row, PartParameter parameter);
 bool patternPartParameterValid(int row, PartParameter parameter, int value);
+// Pattern effects FX1..FX3 (TABLE11 at pattern bytes 1148, 1152, 1156): type
+// 0..15 (TABLE24), Edit 1 and Edit 2 0..127, motion sequence switch 0..1.
+constexpr int patternEffectCount = 3;
+constexpr int patternEffectTypes = 16;
+enum class EffectParameter { Type, Edit1, Edit2, Motion };
+std::string patternEffectTypeName(int type);
+// Name of Edit 1 or 2 for an effect type, as on the ESX-1 (TABLE24).
+std::string patternEffectEditName(int type, int edit);
+// Display of an Edit value: signed for EQ gains and the Talking Mod offset
+// (64 = 0); for BPM-synchronised delay times the step division, assuming the
+// 14 divisions of *T24-1 split 0..127 evenly as Korg's other value tables do.
+std::string patternEffectEditText(int type, int edit, int value);
 enum class PatternParameter { Length, Beat, RollType, Swing, FxChain, LastStep, ArpScale, ArpCenterNote };
 // Valid range of the user-facing value of each parameter.
 std::pair<int,int> patternParameterRange(PatternParameter parameter);
@@ -215,6 +227,8 @@ public:
     // when the row has no such data.
     PatternStep patternStep(std::size_t patternIndex, int row, int step) const;
     int patternPartParameter(std::size_t patternIndex, int row, PartParameter parameter) const;
+    int patternEffectParameter(std::size_t patternIndex, int effect, EffectParameter parameter) const;
+    bool setPatternEffectParameter(std::size_t patternIndex, int effect, EffectParameter parameter, int value);
     bool setPatternPartParameter(std::size_t patternIndex, int row, PartParameter parameter, int value);
     // Applies all edits as one undo step; only changed bytes are recorded.
     bool editPatternSteps(std::size_t patternIndex, int row, const std::vector<PatternStepEdit>& edits);

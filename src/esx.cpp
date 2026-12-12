@@ -561,6 +561,43 @@ bool Document::setPatternPartParameter(std::size_t index,int row,PartParameter p
     const auto next=std::uint8_t((current&~mask)|(value<<field->shift));
     return commitPatternHeader(index,int(field->offset),{next});
 }
+std::string patternEffectTypeName(int type) {
+    static const char* names[]={"Reverb","BPM Sync Delay","Short Delay","Mod Delay","Grain Shifter","Cho/Flg","Phaser","Ring Mod",
+        "Talking Mod","Pitch Shifter","Compressor","Distortion","Decimator","EQ","LPF","HPF"};
+    if(type<0 || type>=patternEffectTypes) throw std::runtime_error("Tipo di effetto non valido.");
+    return names[type];
+}
+std::string patternEffectEditName(int type,int edit) {
+    static const char* names[][2]={{"Time","Level"},{"Time","Depth"},{"Time","Depth"},{"Time","Depth"},{"Speed","Depth"},{"LFO Rate","Depth"},
+        {"LFO Rate","Depth"},{"Frequency","Balance"},{"Formant","Offset"},{"Pitch","Balance"},{"Sensitivity","Attack"},{"Gain","Level"},
+        {"Sampling Freq","Sampling Bit"},{"Low Gain (80Hz)","High Gain (12kHz)"},{"Cutoff Freq","Resonance"},{"Cutoff Freq","Resonance"}};
+    if(type<0 || type>=patternEffectTypes) throw std::runtime_error("Tipo di effetto non valido.");
+    if(edit!=1 && edit!=2) throw std::runtime_error("Edit dell'effetto non valido.");
+    return names[type][edit-1];
+}
+std::string patternEffectEditText(int type,int edit,int value) {
+    if(value<0 || value>127) throw std::runtime_error("Valore dell'effetto non valido.");
+    patternEffectEditName(type,edit);
+    const bool isSigned=(type==13) || (type==8 && edit==2);
+    if(isSigned) {const int v=value-64;return v>0?"+"+std::to_string(v):std::to_string(v);}
+    if((type==1 || type==3) && edit==1) {
+        static const char* divisions[]={"1/64","1/32","1/24","1/16","1/12","1/8","1/6","3/16","1/4","1/3","3/8","1/2","3/4","1/1"};
+        return divisions[value*14/128];
+    }
+    return std::to_string(value);
+}
+int Document::patternEffectParameter(std::size_t index,int effect,EffectParameter parameter) const {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(effect<0 || effect>=patternEffectCount) throw std::runtime_error("Effetto non valido.");
+    return effectiveRawByte(0x200+index*4280+1148+std::size_t(effect)*4+std::size_t(parameter));
+}
+bool Document::setPatternEffectParameter(std::size_t index,int effect,EffectParameter parameter,int value) {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(effect<0 || effect>=patternEffectCount) throw std::runtime_error("Effetto non valido.");
+    const int maximum=parameter==EffectParameter::Type?patternEffectTypes-1:parameter==EffectParameter::Motion?1:127;
+    if(value<0 || value>maximum) throw std::runtime_error("Valore non valido per FX"+std::to_string(effect+1)+".");
+    return commitPatternHeader(index,1148+effect*4+int(parameter),{std::uint8_t(value)});
+}
 bool Document::undo() {
     if(!canUndo()) return false;
     const auto& batch=history_[historyPosition_-1];

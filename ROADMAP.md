@@ -45,7 +45,8 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] Griglia degli step per Drum, Stretch, Slice, Audio In e Accent (128 step in 8 battute); le righe Keyboard, inizialmente in sola lettura, sono ora modificabili con l’editor delle note.
 - [x] Editor delle note Keyboard (nota e gate) e gate Audio In.
 - [x] Parametri di suono delle parti (filtro, livello, pan, pitch/glide, inviluppo, modulazione, mandata FX, motion) per tutte le 16 righe.
-- [ ] Riproduzione del pattern, effetti, motion sequence, numero di slice, song e impostazioni globali.
+- [x] Effetti del pattern FX1–FX3: tipo, Edit 1/2 con i nomi della ESX-1, interruttore della motion sequence.
+- [ ] Riproduzione del pattern, motion sequence, numero di slice, song e impostazioni globali.
 
 ## Collaudo UI 0.3
 
@@ -311,3 +312,11 @@ Interfaccia: sezione «Parte» nell’ispettore per la riga selezionata (righe d
 Divisore: wxSplitterWindow invia `SASH_POS_CHANGED` anche durante i ridimensionamenti, e questo sovrascriveva l’altezza preferita. Ora l’altezza preferita del sequencer cambia solo con un trascinamento (`SASH_POS_CHANGING`) e viene applicata con `SASH_POS_RESIZE`; l’elenco dei pattern conserva almeno 100 punti.
 
 Verifiche: 3261 controlli del motore Pattern (ogni parametro di ogni riga contro una tabella degli offset scritta separatamente: presenza, lettura, scrittura dei soli bit, bit riservati, rilettura, Annulla/Ripristina, intervalli, Accent Off/TrigHold, appunti delle parti); 102 controlli nativi del pannello (cursore che non scrive durante il trascinamento e scrive un solo byte al rilascio, valore in sospeso scritto da `commit()`, menu, casella Reverse su un solo bit, Keyboard/Audio In/Accent, altezza del sequencer ripristinata dopo 760×520). 9 suite CTest superate. Collaudo interattivo macOS con mouse reale su copia della fixture: trascinamento del Livello di Drum 1 da 73 a 29, un Annulla riporta 73 e un Ripristina 29; finestra a 760×520 e ritorno a 1380×836 con tutte le 16 righe; clic su «Audio In» con i soli parametri previsti. Non verificati: effetto sonoro dei parametri (l’ascolto non li simula), Windows/Linux, strumento.
+
+## Effetti del pattern
+
+Motore: `EffectParameter` (tipo, Edit 1, Edit 2, motion) sui 4 byte di ciascun effetto (TABLE11, byte 1148, 1152, 1156 del pattern); nomi dei 16 tipi e dei loro Edit dalla TABLE24; valori con segno per i guadagni EQ e l’Offset del Talking Mod. Nei 256 pattern factory i tipi sono 0–15, gli Edit 0–127 e la motion 0/1, senza bit fuori intervallo. Le 14 divisioni dei delay BPM Sync (*T24-1) non hanno soglie documentate: sono ricavate con la stessa divisione in parti uguali che le tabelle *T1-3, *T1-6 e *T1-9 usano (per esempio 0x00–0x2A, 0x2B–0x55, 0x56–0x7F per tre valori); da verificare sullo strumento. Il campo Sensitivity del Compressor è documentato come −2400~+2400 ma memorizzato come 0–127: è mostrato il valore memorizzato.
+
+Interfaccia: sezione «Effetti» nell’ispettore fra i parametri del pattern e quelli della parte; i cursori usano lo stesso meccanismo dei parametri delle parti (un trascinamento = un passo di Annulla).
+
+Verifiche: 3300 controlli del motore Pattern (39 nuovi: offset, nomi, valori mostrati, scrittura di un solo byte, Annulla/Ripristina, rifiuti, appunti dei pattern); 111 controlli nativi del pannello (tipo, cursore che scrive solo al rilascio, interruttore della motion, valore in sospeso scritto da `commit()`). 9 suite CTest superate. Collaudo interattivo macOS con mouse e tastiera reali su copia della fixture: FX2 di A.01 da Reverb a BPM Sync Delay con etichette aggiornate (Time 1/6, Depth), Annulla dal menu con ritorno a Reverb, Time 63, Level 89. Non verificati: effetto sonoro, soglie delle divisioni BPM Sync sullo strumento, Windows/Linux.
