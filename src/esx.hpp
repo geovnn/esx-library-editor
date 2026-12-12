@@ -178,11 +178,28 @@ struct PatternTransferPreview {
     std::vector<SongReference> sourceSongs, destinationSongs;
     std::size_t sourceSongPositions = 0, destinationSongPositions = 0;
 };
+// Songs (TABLE16: 64 x 528 bytes at 0x130000). Each position plays a
+// pattern (0..255 = A.01..D.64) transposed by a note offset (-24..+24).
+// Recorded song events (TABLE17-21, 8 bytes, at most 20000 for all songs)
+// are packed at 0x138400 in song order, each naming its song position.
+constexpr int songCount = 64;
+constexpr int songMaxPositions = 256;
+constexpr int songMaxEvents = 20000;
+struct SongPosition {
+    int pattern = 0, noteOffset = 0;
+    bool operator==(const SongPosition& other) const { return pattern == other.pattern && noteOffset == other.noteOffset; }
+    bool operator!=(const SongPosition& other) const { return !(*this == other); }
+};
 struct Song {
     int number = 0, length = 1, events = 0;
     std::string name;
     double tempo = 120;
+    bool tempoLock = false, muteHold = false;
+    int nextSong = 0; // 0 = Off, 1..64 = song 01..64
+    std::vector<SongPosition> positions; // length entries
+    std::string slot() const;
 };
+enum class SongParameter { TempoLock, MuteHold, NextSong };
 struct DeletionPreview {
     std::vector<int> numbers;
     std::vector<int> patterns; // Unique affected pattern slots, not part count.
@@ -292,6 +309,23 @@ public:
     bool pastePatternPart(std::size_t patternIndex, int part, const PartData& data);
     bool resetPatternPart(std::size_t patternIndex, int part);
     bool swapPatternParts(std::size_t patternIndex, int firstPart, int secondPart);
+    // Songs. An empty name stores eight spaces, as the blank factory songs.
+    bool renameSong(std::size_t songIndex, const std::string& name);
+    bool setSongTempo(std::size_t songIndex, int tenthsBpm); // 200..3000
+    bool setSongParameter(std::size_t songIndex, SongParameter parameter, int value); // 0/1, NextSong 0..64
+    bool setSongPosition(std::size_t songIndex, int position, SongPosition value);
+    // Recorded events per position of a song (size = length).
+    std::vector<int> songPositionEvents(std::size_t songIndex) const;
+    // Empty when the event area is laid out as the ESX-1 writes it (counts
+    // within 20000, every event on an existing position of its song);
+    // otherwise why positions cannot be inserted, removed or moved.
+    std::string songEventProblem() const;
+    // Structural edits keep the recorded events with their positions: events
+    // after an inserted or removed position are renumbered, the events of a
+    // removed position are deleted and the following songs' events packed.
+    bool insertSongPosition(std::size_t songIndex, int position, SongPosition value);
+    bool removeSongPosition(std::size_t songIndex, int position);
+    bool moveSongPosition(std::size_t songIndex, int from, int to);
     bool canUndo() const { return historyPosition_ != 0; }
     bool canRedo() const { return historyPosition_ != history_.size(); }
     bool undo();
@@ -372,6 +406,11 @@ private:
     void applyName(int number, const NameBytes& value);
     void rebuildSamples();
     void rebuildPatterns();
+    void rebuildSongs();
+    bool commitRawBytes(const std::map<std::size_t,std::uint8_t>& bytes);
+    // Rewrites one song's positions (with its length) and events.
+    bool commitSongLayout(std::size_t songIndex, const std::vector<SongPosition>& positions, const std::vector<std::array<std::uint8_t,8>>& events);
+    std::vector<std::array<std::uint8_t,8>> songEvents(std::size_t songIndex) const;
     void applyAssignments(const std::vector<AssignmentEdit>& changes, bool forward);
     void applyEdit(const Edit& change, bool forward);
     void captureRangeChange(Edit& change, std::optional<SampleRange> after = {});

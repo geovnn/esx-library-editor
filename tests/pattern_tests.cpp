@@ -456,6 +456,69 @@ void sliceTests() {
     check(e.setPatternSample(70,2,1) && e.patternPartSliceCount(70,2)==4 && e.setPatternPartSlice(70,2,1),"Slice after assigning a slice sample");
     check(e.pastePatternPart(70,4,e.copyPatternPart(70,2)) && e.patternPartSlice(70,4)==1,"Slice travels with the part clipboard");
 }
+void songTests() {
+    using SP=esx::SongParameter;
+    auto raw=fixture();const std::size_t s0=0x130000,s1=s0+528,s2=s0+2*528,ev=0x138400;
+    // Song 0 (A.01 A.02 A.01 A.03): 3 events on positions 0, 1, 3; Song 1 (1 position): 2 events; Song 2: 1 event.
+    raw[s0+10]=1;raw[s0+13]=3;raw[s0+272+1]=0xfe;be16(raw,s0+14,3);
+    be16(raw,s1+14,2);std::copy_n("SECOND  ",8,raw.begin()+s2);be16(raw,s2+8,(90<<7)|5);be16(raw,s2+14,1);
+    const std::uint8_t events[6][8]={{0,0x00,1,0xf7,0,0,0x53,0xe7},{1,0x13,0x40,0,5,0,0,0},{3,0x7f,2,3,0,0,0x3c,0x80},
+                                     {0,0x20,1,0xf7,0,0,0x43,0xe7},{0,0x21,0x40,0,6,0,0,0},{0,0x05,2,3,0,0,0x2d,0}};
+    for(int i=0;i<6;++i) std::copy_n(events[i],8,raw.begin()+ev+i*8);
+    auto d=esx::Document::parse(raw);
+    const auto& song=d.songs()[0];
+    check(song.slot()=="01" && song.name=="SongOne" && song.length==4 && song.tempoLock && !song.muteHold && song.nextSong==3 && song.events==3,"Song header fields");
+    check(song.positions.size()==4 && song.positions[1].pattern==1 && song.positions[1].noteOffset==-2 && song.positions[3].pattern==2,"Song positions with signed note offsets");
+    check(d.songs()[2].name=="SECOND" && std::abs(d.songs()[2].tempo-90.5)<1e-9 && d.songs()[1].name.empty(),"Other songs");
+    check(d.songEventProblem().empty() && d.songPositionEvents(0)==std::vector<int>{1,1,0,1} && d.songPositionEvents(1)==std::vector<int>{2},"Events per position");
+    auto onlyBytes=[&](const esx::Document& e,std::vector<std::pair<std::size_t,std::uint8_t>> expected){
+        auto want=raw;for(const auto& [o,v]:expected) want[o]=v;return e.serialize()==want;};
+    {auto e=d;check(e.renameSong(0,"Live 1") && e.songs()[0].name=="Live 1" && onlyBytes(e,{{s0,'L'},{s0+1,'i'},{s0+2,'v'},{s0+3,'e'},{s0+4,' '},{s0+5,'1'},{s0+6,' '},{s0+7,' '}}),"Song rename writes the name bytes");
+     check(e.undo() && e.serialize()==raw && e.redo(),"Song rename undo/redo");
+     check(e.renameSong(0,"") && e.songs()[0].name.empty() && [&]{const auto b=e.serialize();return std::all_of(b.begin()+s0,b.begin()+s0+8,[](std::uint8_t c){return c==' ';});}(),"An empty song name stores spaces");
+     check(!e.renameSong(1,"") && !e.renameSong(1,"   "),"Blank name on a blank song is a no-op");
+     reject([&]{e.renameSong(0,"TOOLONGNAME");},"Song name of 11 characters accepted");reject([&]{e.renameSong(0,"Caffè");},"Accented song name accepted");}
+    {auto e=d;check(e.setSongTempo(2,1285) && std::abs(e.songs()[2].tempo-128.5)<1e-9 && onlyBytes(e,{{s2+8,std::uint8_t(((128<<7)|5)>>8)},{s2+9,std::uint8_t(((128<<7)|5)&255)}}),"Song tempo packed as on patterns");
+     check(!e.setSongTempo(2,1285),"Same tempo is a no-op");reject([&]{e.setSongTempo(2,199);},"Tempo 19.9 accepted");reject([&]{e.setSongTempo(2,3001);},"Tempo 300.1 accepted");}
+    {auto e=d;check(e.setSongParameter(0,SP::TempoLock,0) && !e.songs()[0].tempoLock && onlyBytes(e,{{s0+10,0}}),"Tempo lock off");
+     check(e.setSongParameter(0,SP::MuteHold,1) && e.songs()[0].muteHold,"Mute hold on");
+     check(e.setSongParameter(0,SP::NextSong,64) && e.songs()[0].nextSong==64 && e.setSongParameter(0,SP::NextSong,0) && e.songs()[0].nextSong==0,"Next song 64 and Off");
+     check(!e.setSongParameter(0,SP::MuteHold,1),"Unchanged switch is a no-op");
+     reject([&]{e.setSongParameter(0,SP::NextSong,65);},"Next song 65 accepted");reject([&]{e.setSongParameter(0,SP::TempoLock,2);},"Tempo lock 2 accepted");
+     reject([&]{e.setSongParameter(64,SP::TempoLock,1);},"Song 65 accepted");}
+    {auto e=d;check(e.setSongPosition(0,2,{255,-24}) && onlyBytes(e,{{s0+16+2,255},{s0+272+2,0xe8}}) && e.songs()[0].positions[2]==esx::SongPosition{255,-24},"Position pattern and note offset");
+     reject([&]{e.setSongPosition(0,4,{0,0});},"Position past the length accepted");reject([&]{e.setSongPosition(0,0,{256,0});},"Pattern 256 accepted");
+     reject([&]{e.setSongPosition(0,0,{0,25});},"Note offset 25 accepted");}
+    {auto e=d;check(e.insertSongPosition(0,1,{7,12}) && e.songs()[0].length==5 && e.songs()[0].positions[1]==esx::SongPosition{7,12} && e.songs()[0].positions[2].pattern==1,"Insert a position");
+     const auto b=e.serialize();
+     check(b[s0+11]==4 && b[ev]==0 && b[ev+8]==2 && b[ev+16]==4 && b[ev+24]==0 && b[ev+40]==0 && e.songPositionEvents(0)==std::vector<int>{1,0,1,0,1},"Insert renumbers the following events only");
+     check(e.undo() && e.serialize()==raw && e.redo() && e.serialize()==b,"Insert is one undo step");
+     check(e.insertSongPosition(0,5,{9,0}) && e.songs()[0].positions[5].pattern==9,"Append at the end");}
+    {auto e=d;check(e.removeSongPosition(0,1) && e.songs()[0].length==3 && e.songs()[0].events==2 && e.songs()[0].positions[1].pattern==0,"Remove a position with its event");
+     const auto b=e.serialize();
+     check(b[s0+11]==2 && b[s0+16+3]==0 && b[s0+272+3]==0 && b[s0+15]==2,"Freed position cleared, event count updated");
+     check(std::equal(raw.begin()+ev,raw.begin()+ev+8,b.begin()+ev) && b[ev+8]==2 && std::equal(raw.begin()+ev+17,raw.begin()+ev+24,b.begin()+ev+9),"Remaining events renumbered");
+     check(std::equal(raw.begin()+ev+24,raw.begin()+ev+48,b.begin()+ev+16) && std::all_of(b.begin()+ev+40,b.begin()+ev+48,[](std::uint8_t c){return c==0;}),"Following songs' events packed, tail cleared");
+     check(e.songs()[1].events==2 && e.songPositionEvents(1)==std::vector<int>{2} && e.songEventProblem().empty(),"Other songs keep their events");
+     check(e.undo() && e.serialize()==raw,"Remove is one undo step");
+     check(e.removeSongPosition(0,2) && e.serialize()[s0+15]==3 && e.songs()[0].positions[2].pattern==2,"Removing a position without events keeps the events");}
+    {auto e=d;check(e.moveSongPosition(0,0,3) && e.songs()[0].positions[3].pattern==0 && e.songs()[0].positions[0]==esx::SongPosition{1,-2},"Move the first position to the end");
+     const auto b=e.serialize();
+     check(b[ev]==0 && b[ev+1]==0x13 && b[ev+8]==2 && b[ev+9]==0x7f && b[ev+16]==3 && b[ev+17]==0x00 && std::equal(raw.begin()+ev+24,raw.begin()+ev+48,b.begin()+ev+24),"Events follow their positions and stay sorted");
+     check(e.moveSongPosition(0,3,0) && e.serialize()==raw,"Moving back restores the bytes");
+     check(!e.moveSongPosition(0,1,1),"Move onto itself is a no-op");}
+    {auto e=d;reject([&]{e.removeSongPosition(1,0);},"Removing the only position accepted");
+     reject([&]{e.insertSongPosition(0,5,{0,0});},"Insert past the end accepted");reject([&]{e.moveSongPosition(0,0,4);},"Move past the end accepted");
+     for(int i=1;i<256;++i) e.insertSongPosition(3,i,{i,0});
+     check(e.songs()[3].length==256,"256 positions");reject([&]{e.insertSongPosition(3,0,{0,0});},"257th position accepted");}
+    // Events on positions that do not exist: structural edits of songs with events are refused.
+    {auto bad=raw;bad[ev+16]=9;auto e=esx::Document::parse(bad);
+     check(!e.songEventProblem().empty() && e.songPositionEvents(0)==std::vector<int>{0,0,0,0},"Unrecognised event layout reported");
+     reject([&]{e.insertSongPosition(0,0,{0,0});},"Insert with unrecognised events accepted");
+     check(e.setSongPosition(0,0,{5,0}) && e.insertSongPosition(4,1,{0,0}),"Positions of songs without events stay editable");}
+    // Pattern moves still update the edited positions.
+    {auto e=d;e.insertSongPosition(0,0,{5,0});check(e.transferPattern(5,9,esx::PatternTransferMode::Move,true,true) && e.songs()[0].positions[0].pattern==9,"Pattern move updates an inserted position");}
+}
 void effectTests() {
     using E=esx::EffectParameter;
     auto raw=fixture();const auto h=0x200+60*4280;
@@ -640,4 +703,4 @@ void noteTests() {
     check(e.patternStep(41,10,5).on && e.patternStep(41,10,5).note==72 && e.patternStep(41,10,5).gate==255,"Pasted Keyboard part carries notes and gates");
 }
 }
-int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();partParameterTests();sliceTests();effectTests();motionTests();motionSlotTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();partStatusTests();stepTests();noteTests();partParameterTests();sliceTests();songTests();effectTests();motionTests();motionSlotTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

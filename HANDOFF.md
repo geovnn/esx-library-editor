@@ -53,13 +53,15 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 
 ### Song
 
-Panoramica in sola lettura.
+- `SongPanel` (`src/song_panel.hpp`): elenco delle 64 song e ispettore con nome, BPM, Tempo lock, Mute hold, song successiva e posizioni (pattern, trasposizione, eventi per posizione; Inserisci, Elimina, ↑/↓).
+- API: `Song` con `tempoLock`, `muteHold`, `nextSong`, `positions` (`SongPosition`: pattern 0–255, `noteOffset` −24…+24, byte con segno); `renameSong` (vuoto = otto spazi), `setSongTempo`, `setSongParameter`, `setSongPosition`, `insertSongPosition`, `removeSongPosition`, `moveSongPosition`, `songPositionEvents`, `songEventProblem`. `songs()` è ricostruito da `rebuildSongs()` a ogni modifica e Annulla.
+- Eventi: blocchi consecutivi per song a 0x138400 (8 byte, byte 0 = posizione), nell’ordine delle song e ordinati per posizione/battuta/step nei dati factory (1380 eventi in 4 song). Le modifiche strutturali rinumerano le posizioni, eliminano gli eventi della posizione rimossa, compattano gli eventi delle song successive e azzerano la coda liberata; le posizioni oltre la lunghezza vengono azzerate come nelle song factory. Con un’area eventi non riconosciuta le modifiche strutturali delle song con eventi sono rifiutate.
 
 ## Salvataggio e cronologia
 
 Le modifiche musicali restano in memoria, senza autosalvataggio. Salva copia ESX scrive atomicamente e verifica la rilettura. Il file caricato è protetto dalla sovrascrittura.
 
-Annulla/Ripristina comprende campioni e pattern, resta disponibile dopo il salvataggio e si perde chiudendo la sessione. I campi pendenti vengono confermati prima di salvare o cambiare scheda.
+Annulla/Ripristina comprende campioni, pattern e song, resta disponibile dopo il salvataggio e si perde chiudendo la sessione. I campi pendenti vengono confermati prima di salvare o cambiare scheda.
 
 Su macOS il pannello nel titolo gestisce nome, tag Finder e posizione del file. Questa gestione non salva le modifiche musicali pendenti. Non confondere l’autosalvataggio dei metadati Finder con quello dell’ESX.
 
@@ -69,6 +71,7 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 
 - `src/esx.*` e `src/pattern_transfer.cpp`: modello, parsing, serializzazione, cronologia, Pattern, clipboard e trasferimenti Pattern/Parti con riferimenti Song.
 - `src/pattern_panel.hpp`: interfaccia del tab Pattern.
+- `src/song_panel.hpp`: interfaccia del tab Song.
 - `src/step_grid.hpp`: griglia degli step del pattern.
 - `src/app.cpp`: integrazione, menu, schede e ascolto.
 - `src/wave_view.hpp` e `src/waveform.hpp`: forma d’onda e navigazione.
@@ -123,6 +126,5 @@ I test nativi facoltativi richiedono `ESX_BUILD_GUI_TESTS=ON`, una sessione desk
 
 - Sequencer e mixer per la riproduzione completa dei pattern.
 - Simulazione dello stretch nell’ascolto.
-- Editing delle Song.
 
 Il backlog descrive possibilità future: non è un ordine di implementarle tutte. Prosegui sull’attività concordata con l’utente, documenta i cambiamenti e distingui sempre verifiche eseguite e verifiche ancora pendenti.

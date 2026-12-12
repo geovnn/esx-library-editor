@@ -11,7 +11,7 @@ Editor C++ con interfaccia nativa wxWidgets per librerie Korg ESX-1.
 - Stretch step e Play level modificabili con menu di scelta, salvati nella copia ESX con Annulla/Ripristina.
 - Zoom della forma d’onda fino ai singoli frame, scorrimento e regolazione dei marker con le frecce.
 - Editor dei 256 pattern: ricerca per nome/slot, filtro A–D, titolo e BPM modificabili, parametri del pattern (lunghezza, beat, last step, swing, roll type, catena FX, scala e nota centrale dell’arpeggiatore), dettaglio e assegnazione dei campioni per le parti, ascolto, collegamento alla scheda Campioni, clipboard e gestione di pattern (copia, taglio, incolla, inizializzazione, copia/spostamento/scambio con aggiornamento Song) e parti (copia, taglio, incolla, scambio, inizializzazione).
-- Panoramica di nomi, tempo, lunghezza e numero di eventi dei 64 slot song.
+- Editor delle 64 song: nome, tempo, Tempo lock, Mute hold, song successiva e catena delle posizioni (pattern e trasposizione), con inserimento, eliminazione e spostamento delle posizioni che mantengono gli eventi registrati.
 - Indicatore della memoria audio, che considera il costo doppio dei campioni stereo.
 - Rinomina dei campioni presenti, con nomi da 1 a 8 caratteri ASCII stampabili, senza accenti e non composti solo da spazi.
 - Annulla/ripristina delle modifiche; indicazione dello stato non salvato nel titolo.
@@ -125,6 +125,16 @@ Sono inoltre disponibili **clipboard e gestione di pattern e parti** tramite il 
 - **Parti**: copia/taglia/incolla tra parti della stessa famiglia (Drum, Keyboard, Stretch, Slice, anche fra pattern diversi), scambio tra parti compatibili nello stesso pattern e inizializzazione della singola parte.
 
 Resta da implementare la riproduzione del pattern.
+
+### Song
+
+La scheda Song elenca le 64 song con slot, nome, tempo, numero di posizioni ed eventi registrati. A destra si modificano la song selezionata e le sue posizioni:
+
+- **Nome** (fino a 8 caratteri; vuoto per una song senza nome) e **BPM** (20,0–300,0): Invio o cambio di focus confermano, Esc annulla.
+- **Tempo lock** (la song suona al suo tempo invece di quello dei pattern), **Mute hold** (lo stato di mute resta da un pattern al successivo) e **Song successiva** (Off o una delle 64 song).
+- **Posizioni**: l’elenco mostra per ogni posizione il pattern, la trasposizione delle parti Keyboard (−24…+24 semitoni) e gli eventi registrati. I menu sotto l’elenco cambiano pattern e trasposizione della posizione selezionata. **Inserisci** aggiunge dopo la posizione selezionata una sua copia senza eventi; **Elimina** (o Canc) la rimuove insieme ai suoi eventi, chiedendo conferma se ne ha; **↑**/**↓** (o Alt+↑/↓) la spostano con i suoi eventi. Una song ha da 1 a 256 posizioni.
+
+Gli eventi registrati sulla ESX-1 (mute, parametri, note, tempo) non sono modificabili, ma seguono le loro posizioni: inserendo, eliminando o spostando una posizione gli eventi successivi vengono rinumerati e quelli delle song seguenti compattati, come li scrive lo strumento. Se l’area degli eventi del file non ha la forma prevista (più di 20000 eventi o eventi su posizioni inesistenti), le posizioni delle song con eventi restano modificabili ma non si possono inserire, eliminare o spostare. Ogni modifica è un passo di Annulla nella cronologia comune. Formato secondo le tabelle TABLE15–TABLE21 della MIDI Implementation Korg (song a 0x130000, eventi a 0x138400).
 
 Verifiche macOS: 656 controlli in otto suite, inclusi 116 sul motore Pattern (metadati, 2801 scelte BPM, assegnazioni, clipboard/trasferimenti pattern e parti, riferimenti Song); 50 verifiche con eventi wx sintetici sul pannello Pattern e 40 sulla forma d’onda in finestre native separate sulla fixture factory in sola lettura, più verifica binaria indipendente dello spostamento pattern con aggiornamento delle Song su `ESX-Factory-Data.esx` (cambiati soltanto origine, destinazione e le posizioni previste nella Song 1; originale invariato). Il test del pannello verifica le chiamate audio, non la qualità sonora; prove hardware rimandate e VM non ripetute. Il test nativo facoltativo si compila con `-DESX_BUILD_GUI_TESTS=ON` e richiede una sessione desktop e la fixture factory verificata.
 

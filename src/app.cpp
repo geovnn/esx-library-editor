@@ -2,6 +2,7 @@
 #include "audio.hpp"
 #include "wave_view.hpp"
 #include "pattern_panel.hpp"
+#include "song_panel.hpp"
 #include "file_dialog.hpp"
 #include <wx/wx.h>
 #ifdef __WXMAC__
@@ -94,7 +95,8 @@ class Editor final : public wxFrame {
     // Survives opening another library, so samples can move between files.
     std::vector<esx::SampleClip> sampleClipboard_;
     wxNotebook* tabs_{};
-    wxDataViewListCtrl *list_{},*songs_{};
+    wxDataViewListCtrl *list_{};
+    SongPanel* songPanel_{};
     PatternPanel* patternPanel_{};
     PreviewPlayer patternPreview_;
     wxSearchCtrl* search_{};
@@ -195,7 +197,7 @@ public:
                 if(patternPanel_->partsFocused()) return 3;
                 if(patternPanel_->patternsFocused()) return 2;
             }
-            if(tab==2 && songs_ && songs_->HasFocus()) return 1;
+            if(tab==2 && songPanel_ && songPanel_->listFocused()) return 1;
             return 0;
         };
         Bind(wxEVT_MENU,[this,clipboardTarget](wxCommandEvent& e){
@@ -281,7 +283,7 @@ public:
         header->SetSizer(hs); box->Add(header,0,wxEXPAND|wxALL,20);
         tabs_=new wxNotebook(root,wxID_ANY); makeSamples(); makePatterns(); makeSongs();
         tabs_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGING,[this](wxBookCtrlEvent& e){if(!commitEdits()) {e.Veto();return;}stop();e.Skip();});
-        tabs_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED,[this](wxBookCtrlEvent& e){if(patternPanel_ && tabs_->GetSelection()==1) fillPatterns();e.Skip();});
+        tabs_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED,[this](wxBookCtrlEvent& e){if(patternPanel_ && tabs_->GetSelection()==1) fillPatterns();if(songPanel_ && tabs_->GetSelection()==2) fillSongs();e.Skip();});
         auto* tabsItem=box->Add(tabs_,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20);
         root->Bind(wxEVT_SIZE,[root,header,tabsItem](wxSizeEvent& event){
             // The title bar already identifies the app and document. Reclaim
@@ -351,7 +353,7 @@ private:
             auto next=std::make_unique<esx::Document>(esx::Document::load(pathOf(path)));
             stop(); cleanup();
             titleSample_.reset(); titleDirty_=false;
-            patternPanel_->refresh(nullptr);
+            patternPanel_->refresh(nullptr);songPanel_->refresh(nullptr);
             doc_=std::move(next); source_=path; savedPath_.clear(); selected_.reset();
             search_->ChangeValue(""); filter_->SetSelection(0);
             fillSongs(); refreshLibrary();
@@ -370,7 +372,7 @@ private:
 private:
     void refreshLibrary(int selectedNumber=-1) {
         memory_->SetValue(int(std::round(doc_->audioBytes()*100./esx::maxAudioBytes)));
-        layoutMemoryFooter(); fillPatterns(); populate(false);
+        layoutMemoryFooter(); fillPatterns(); fillSongs(); populate(false);
         if(selectedNumber>=0) selectNumbers({selectedNumber});
     }
     void undoEdit(bool redo) {
@@ -852,7 +854,7 @@ private:
         if(!doc_ || !selected_) return;
         sampleTitle_->SetFocus(); sampleTitle_->SelectAll();
     }
-    bool commitEdits() {return commitSampleTitle(false) && (!patternPanel_ || patternPanel_->commit());}
+    bool commitEdits() {return commitSampleTitle(false) && (!patternPanel_ || patternPanel_->commit()) && (!songPanel_ || songPanel_->commit());}
     bool commitSampleTitle(bool refresh=true) {
         if(committingTitle_ || !titleDirty_ || !doc_ || !titleSample_ || !sampleTitle_) return true;
         auto found=std::find_if(doc_->samples().begin(),doc_->samples().end(),[this](const auto& s){return s.number==*titleSample_;});
@@ -994,23 +996,12 @@ private:
         tabs_->AddPage(patternPanel_,"Pattern");
     }
     void makeSongs() {
-        auto* page=new wxPanel(tabs_); auto* s=new wxBoxSizer(wxVERTICAL);
-        s->Add(label(page,"Song",18,true),0,wxALL,20);
-        s->Add(label(page,wxString::FromUTF8("Panoramica dei 64 slot song · modifica non ancora disponibile"),0,false,true),0,wxLEFT|wxBOTTOM,20);
-        songs_=new wxDataViewListCtrl(page,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_ROW_LINES|wxBORDER_THEME);
-        for(const auto& col:std::vector<std::pair<wxString,int>>{{"Slot",70},{"Nome",240},{"Tempo",120},{"Posizioni",120},{"Eventi",100}})
-            songs_->AppendTextColumn(col.first,wxDATAVIEW_CELL_INERT,col.second);
-        s->Add(songs_,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,20); page->SetSizer(s); tabs_->AddPage(page,"Song");
+        songPanel_=new SongPanel(tabs_);
+        songPanel_->callbacks([this]{updateDocumentState();},{},[this](const std::string& msg){showActivity(wxString::FromUTF8(msg));});
+        tabs_->AddPage(songPanel_,"Song");
     }
     void fillPatterns() {patternPanel_->refresh(doc_.get());}
-    void fillSongs() {
-        songs_->DeleteAllItems();
-        for(const auto& s:doc_->songs()) {
-            wxVector<wxVariant> row;
-            row.push_back(wxString::Format(wxS("%02d"),s.number+1)); row.push_back(text(s.name)); row.push_back(number(s.tempo,1)+" BPM");
-            row.push_back(wxString::Format(wxS("%d"),s.length)); row.push_back(wxString::Format(wxS("%d"),s.events)); songs_->AppendItem(row);
-        }
-    }
+    void fillSongs() {songPanel_->refresh(doc_.get());}
     void sampleContextMenu(wxDataViewEvent& event) {
         if(!doc_ || fileDialogPending_ || closing_) return;
         const auto item=event.GetItem();

@@ -163,12 +163,9 @@ Document Document::parse(std::vector<std::uint8_t> bytes) {
                 sample.patterns.push_back(i);
         d.patterns_.push_back(std::move(pattern));
     }
-    for (int i=0; i<64; ++i) {
-        auto p=std::size_t(0x130000+i*528);
-        Song s; s.number=i; s.name=r.name(p); s.tempo=tempo(r.u16(p+8));
-        s.length=int(d.bytes_[p+11])+1; s.events=r.u16(p+14);
-        d.songs_.push_back(std::move(s));
-    }
+    d.songs_.resize(songCount);
+    for (int i=0; i<songCount; ++i) d.songs_[std::size_t(i)].number=i;
+    d.rebuildSongs();
     d.savedNames_ = d.names_;
     d.baseSamples_ = d.samples_;
     return d;
@@ -857,6 +854,7 @@ void Document::rebuildPatterns() {
                 pattern.samples.push_back(value);
         }
     }
+    rebuildSongs();
 }
 void Document::rebuildSamples() {
     samples_=baseSamples_;
@@ -1147,5 +1145,143 @@ std::vector<std::uint8_t> Document::wav(const Sample& s) const {
     for (std::size_t frame=0; frame<s.frames; ++frame)
         for (int ch=0; ch<s.channels; ++ch) le16(result,static_cast<std::uint16_t>(amplitude(s,frame,ch)));
     return result;
+}
+} // namespace esx
+namespace esx {
+namespace {
+constexpr std::size_t songBase=0x130000,songSize=528,songEventBase=0x138400;
+std::size_t songOffset(std::size_t song) {
+    if(song>=std::size_t(songCount)) throw std::runtime_error("Song non trovata.");
+    return songBase+song*songSize;
+}
+}
+std::string Song::slot() const { return digits(number+1,2); }
+void Document::rebuildSongs() {
+    for(auto& s:songs_) {
+        const auto p=songOffset(std::size_t(s.number));
+        std::vector<std::uint8_t> head(16);for(std::size_t i=0;i<16;++i) head[i]=effectiveRawByte(p+i);
+        s.name=Reader{head}.name(0);s.tempo=tempo(Reader{head}.u16(8));
+        s.tempoLock=head[10]!=0;s.length=int(head[11])+1;s.muteHold=head[12]!=0;s.nextSong=head[13];s.events=Reader{head}.u16(14);
+        s.positions.resize(std::size_t(s.length));
+        for(std::size_t i=0;i<s.positions.size();++i) s.positions[i]={effectiveRawByte(p+16+i),int(static_cast<std::int8_t>(effectiveRawByte(p+272+i)))};
+    }
+}
+bool Document::commitRawBytes(const std::map<std::size_t,std::uint8_t>& bytes) {
+    HistoryEntry entry;
+    for(const auto& [offset,value]:bytes) {const auto before=effectiveRawByte(offset);if(before!=value) entry.patternBytes.push_back({offset,before,value});}
+    return commitPatternHistory(std::move(entry));
+}
+bool Document::renameSong(std::size_t index,const std::string& name) {
+    const auto p=songOffset(index);
+    NameBytes value;value.fill(' ');
+    if(!name.empty() && name.find_first_not_of(' ')!=std::string::npos) value=encodeName(name);
+    else if(name.size()>8) throw std::runtime_error("Il nome deve contenere da 1 a 8 caratteri stampabili, senza accenti.");
+    std::map<std::size_t,std::uint8_t> bytes;for(std::size_t i=0;i<8;++i) bytes[p+i]=value[i];
+    return commitRawBytes(bytes);
+}
+bool Document::setSongTempo(std::size_t index,int tenths) {
+    const auto p=songOffset(index);
+    if(tenths<200 || tenths>3000) throw std::runtime_error("Il tempo deve essere fra 20,0 e 300,0 BPM, con un solo decimale.");
+    if(std::abs(songs_[index].tempo-tenths/10.)<.00001) return false;
+    const auto packed=std::uint16_t(((tenths/10)<<7)|(tenths%10)|(effectiveRawByte(p+9)&0x70));
+    return commitRawBytes({{p+8,std::uint8_t(packed>>8)},{p+9,std::uint8_t(packed&255)}});
+}
+bool Document::setSongParameter(std::size_t index,SongParameter parameter,int value) {
+    const auto p=songOffset(index);
+    const int maximum=parameter==SongParameter::NextSong?songCount:1;
+    if(value<0 || value>maximum) throw std::runtime_error(parameter==SongParameter::NextSong?"Song successiva: Off o da 01 a 64.":"Valore non valido per la song.");
+    const std::size_t field=parameter==SongParameter::TempoLock?10:parameter==SongParameter::MuteHold?12:13;
+    // Switches written as 0/1 only when their meaning changes.
+    if(parameter!=SongParameter::NextSong && (effectiveRawByte(p+field)!=0)==(value!=0)) return false;
+    return commitRawBytes({{p+field,std::uint8_t(value)}});
+}
+bool Document::setSongPosition(std::size_t index,int position,SongPosition value) {
+    const auto p=songOffset(index);
+    if(position<0 || position>=songs_[index].length) throw std::runtime_error("Posizione della song non valida.");
+    if(value.pattern<0 || value.pattern>255) throw std::runtime_error("Pattern non valido: da A.01 a D.64.");
+    if(value.noteOffset<-24 || value.noteOffset>24) throw std::runtime_error("La trasposizione deve essere fra −24 e +24 semitoni.");
+    return commitRawBytes({{p+16+std::size_t(position),std::uint8_t(value.pattern)},{p+272+std::size_t(position),std::uint8_t(static_cast<std::int8_t>(value.noteOffset))}});
+}
+std::string Document::songEventProblem() const {
+    std::size_t start=0;
+    for(const auto& s:songs_) {
+        if(start+std::size_t(s.events)>std::size_t(songMaxEvents)) return "Gli eventi registrati superano i 20000 previsti dalla ESX-1.";
+        for(std::size_t e=start;e<start+std::size_t(s.events);++e)
+            if(effectiveRawByte(songEventBase+e*8)>=s.length) return "La song "+s.slot()+" ha eventi registrati su posizioni che non esistono.";
+        start+=std::size_t(s.events);
+    }
+    return {};
+}
+std::vector<std::array<std::uint8_t,8>> Document::songEvents(std::size_t index) const {
+    songOffset(index);
+    std::size_t start=0;for(std::size_t i=0;i<index;++i) start+=std::size_t(songs_[i].events);
+    std::vector<std::array<std::uint8_t,8>> events(std::size_t(songs_[index].events));
+    for(std::size_t e=0;e<events.size();++e) for(std::size_t b=0;b<8;++b) events[e][b]=effectiveRawByte(songEventBase+(start+e)*8+b);
+    return events;
+}
+std::vector<int> Document::songPositionEvents(std::size_t index) const {
+    songOffset(index);
+    std::vector<int> counts(std::size_t(songs_[index].length),0);
+    if(!songEventProblem().empty()) return counts;
+    for(const auto& event:songEvents(index)) ++counts[event[0]];
+    return counts;
+}
+bool Document::commitSongLayout(std::size_t index,const std::vector<SongPosition>& positions,const std::vector<std::array<std::uint8_t,8>>& events) {
+    const auto p=songOffset(index);const auto& song=songs_[index];
+    if(positions.empty() || positions.size()>std::size_t(songMaxPositions)) throw std::runtime_error("Una song ha da 1 a 256 posizioni.");
+    std::map<std::size_t,std::uint8_t> bytes;
+    bytes[p+11]=std::uint8_t(positions.size()-1);
+    for(std::size_t i=0;i<std::max(positions.size(),std::size_t(song.length));++i) {
+        // Positions past the length are cleared, as in the factory songs.
+        const auto value=i<positions.size()?positions[i]:SongPosition{};
+        bytes[p+16+i]=std::uint8_t(value.pattern);bytes[p+272+i]=std::uint8_t(static_cast<std::int8_t>(value.noteOffset));
+    }
+    const std::size_t oldCount=std::size_t(song.events),newCount=events.size();
+    std::size_t start=0,total=0;
+    for(std::size_t i=0;i<songs_.size();++i) {if(i<index) start+=std::size_t(songs_[i].events);total+=std::size_t(songs_[i].events);}
+    for(std::size_t e=0;e<newCount;++e) for(std::size_t b=0;b<8;++b) bytes[songEventBase+(start+e)*8+b]=events[e][b];
+    if(newCount!=oldCount) {
+        // Following songs' events move up; the freed tail is cleared.
+        std::vector<std::uint8_t> rest;
+        for(std::size_t o=songEventBase+(start+oldCount)*8;o<songEventBase+total*8;++o) rest.push_back(effectiveRawByte(o));
+        const auto restStart=songEventBase+(start+newCount)*8;
+        for(std::size_t i=0;i<rest.size();++i) bytes[restStart+i]=rest[i];
+        for(std::size_t o=restStart+rest.size();o<songEventBase+total*8;++o) bytes[o]=0;
+        bytes[p+14]=std::uint8_t(newCount>>8);bytes[p+15]=std::uint8_t(newCount&255);
+    }
+    return commitRawBytes(bytes);
+}
+bool Document::insertSongPosition(std::size_t index,int position,SongPosition value) {
+    songOffset(index);auto positions=songs_[index].positions;
+    if(position<0 || position>int(positions.size())) throw std::runtime_error("Posizione della song non valida.");
+    if(positions.size()>=std::size_t(songMaxPositions)) throw std::runtime_error("La song ha già 256 posizioni.");
+    if(value.pattern<0 || value.pattern>255 || value.noteOffset<-24 || value.noteOffset>24) throw std::runtime_error("Posizione della song non valida.");
+    if(songs_[index].events>0 && !songEventProblem().empty()) throw std::runtime_error(songEventProblem());
+    positions.insert(positions.begin()+position,value);
+    auto events=songEvents(index);for(auto& e:events) if(e[0]>=position) ++e[0];
+    return commitSongLayout(index,positions,events);
+}
+bool Document::removeSongPosition(std::size_t index,int position) {
+    songOffset(index);auto positions=songs_[index].positions;
+    if(position<0 || position>=int(positions.size())) throw std::runtime_error("Posizione della song non valida.");
+    if(positions.size()==1) throw std::runtime_error("Una song deve avere almeno una posizione.");
+    if(songs_[index].events>0 && !songEventProblem().empty()) throw std::runtime_error(songEventProblem());
+    positions.erase(positions.begin()+position);
+    std::vector<std::array<std::uint8_t,8>> events;
+    for(auto e:songEvents(index)) {if(e[0]==position) continue;if(e[0]>position) --e[0];events.push_back(e);}
+    return commitSongLayout(index,positions,events);
+}
+bool Document::moveSongPosition(std::size_t index,int from,int to) {
+    songOffset(index);auto positions=songs_[index].positions;const int count=int(positions.size());
+    if(from<0 || from>=count || to<0 || to>=count) throw std::runtime_error("Posizione della song non valida.");
+    if(from==to) return false;
+    if(songs_[index].events>0 && !songEventProblem().empty()) throw std::runtime_error(songEventProblem());
+    std::vector<int> order(static_cast<std::size_t>(count));for(int i=0;i<count;++i) order[std::size_t(i)]=i; // new index -> old index
+    order.erase(order.begin()+from);order.insert(order.begin()+to,from);
+    std::vector<SongPosition> moved;for(int old:order) moved.push_back(positions[std::size_t(old)]);
+    // Events stay sorted by position: each position's events move as a block.
+    const auto old=songEvents(index);std::vector<std::array<std::uint8_t,8>> events;
+    for(int n=0;n<count;++n) for(auto e:old) if(e[0]==order[std::size_t(n)]) {e[0]=std::uint8_t(n);events.push_back(e);}
+    return commitSongLayout(index,moved,events);
 }
 } // namespace esx

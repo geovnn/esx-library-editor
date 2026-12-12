@@ -49,7 +49,8 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [x] Motion sequence: visualizzazione e modifica dei valori delle registrazioni esistenti.
 - [x] Creazione ed eliminazione delle registrazioni di motion sequence.
 - [x] Numero di slice delle parti Drum e Keyboard.
-- [ ] Riproduzione del pattern, song e impostazioni globali.
+- [x] Editor delle Song: nome, tempo, Tempo lock, Mute hold, song successiva, posizioni con pattern e trasposizione; inserimento, eliminazione e spostamento delle posizioni con i loro eventi.
+- [ ] Riproduzione del pattern e impostazioni globali.
 
 ## Collaudo UI 0.3
 
@@ -347,3 +348,13 @@ Formato: byte 2 dei parametri Drum (TABLE6) e Keyboard (TABLE7), MSB = All, altr
 Motore: `Sample::slices`, `patternPartHasSlice`, `patternPartSlice`, `patternPartSliceCount`, `setPatternPartSlice`; rifiuta Stretch/Slice/Audio In/Accent, parti senza campione Slice (come lo strumento) e slice inesistenti; All imposta solo l’MSB. Interfaccia: voce «Slice» in cima alla sezione «Suono» dei parametri della parte, disattivata senza campione Slice; valori fuori dal campione mostrati come «N (non nel campione)» e conservati.
 
 Verifiche: 3889 controlli del motore Pattern (23 nuovi: lettura, conteggio, scrittura di un solo byte, MSB per All, Annulla/Ripristina, rifiuti atomici, assegnazione di un campione Slice, appunti delle parti); 140 controlli nativi del pannello (A.03 Drum 5 con GtrLP-1: 14 slice, slice 10, All, slice 1, Annulla, parti senza slice). Collaudo interattivo macOS con mouse reale su copia della fixture: A.03 Drum 5 da 10 ad All dal menu e Annulla dal menu. Non verificato sullo strumento che la numerazione corrisponda al display.
+
+## Editor delle Song
+
+Formato (TABLE15–TABLE21 della MIDI Implementation Korg e mappa del file): 64 song da 528 byte a 0x130000 con nome, tempo (stessa codifica dei pattern), Tempo lock, lunghezza − 1, Mute hold, song successiva (0 = Off), numero di eventi, 256 numeri di pattern e 256 trasposizioni con segno; eventi da 8 byte a 0x138400, al massimo 20000 per tutte le song. Nel file factory i 1380 eventi delle song 01–04 sono consecutivi nell’ordine delle song, ordinati per posizione, battuta e step, tutti su posizioni esistenti; dopo l’ultimo evento l’area è a zero, e le posizioni oltre la lunghezza sono a zero. Non esiste un contatore globale degli eventi nel file (verificato cercando il totale nelle aree di intestazione e riservate).
+
+Motore: `rebuildSongs`, `renameSong`, `setSongTempo`, `setSongParameter`, `setSongPosition`, `insertSongPosition`, `removeSongPosition`, `moveSongPosition`, `songPositionEvents`, `songEventProblem`, su byte assoluti nella cronologia comune (`commitRawBytes`). Inserimento, eliminazione e spostamento riscrivono le posizioni della song e i suoi eventi: gli eventi seguono le posizioni (spostando una posizione i suoi eventi si spostano in blocco e restano ordinati), quelli della posizione eliminata vengono rimossi, gli eventi delle song successive compattati e la coda liberata azzerata. Rifiutati: più di 256 o meno di 1 posizione, valori fuori intervallo, modifiche strutturali di song con eventi se l’area eventi non è riconosciuta.
+
+Interfaccia: nuovo `SongPanel` al posto della panoramica in sola lettura; conferma prima di eliminare una posizione con eventi; Canc e Alt+↑/↓ sull’elenco delle posizioni.
+
+Verifiche: 3938 controlli del motore Pattern/Song (49 nuovi su un file sintetico con eventi in tre song: campi, nome vuoto, tempo, interruttori, song successiva, posizioni con trasposizione negativa, inserimento, eliminazione con compattazione degli eventi seguenti e coda azzerata, spostamento con eventi riordinati, Annulla/Ripristina, limiti di 1 e 256 posizioni, area eventi non riconosciuta, spostamento di pattern che aggiorna una posizione inserita); nuova suite nativa `esx-song-panel-tests` con 37 controlli sulla fixture factory (Song 01 con 18 posizioni e 293 eventi: pattern e trasposizione, inserimento, eliminazione con conferma No/Sì e compattazione dei 1087 eventi successivi, spostamento su/giù, nome, tempo non valido rifiutato, interruttori, song successiva, costruzione di una song vuota, controlli raggiungibili in una finestra piccola, salvataggio e riapertura, Annulla fino al file originale). Confronto indipendente della copia salvata con la fixture: cambiano solo i 15 byte attesi (intestazione della Song 01, lunghezza e terza posizione della Song 11). Collaudo interattivo con mouse reale non eseguito: durante il lavoro lo schermo del Mac era spento e l’app non era catturabile. Non verificati: comportamento sulla ESX-1 di song modificate, Windows/Linux.
