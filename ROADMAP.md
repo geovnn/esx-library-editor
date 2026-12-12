@@ -40,7 +40,9 @@ I confronti binari e i test audio eseguiti sul computer non costituiscono un col
 - [ ] Build e collaudo su architetture Intel/x86_64, non coperte dalle VM ARM64.
 - [x] 0.7: elenco/ispettore Pattern, ricerca e banchi, nome/BPM, assegnazione campioni alle parti, ascolto e collegamento alla scheda Campioni, cronologia comune e salvataggio su copia verificato.
 - [x] Clipboard e gestione Pattern/Parti: copia/taglia/incolla/inizializzazione di pattern (4280 byte) e parti compatibili (Drum, Keyboard, Stretch, Slice), copia/spostamento/scambio pattern con aggiornamento dei riferimenti nelle Song attive, scambio parti, menu `Pattern`, comandi `Modifica` contestuali al focus e menu di tasto destro.
-- [ ] Sequencer Pattern, modifica lunghezza, altri parametri delle parti, effetti, motion sequence, song e impostazioni globali.
+- [x] Lunghezza e parametri del pattern: beat, last step, swing, roll type, catena FX, scala e nota centrale dell’arpeggiatore.
+- [ ] Maschere per parte del pattern (mute, swing, uscita, accent): ordine dei bit da confermare.
+- [ ] Sequencer Pattern, altri parametri delle parti, effetti, motion sequence, song e impostazioni globali.
 
 ## Collaudo UI 0.3
 
@@ -246,4 +248,14 @@ Motore (`src/sample_transfer.cpp`): `planSampleTransfer`, `previewSampleBatch`/`
 Interfaccia (`src/app.cpp`): dialogo Copia/Sposta unico per uno o più campioni, con primo slot libero, tabella origine → destinazione, memoria, pattern coinvolti e consenso per destinazioni già assegnate; dialogo «Scambia campione con…»; Taglia/Copia/Incolla dei campioni nel menu Modifica (con focus sull’elenco) e nel menu contestuale. Stretch step 128–254 mostrato come «Off (valore originale N)».
 
 Verifiche: nuova suite `esx_sample_batch` (64 controlli): copia e spostamento multipli identici byte per byte alle operazioni singole in sequenza, spostamento ciclico identico allo scambio, scambio mono/stereo con audio/metadati/slice/riferimenti, composizione con rinomina e sostituzione, appunti nella stessa libreria (identici alla copia) e in un’altra, rifiuti atomici, capacità. 9 suite CTest superate, 720 controlli in totale. Verifica indipendente in Python su `ESX-Factory-Data.esx` dopo scambio 000↔001, spostamento 002/003 → 198/199 e incolla di 004 in 200: tutti i 384 slot corrispondono alla mappatura attesa, 733 assegnazioni rimappate senza discrepanze, fuori da campioni e assegnazioni cambiano solo contatore mono e fine dell’area audio. Collaudo interattivo macOS con mouse e tastiera reali su copia della fixture: selezione multipla, copia di 3 campioni in 198–200, Annulla, scambio dal menu contestuale (688 assegnazioni in 145 pattern, confermate sul file), Copia/Incolla, Stretch 128 su FR0. Non collaudati in UI: Taglia, incolla fra due librerie, salvataggio dal pannello; hardware rimandato.
+
+## Lunghezza e parametri del pattern
+
+Mappa dell’intestazione del pattern ricavata da `PatternImpl.java` dell’editor skratchdot e confermata sul manuale Korg (pagine 41–45 e 62–63) e sulla distribuzione dei valori nei 256 pattern factory: byte 10 Swing (0–25 = 50–75%), byte 11 Lunghezza (bit 0–2), bit riservato 3, Beat (bit 4–5), Roll type (bit 6–7), byte 12 Catena FX, byte 13 Last step (0–15), byte 14 Scala arpeggiatore (bit 0–4, bit 5–7 riservati e non nulli in 98 pattern factory), byte 15 Nota centrale. I byte 16–23 sono maschere per parte (mute, swing, uscita, accent) con ordine dei bit non documentato: restano in sola conservazione.
+
+Motore: `setPatternParameter`/`patternParameter` modificano soltanto i bit del campo, con cronologia comune e stato salvato. Lunghezza e Last step non toccano i dati degli step, come sulla ESX-1 (manuale p. 63: i dati oltre Last step sono mascherati e tornano attivi). Il cambio di Beat fra pari e terzine riporta Last step a 16/12 nello stesso passo, mentre 16↔32 e 8Tri↔16Tri lo conservano. Valori grezzi fuori intervallo (per esempio Roll type 3) decodificati senza normalizzarli. Ordine di m3rd/M3rd (26/27) preso da skratchdot: nel manuale le due righe hanno numerazione invertita.
+
+Interfaccia: otto menu di scelta nell’ispettore Pattern al posto dell’etichetta «N battute», con suggerimenti, voce «Valore esistente (N)» per i valori sconosciuti e aggiornamento della colonna Battute.
+
+Verifiche: 62 nuovi controlli in `esx_pattern` (178 in totale): decodifica, bit isolati per ogni parametro, Annulla/Ripristina, rilettura, regole del Beat, conservazione dei dati degli step, rifiuti atomici, appunti dei pattern e cronologia mista. 9 suite CTest, 782 controlli. Verifica indipendente sulla fixture factory dopo otto modifiche su A.01–A.07: soltanto 8 byte diversi, tutti nei campi attesi, bit riservati conservati. Collaudo interattivo macOS con mouse reale: Lunghezza 8 → 4 su A.01 con aggiornamento dell’elenco, Beat 16 → 8Tri con Last step a 12, un solo Annulla che ripristina entrambi. Non collaudati in UI: salvataggio dal pannello; hardware rimandato.
 

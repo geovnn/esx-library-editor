@@ -210,4 +210,52 @@ void clipboardAndTransferTests() {
     check(d.undo() && d.copyPatternPart(1,0)==beforeDrum0 && d.copyPatternPart(1,2)==beforeDrum2,"Undo part swap must restore both parts");
 }
 }
-int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+namespace {
+void parameterTests() {
+    using P=esx::PatternParameter;
+    auto raw=fixture();const auto h=0x200+5*4280;
+    // Pattern 5: swing 58 %, 2 bars, reserved bit 3 set, beat 32nd, roll 4,
+    // FX 1->2, last step 11, arpeggiator Dorian with reserved bits 101, center note 45.
+    raw[h+10]=8;raw[h+11]=0x01|0x08|0x10|0x80;raw[h+12]=1;raw[h+13]=10;raw[h+14]=0xa2;raw[h+15]=45;
+    for(int i=0;i<128;++i) raw[h+24+18+i%16]=static_cast<std::uint8_t>(i*7); // step data must survive every change
+    auto d=esx::Document::parse(raw);const auto& p=d.patterns()[5];
+    check(p.bars==2 && p.swing==8 && p.beat==1 && p.rollType==2 && p.fxChain==1 && p.lastStep==11 && p.arpScale==2 && p.arpCenter==45,"Header fields must decode");
+    check(d.patternParameter(5,P::Swing)==58 && d.patternParameter(5,P::Length)==2 && d.patternParameter(5,P::LastStep)==11,"User-facing values");
+    check(d.patterns()[0].beat==2 && d.patterns()[0].rollType==3 && d.patterns()[0].bars==4,"Out-of-range raw roll is decoded without normalization");
+    // Every parameter changes only its own bits, one undo step each.
+    struct Case {P parameter;int value;std::size_t byte;std::uint8_t expected;};
+    for(const auto& c:std::vector<Case>{{P::Length,8,11,0x07|0x08|0x10|0x80},{P::RollType,2,11,0x01|0x08|0x10|0x80},{P::Swing,75,10,25},{P::FxChain,3,12,3},
+                                        {P::LastStep,16,13,15},{P::ArpScale,30,14,0xa0|30},{P::ArpCenterNote,0,15,0},{P::Beat,0,11,0x01|0x08|0x80}}) {
+        auto e=d;const bool changed=e.setPatternParameter(5,c.parameter,c.value);
+        const auto out=e.serialize();auto expected=raw;expected[h+c.byte]=c.expected;
+        if(c.parameter==P::RollType) {check(!changed && out==raw,"Setting the current value is a no-op");continue;}
+        check(changed && out==expected,"A pattern parameter must change only its own bits");
+        check(e.patternParameter(5,c.parameter)==c.value && e.isModified(),"Parameter readback");
+        check(e.undo() && e.serialize()==raw && !e.isModified() && !e.canUndo(),"One undo restores the exact bytes");
+        check(e.redo() && e.serialize()==expected,"Redo");
+        check(esx::Document::parse(out).patternParameter(5,c.parameter)==c.value,"Value survives serialization");
+    }
+    // Beat across straight/triplet resets Last Step like the ESX-1; 16<->32 keeps it.
+    auto e=d;e.setPatternParameter(5,P::Beat,2);
+    check(e.patterns()[5].beat==2 && e.patterns()[5].lastStep==12,"Straight -> triplet resets Last Step to 12");
+    check(e.undo() && e.patterns()[5].beat==1 && e.patterns()[5].lastStep==11 && e.serialize()==raw,"Beat change and Last Step reset are one undo step");
+    e.setPatternParameter(5,P::Beat,0);check(e.patterns()[5].lastStep==11,"16 <-> 32 keeps Last Step");
+    e=d;e.setPatternParameter(0,P::Beat,0);check(e.patterns()[0].lastStep==16,"Triplet -> straight resets Last Step to 16");
+    e.setPatternParameter(0,P::Beat,3);e.setPatternParameter(0,P::Beat,2);check(e.patterns()[0].lastStep==12,"8Tri <-> 16Tri keeps Last Step");
+    // Shrinking Length or Last Step masks step data without touching it.
+    e=d;e.setPatternParameter(5,P::Length,1);e.setPatternParameter(5,P::LastStep,4);
+    auto out=e.serialize();check(std::equal(raw.begin()+h+16,raw.begin()+h+4280,out.begin()+h+16),"Length/Last Step changes preserve all part, step, FX and motion data");
+    e.setPatternParameter(5,P::Length,2);e.setPatternParameter(5,P::LastStep,11);check(e.serialize()==raw && !e.isModified(),"Restoring Length/Last Step returns identical bytes");
+    // Range validation is atomic.
+    for(const auto& c:std::vector<std::pair<P,int>>{{P::Length,0},{P::Length,9},{P::Beat,4},{P::RollType,3},{P::Swing,49},{P::Swing,76},{P::FxChain,4},{P::LastStep,0},{P::LastStep,17},{P::ArpScale,31},{P::ArpCenterNote,128},{P::ArpCenterNote,-1}})
+        reject([&]{d.setPatternParameter(5,c.first,c.second);},"Out-of-range pattern parameter accepted");
+    reject([&]{d.setPatternParameter(256,P::Length,1);},"Invalid pattern accepted");
+    check(d.serialize()==raw && !d.canUndo(),"Rejected parameters leave the document unchanged");
+    // Parameters travel with pattern clipboard and transfers, and mix with other history.
+    e=d;e.setPatternParameter(5,P::Swing,66);e.pastePattern(7,e.copyPattern(5));
+    check(e.patternParameter(7,P::Swing)==66 && e.patternParameter(7,P::LastStep)==11 && e.patterns()[7].arpCenter==45,"Pasted pattern carries its parameters");
+    e.setPatternTempo(7,1337);e.setPatternParameter(7,P::Length,3);
+    check(e.undo() && e.undo() && e.undo() && e.undo() && e.serialize()==raw,"Mixed parameter history unwinds exactly");
+}
+}
+int main() {try {metadataTests();assignmentTests();mixedTests();clipboardAndTransferTests();parameterTests();std::cout<<checks<<" pattern editing checks passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

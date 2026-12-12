@@ -33,6 +33,11 @@ struct Sample {
 };
 struct Pattern {
     int number = 0, bars = 1;
+    // Raw header values (byte offsets within the 4280-byte pattern):
+    // 10 swing (0..25 = 50..75%), 11 length/beat/roll, 12 FX chain,
+    // 13 last step (0..15 = 1..16), 14 arpeggiator scale (bits 0-4),
+    // 15 arpeggiator center note. Out-of-range values are kept as read.
+    int swing = 0, beat = 0, rollType = 0, fxChain = 0, lastStep = 16, arpScale = 0, arpCenter = 60;
     std::string name;
     double tempo = 120;
     std::vector<int> samples;
@@ -59,6 +64,9 @@ struct PartData {
     bool operator!=(const PartData& other) const { return !(*this == other); }
 };
 enum class PatternTransferMode { Copy, Move, Swap };
+enum class PatternParameter { Length, Beat, RollType, Swing, FxChain, LastStep, ArpScale, ArpCenterNote };
+// Valid range of the user-facing value of each parameter.
+std::pair<int,int> patternParameterRange(PatternParameter parameter);
 struct SongReference {
     int song = 0;
     std::vector<int> positions;
@@ -127,6 +135,14 @@ public:
     bool renamePattern(std::size_t patternIndex,const std::string& name);
     bool setPatternTempo(std::size_t patternIndex,int tenthsBpm); // 200..3000
     bool setPatternSample(std::size_t patternIndex,int part,int sampleNumber); // -1 = Off
+    // User-facing values: Length 1..8 bars, Beat 0..3 (16, 32, 8Tri, 16Tri),
+    // RollType 0..2 (2, 3, 4), Swing 50..75 %, FxChain 0..3, LastStep 1..16,
+    // ArpScale 0..30, ArpCenterNote 0..127. Only the parameter's own bits are
+    // written; step data beyond Length/Last Step is kept (masked, as on the
+    // ESX-1). Changing Beat between straight and triplet resets Last Step to
+    // 16 or 12 in the same undo step, like the instrument.
+    bool setPatternParameter(std::size_t patternIndex, PatternParameter parameter, int value);
+    int patternParameter(std::size_t patternIndex, PatternParameter parameter) const;
     std::vector<SongReference> patternSongReferences(int patternIndex) const;
     bool isInitPattern(std::size_t patternIndex) const;
     PatternData copyPattern(std::size_t patternIndex) const;

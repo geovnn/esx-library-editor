@@ -72,6 +72,10 @@ void be16(std::vector<std::uint8_t>& b,std::size_t p,std::uint16_t value) {
     b.at(p)=value>>8; b.at(p+1)=value&255;
 }
 }
+static void decodePatternHeader(Pattern& pattern,const std::uint8_t* f) {
+    pattern.bars=(f[11]&7)+1; pattern.swing=f[10]; pattern.beat=(f[11]>>4)&3; pattern.rollType=f[11]>>6;
+    pattern.fxChain=f[12]; pattern.lastStep=f[13]+1; pattern.arpScale=f[14]&31; pattern.arpCenter=f[15];
+}
 std::string Sample::slot() const { return digits(number < 256 ? number : number-256, 3) + (channels == 2 ? "S" : ""); }
 std::string Pattern::slot() const { return std::string(1, char('A' + number/64)) + "." + digits(number%64+1, 2); }
 
@@ -144,7 +148,7 @@ Document Document::parse(std::vector<std::uint8_t> bytes) {
         auto p = std::size_t(0x200+i*4280);
         Pattern pattern;
         pattern.number=i; pattern.name=r.name(p); pattern.tempo=tempo(r.u16(p+8));
-        pattern.bars=(d.bytes_[p+11]&7)+1;
+        decodePatternHeader(pattern,d.bytes_.data()+p);
         for (int part=0; part<14; ++part) {
             auto offset = part<9 ? 24+part*34 : part<11 ? 330+(part-9)*274 : 878+(part-11)*32;
             auto pointer=r.u16(p+offset);
@@ -278,6 +282,63 @@ bool Document::setPatternSample(std::size_t index,int part,int number) {
     history_.resize(historyPosition_);history_.push_back({{},changes});++historyPosition_;
     applyAssignments(changes,true);rebuildSamples();return true;
 }
+std::pair<int,int> patternParameterRange(PatternParameter parameter) {
+    switch(parameter) {
+        case PatternParameter::Length: return {1,8};
+        case PatternParameter::Beat: return {0,3};
+        case PatternParameter::RollType: return {0,2};
+        case PatternParameter::Swing: return {50,75};
+        case PatternParameter::FxChain: return {0,3};
+        case PatternParameter::LastStep: return {1,16};
+        case PatternParameter::ArpScale: return {0,30};
+        case PatternParameter::ArpCenterNote: return {0,127};
+    }
+    throw std::runtime_error("Parametro del pattern non valido.");
+}
+int Document::patternParameter(std::size_t index,PatternParameter parameter) const {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    const auto& p=patterns_[index];
+    switch(parameter) {
+        case PatternParameter::Length: return p.bars;
+        case PatternParameter::Beat: return p.beat;
+        case PatternParameter::RollType: return p.rollType;
+        case PatternParameter::Swing: return p.swing+50;
+        case PatternParameter::FxChain: return p.fxChain;
+        case PatternParameter::LastStep: return p.lastStep;
+        case PatternParameter::ArpScale: return p.arpScale;
+        case PatternParameter::ArpCenterNote: return p.arpCenter;
+    }
+    throw std::runtime_error("Parametro del pattern non valido.");
+}
+bool Document::setPatternParameter(std::size_t index,PatternParameter parameter,int value) {
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    const auto range=patternParameterRange(parameter);
+    if(value<range.first || value>range.second) {
+        static const char* names[]={"Lunghezza","Beat","Roll type","Swing","Catena FX","Last step","Scala arpeggiatore","Nota centrale"};
+        throw std::runtime_error(std::string(names[int(parameter)])+": valore fuori intervallo ("+std::to_string(range.first)+"–"+std::to_string(range.second)+").");
+    }
+    if(patternParameter(index,parameter)==value) return false;
+    const auto p=0x200+index*4280;
+    // Bytes 10..15 as currently effective; only the parameter's bits change.
+    std::vector<std::uint8_t> f(6); for(int i=0;i<6;++i) f[i]=effectiveRawByte(p+10+i);
+    auto& b11=f[1];
+    switch(parameter) {
+        case PatternParameter::Length: b11=static_cast<std::uint8_t>((b11&~7)|(value-1)); break;
+        case PatternParameter::Beat: {
+            const bool wasTriplet=((b11>>4)&3)>=2,triplet=value>=2;
+            b11=static_cast<std::uint8_t>((b11&~0x30)|(value<<4));
+            if(wasTriplet!=triplet) f[3]=triplet?11:15;
+            break;
+        }
+        case PatternParameter::RollType: b11=static_cast<std::uint8_t>((b11&0x3f)|(value<<6)); break;
+        case PatternParameter::Swing: f[0]=static_cast<std::uint8_t>(value-50); break;
+        case PatternParameter::FxChain: f[2]=static_cast<std::uint8_t>(value); break;
+        case PatternParameter::LastStep: f[3]=static_cast<std::uint8_t>(value-1); break;
+        case PatternParameter::ArpScale: f[4]=static_cast<std::uint8_t>((f[4]&~31)|value); break;
+        case PatternParameter::ArpCenterNote: f[5]=static_cast<std::uint8_t>(value); break;
+    }
+    return commitPatternHeader(index,10,f);
+}
 bool Document::undo() {
     if(!canUndo()) return false;
     const auto& batch=history_[historyPosition_-1];
@@ -327,10 +388,10 @@ void Document::rebuildPatterns() {
     Reader r{bytes_};
     for(auto& pattern:patterns_) {
         const auto header=0x200+std::size_t(pattern.number)*4280;
-        std::vector<std::uint8_t> fields(bytes_.begin()+header,bytes_.begin()+header+12);
-        for(int i=0;i<12;++i) {auto it=patternOverrides_.find(header+i);if(it!=patternOverrides_.end()) fields[i]=it->second;}
+        std::vector<std::uint8_t> fields(bytes_.begin()+header,bytes_.begin()+header+16);
+        for(int i=0;i<16;++i) {auto it=patternOverrides_.find(header+i);if(it!=patternOverrides_.end()) fields[i]=it->second;}
         pattern.name=Reader{fields}.name(0);pattern.tempo=tempo(Reader{fields}.u16(8));
-        pattern.bars=(fields[11]&7)+1;
+        decodePatternHeader(pattern,fields.data());
         pattern.samples.clear();
         for(int part=0;part<14;++part) {
             auto offset=assignmentOffset(pattern.number,part);

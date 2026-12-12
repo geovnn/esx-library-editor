@@ -16,7 +16,12 @@ class PatternPanel final : public wxPanel {
     wxChoice *bank_,*sample_;
     wxDataViewListCtrl *list_,*parts_;
     wxTextCtrl *name_,*tempo_;
-    wxStaticText *slot_,*length_,*partLabel_,*detail_;
+    wxStaticText *slot_,*partLabel_,*detail_;
+    // Pattern parameters in display order; each choice lists the valid range,
+    // plus a trailing "Valore esistente" entry for out-of-range raw values.
+    static constexpr esx::PatternParameter parameterOrder_[8]={esx::PatternParameter::Length,esx::PatternParameter::Beat,esx::PatternParameter::LastStep,
+        esx::PatternParameter::Swing,esx::PatternParameter::RollType,esx::PatternParameter::FxChain,esx::PatternParameter::ArpScale,esx::PatternParameter::ArpCenterNote};
+    wxChoice* parameters_[8]{};
     wxButton *listen_,*show_;
     wxTimer timer_;
     std::vector<int> visible_,choices_;
@@ -37,6 +42,60 @@ class PatternPanel final : public wxPanel {
         return item;
     }
     void notifyActivity(const std::string& message) const {if(activity_) activity_(message);}
+    static wxString noteName(int note) {
+        static const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+        return wxString::Format(wxS("%s%d (%d)"),names[note%12],note/12-1,note);
+    }
+    static wxString parameterValueLabel(esx::PatternParameter parameter,int value) {
+        using P=esx::PatternParameter;
+        static const char* beats[]={"16","32","8Tri","16Tri"};
+        static const char* chains[]={"Nessuna","1 → 2","2 → 3","1 → 2 → 3"};
+        static const char* scales[]={"Chromatic","Ionian","Dorian","Phrygian","Lydian","Mixolydian","Aeolian","Locrian","Major Blues","minor Blues","Diminish",
+            "Combination Diminish","Major Pentatonic","minor Pentatonic","Raga Bhairav","Raga Gamanasrama","Raga Todi","Spanish","Gypsy","Arabian","Egyptian",
+            "Hawaiian","Bali Island Pelog","Japanese Miyakobushi","Ryukyu","Wholetone","m3rd Interval","M3rd Interval","4th Interval","5th Interval","Octave Interval"};
+        switch(parameter) {
+            case P::Length: return value==1?wxString("1 battuta"):wxString::Format(wxS("%d battute"),value);
+            case P::Beat: return beats[value];
+            case P::RollType: return wxString::Format(wxS("%d"),value+2);
+            case P::Swing: return wxString::Format(wxS("%d%%"),value);
+            case P::FxChain: return wxString::FromUTF8(chains[value]);
+            case P::LastStep: return wxString::Format(wxS("%d"),value);
+            case P::ArpScale: return scales[value];
+            case P::ArpCenterNote: return noteName(value);
+        }
+        return {};
+    }
+    void updateParameters() {
+        const bool valid=doc_ && selected_.has_value();
+        for(int i=0;i<8;++i) {
+            auto* choice=parameters_[i];const auto parameter=parameterOrder_[i];const auto range=esx::patternParameterRange(parameter);
+            choice->Clear();
+            if(!valid) {choice->Disable();continue;}
+            for(int v=range.first;v<=range.second;++v) choice->Append(parameterValueLabel(parameter,v));
+            const int value=doc_->patternParameter(static_cast<std::size_t>(*selected_),parameter);
+            if(value>=range.first && value<=range.second) choice->SetSelection(value-range.first);
+            else choice->SetSelection(choice->Append(wxString::Format(wxS("Valore esistente (%d)"),parameter==esx::PatternParameter::Swing?value-50:parameter==esx::PatternParameter::LastStep?value-1:parameter==esx::PatternParameter::RollType?value:value)));
+            choice->Enable();
+        }
+    }
+    void changeParameter(int i) {
+        if(updating_ || !doc_ || !selected_) return;
+        const auto parameter=parameterOrder_[i];const auto range=esx::patternParameterRange(parameter);
+        const int index=parameters_[i]->GetSelection();
+        if(index<0 || index>range.second-range.first) return;
+        if(!commit()) {updateInspector();return;}
+        const auto target=static_cast<std::size_t>(*selected_);const int lastStep=doc_->patterns()[target].lastStep;
+        try {
+            if(doc_->setPatternParameter(target,parameter,range.first+index)) {
+                std::string message="Parametro del pattern aggiornato. Salva una copia ESX per conservare la modifica.";
+                if(parameter==esx::PatternParameter::Beat && doc_->patterns()[target].lastStep!=lastStep)
+                    message="Beat aggiornato: Last step riportato a "+std::to_string(doc_->patterns()[target].lastStep)+" come sulla ESX-1. Un solo Annulla ripristina entrambi.";
+                if(parameter==esx::PatternParameter::Length || parameter==esx::PatternParameter::LastStep)
+                    message+=" Gli step oltre il limite restano nel file e tornano attivi ripristinando il valore.";
+                finishMutation(message);
+            }
+        } catch(const std::exception& e) {report(e.what());updateInspector();}
+    }
     wxString formatSongReferences(const std::vector<esx::SongReference>& refs) const {
         if(refs.empty()) return "Nessuna Song attiva\n";
         wxString out;
@@ -106,15 +165,14 @@ class PatternPanel final : public wxPanel {
         const bool valid=doc_ && selected_.has_value();name_->Enable(valid);tempo_->Enable(valid);
         if(valid) {
             const auto& p=doc_->patterns()[*selected_];slot_->SetLabel(text(p.slot()));name_->ChangeValue(text(p.name));tempo_->ChangeValue(bpm(p.tempo));
-            length_->SetLabel(wxString::Format(wxS("%d battute"),p.bars));
             for(int part=0;part<14;++part) {
                 const int n=p.assignments[part];const auto* s=findSample(n);wxVector<wxVariant> row;
                 row.push_back(text(esx::patternPartName(part)));row.push_back(n<384?slot(n):n==65535?"Off":wxString::Format(wxS("%d"),n));
                 row.push_back(s?text(s->name):n==65535?wxString::FromUTF8("—"):"Mancante");row.push_back(status(part));parts_->AppendItem(row);
             }
             parts_->SelectRow(part_);
-        } else {slot_->SetLabel("");name_->ChangeValue("Nessun pattern selezionato");tempo_->ChangeValue("");length_->SetLabel(wxString::FromUTF8("—"));}
-        updating_=false;updatePart();GetSizer()->Layout();
+        } else {slot_->SetLabel("");name_->ChangeValue("Nessun pattern selezionato");tempo_->ChangeValue("");}
+        updateParameters();updating_=false;updatePart();GetSizer()->Layout();
     }
     void filter() {
         updating_=true;list_->DeleteAllItems();visible_.clear();
@@ -149,7 +207,25 @@ public:
         name_=new wxTextCtrl(inspector,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,wxTE_PROCESS_ENTER|wxBORDER_NONE);name_->SetMaxLength(8);name_->SetName("Nome pattern");name_->SetFont(name_->GetFont().Bold().MakeLarger());name_->SetMinSize(wxSize(0,-1));title->Add(name_,1,wxALIGN_CENTER_VERTICAL);right->Add(title,0,wxEXPAND|wxBOTTOM,12);
         auto* properties=new wxBoxSizer(wxHORIZONTAL);properties->Add(label(inspector,"BPM"),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,8);
         tempo_=new wxTextCtrl(inspector,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(80,-1)),wxTE_PROCESS_ENTER);tempo_->SetName("Tempo pattern");tempo_->SetToolTip(wxString::FromUTF8("20,0–300,0 BPM, un decimale. Invio o cambio focus confermano; Esc annulla."));
-        properties->Add(tempo_,0,wxRIGHT,15);length_=label(inspector,"");properties->Add(length_,0,wxALIGN_CENTER_VERTICAL);right->Add(properties,0,wxBOTTOM,14);
+        properties->Add(tempo_,0);right->Add(properties,0,wxBOTTOM,12);
+        auto* grid=new wxFlexGridSizer(2,6,10);grid->AddGrowableCol(1);
+        static const char* titles[]={"Lunghezza","Beat","Last step","Swing","Roll type","Catena FX","Scala arp.","Nota centrale"};
+        static const char* tips[]={"Lunghezza del pattern in battute (1–8). Riducendola, gli step successivi restano nel file e tornano attivi aumentandola.",
+            "Valore di ogni step: 16, 32, 8Tri o 16Tri. Passando fra pari e terzine, Last step torna a 16 o 12 come sulla ESX-1.",
+            "Ultimo step di ogni battuta (1–16), per tempi irregolari. Gli step oltre restano nel file, mascherati.",
+            "Quantità di swing, 50–75%. Ignorata con beat in terzine.",
+            "Numero di colpi del roll: 2, 3 o 4.",
+            "Collegamento fra i tre effetti.",
+            "Scala usata dall'arpeggiatore sulle parti Keyboard.",
+            "Nota al centro del ribbon controller per l'arpeggiatore Keyboard."};
+        for(int i=0;i<8;++i) {
+            auto* caption=label(inspector,titles[i]);grid->Add(caption,0,wxALIGN_CENTER_VERTICAL);
+            parameters_[i]=new wxChoice(inspector,wxID_ANY);parameters_[i]->SetName(wxString::FromUTF8(titles[i]));parameters_[i]->SetMinSize(wxSize(0,-1));
+            parameters_[i]->SetToolTip(wxString::FromUTF8(tips[i]));caption->SetToolTip(wxString::FromUTF8(tips[i]));
+            grid->Add(parameters_[i],1,wxEXPAND);
+            parameters_[i]->Bind(wxEVT_CHOICE,[this,i](wxCommandEvent&){changeParameter(i);});
+        }
+        right->Add(grid,0,wxEXPAND|wxBOTTOM,14);
         parts_=new wxDataViewListCtrl(inspector,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_ROW_LINES|wxBORDER_THEME);parts_->SetName("Parti del pattern");parts_->SetMinSize(wxSize(0,320));
         for(const auto& c:std::vector<std::pair<wxString,int>>{{"Parte",95},{"Slot",60},{"Campione",110},{"Stato",220}}) parts_->AppendTextColumn(c.first,wxDATAVIEW_CELL_INERT,c.second);
         right->Add(parts_,0,wxEXPAND|wxBOTTOM,10);partLabel_=label(inspector,"Campione della parte");right->Add(partLabel_,0,wxBOTTOM,5);
