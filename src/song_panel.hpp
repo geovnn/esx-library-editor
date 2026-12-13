@@ -52,7 +52,9 @@ class SongPanel final : public wxPanel {
     }
     bool confirm(const wxString& message) {
         if(confirm_) return confirm_(message);
-        return wxMessageBox(message,"Song",wxYES_NO|wxNO_DEFAULT|wxICON_WARNING,this)==wxYES;
+        wxMessageDialog dialog(this,message,"Elimina posizione",wxYES_NO|wxNO_DEFAULT|wxICON_WARNING);
+        dialog.SetYesNoLabels("Elimina","Annulla");
+        return dialog.ShowModal()==wxID_YES;
     }
     // Runs one document edit; refreshes and notifies when something changed.
     template<class Edit> bool apply(Edit edit,const wxString& message) {
@@ -120,11 +122,17 @@ class SongPanel final : public wxPanel {
         const bool structural=song.events==0 || problem.empty();
         insert_->Enable(structural && song.length<esx::songMaxPositions);remove_->Enable(structural && song.length>1);
         up_->Enable(structural && position_>0);down_->Enable(structural && position_<song.length-1);
-        wxString note;
-        if(song.events>0 && !problem.empty()) note=wxString::FromUTF8(problem+" Posizioni modificabili, ma non inseribili, eliminabili o spostabili.");
-        else if(song.events>0) note=wxString::Format(wxString::FromUTF8("%d eventi registrati (mute, parametri, note, tempo): seguono le loro posizioni quando le inserisci, elimini o sposti."),song.events);
-        else note=wxString::FromUTF8("Nessun evento registrato.");
-        if(eventNote_->GetLabel()!=note) {eventNote_->SetLabel(note);eventNote_->Wrap(std::max(FromDIP(200),eventNote_->GetParent()->GetClientSize().x-FromDIP(8)));Layout();}
+        // A short line; the details are in the tooltip, so the note never needs wrapping.
+        wxString note,tip;
+        if(song.events>0 && !problem.empty()) {
+            note=wxString::FromUTF8("Eventi non riconosciuti: posizioni bloccate");
+            tip=wxString::FromUTF8(problem+" Pattern e trasposizione restano modificabili; inserire, eliminare o spostare posizioni è disattivato.");
+        } else if(song.events>0) {
+            note=wxString::Format(wxString::FromUTF8("%d eventi registrati: seguono le posizioni"),song.events);
+            tip=wxString::FromUTF8("Eventi registrati sulla ESX-1 (mute, parametri, note, tempo). Inserendo, eliminando o spostando una posizione restano sulla loro posizione; eliminando una posizione si eliminano anche i suoi eventi.");
+        } else {note=wxString::FromUTF8("Nessun evento registrato");tip=note+".";}
+        if(eventNote_->GetLabel()!=note) {eventNote_->SetLabel(note);Layout();}
+        eventNote_->SetToolTip(tip);
         updating_=false;
     }
     void choosePosition() {

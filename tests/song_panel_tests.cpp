@@ -71,6 +71,7 @@ class TestApp final : public wxApp {
         for(wxWindow* w:{static_cast<wxWindow*>(down),static_cast<wxWindow*>(pattern),static_cast<wxWindow*>(offset)}) {
             const auto rect=w->GetScreenRect();check(panel_->GetScreenRect().Contains(rect.GetBottomRight()) && rect.GetWidth()>0,"Controls fit in a small window");}
         check(positions->GetSize().y>0 && list->GetSize().x>0,"Lists visible in a small window");
+        select(list,0);check(note->GetBestSize().x<=note->GetParent()->GetClientSize().x,"The events note fits on one line in a small window");
         frame_->SetClientSize(1100,760);settle();
         // Save and reopen.
         check(panel_->commit(),"No pending edits");
