@@ -711,9 +711,19 @@ void stretchParts() {
         check(rejected,"An invalid stretch speed must be rejected");
     }
 }
+void eqLowRates() {
+    for(int rate:{8000,11025,48000}) {
+        esx::PatternEffect effect;effect.prepare(rate);bool finite=true;double peak=0;
+        for(int i=0;i<20000;++i) {
+            double l=i==0?0.1:0,r=l;effect.process(esx::EffectEq,127,127,rate*2,rate/8,l,r);
+            finite=finite && std::isfinite(l) && std::isfinite(r);peak=std::max(peak,std::abs(l));
+        }
+        check(finite && peak<2,"EQ shelf must remain stable below a 5 kHz Nyquist frequency");
+    }
+}
 int main(int argc,char** argv) {
     try {
-        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();effects();moreEffects();valveForce();stretchParts();
+        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();effects();moreEffects();valveForce();stretchParts();eqLowRates();
         bool invalid=false;try {auto bad=simple();bad.events[0].part=esx::patternPlaybackParts;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {

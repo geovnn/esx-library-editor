@@ -104,6 +104,7 @@ class Editor final : public wxFrame {
     PatternPanel* patternPanel_{};
     PreviewPlayer patternPreview_;
     PatternAudioPlayer patternAudio_;
+    SongAudioPlayer songAudio_;
     wxSearchCtrl* search_{};
     wxChoice* filter_{};
     wxStaticText *sampleSlot_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryLabel_{},*memoryText_{};
@@ -1059,6 +1060,13 @@ private:
     void makeSongs() {
         songPanel_=new SongPanel(tabs_);
         songPanel_->callbacks([this]{updateDocumentState();},{},[this](const std::string& msg){showActivity(wxString::FromUTF8(msg));});
+        songPanel_->playbackCallbacks([this](int song,bool loop){
+            if(!doc_) throw std::runtime_error("Apri una libreria ESX.");
+            stopPatternPlayback();stop();cleanup();
+            auto playback=esx::SongPlayback::prepare(*doc_,song,48000,patternPanel_->tubeGain());
+            std::string error;if(!songAudio_.play(std::move(playback),loop,error)) throw std::runtime_error(error);
+            showActivity("Anteprima Song "+text(doc_->songs()[std::size_t(song)].slot())+". Le modifiche interrompono l'ascolto.");
+        },[this]{songAudio_.stop();},[this]{return songAudio_.current();});
         tabs_->AddPage(songPanel_,"Song");
     }
     void fillPatterns() {patternPanel_->refresh(doc_.get());}
@@ -1292,6 +1300,7 @@ private:
         if(patternPanel_) patternPanel_->resetPatternPlayback();
     }
     void stop() {
+        songAudio_.stop();if(songPanel_) songPanel_->resetSongPlayback();
         timer_.Stop(); audio_.stop();patternPreview_.stop();
         if(wave_) {
             wave_->position(0);

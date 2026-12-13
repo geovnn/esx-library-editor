@@ -20,6 +20,37 @@ class TestApp final : public wxApp {
     void select(wxDataViewListCtrl* list,int row) {list->SelectRow(row);wxDataViewEvent e(wxEVT_DATAVIEW_SELECTION_CHANGED,list,list->RowToItem(row));list->GetEventHandler()->ProcessEvent(e);}
     void button(wxButton* b) {wxCommandEvent e(wxEVT_BUTTON,b->GetId());b->GetEventHandler()->ProcessEvent(e);}
     void settle() {for(int i=0;i<5;++i) {wxYield();frame_->Layout();}}
+    void playbackChecks() {
+        auto* play=find<wxButton>("Play Song");auto* loop=find<wxCheckBox>("Loop Song");auto* head=find<wxStaticText>("Posizione di ascolto Song");
+        auto* list=find<wxDataViewListCtrl>("Elenco song");auto* positions=find<wxDataViewListCtrl>("Posizioni della song");
+        const auto snapshot=doc_->serialize();int starts=0,stops=0,started=-1;bool repeat=false,fail=false;
+        esx::SongPlayhead cursor;
+        check(!play->IsEnabled(),"Play disabled until an audio backend is supplied");
+        panel_->playbackCallbacks([&](int song,bool loop){if(fail) throw std::runtime_error("test playback failure");++starts;started=song;repeat=loop;cursor={song,0,doc_->songs()[song].positions[0].pattern,0};},[&]{++stops;cursor={};},[&]{return cursor;});
+        check(play->IsEnabled() && loop->IsEnabled(),"Transport enabled on a loaded document");
+        panel_->selectSong(0);tick(loop,true);button(play);
+        check(starts==1 && started==0 && repeat && play->GetLabel()=="Stop Song" && !loop->IsEnabled(),"Play uses selected Song and Loop, enables Stop");
+        check(head->GetLabel().Contains("Song 01") && head->GetLabel().Contains("step 1"),"Initial playhead shown");
+        cursor={0,2,doc_->songs()[0].positions[2].pattern,19};panel_->pollPlayback();
+        check(panel_->selectedPosition()==2 && positions->GetSelectedRow()==2 && head->GetLabel().Contains("batt. 2") && head->GetLabel().Contains("step 4"),"Position selection and beat/step follow audio clock");
+        cursor={1,1,doc_->songs()[1].positions[1].pattern,2};panel_->pollPlayback();
+        check(panel_->selectedSong()==1 && list->GetSelectedRow()==1 && panel_->selectedPosition()==1 && head->GetLabel().Contains("Song 02"),"Linked Song follows clock without restarting backend");
+        check(starts==1 && stops==0 && doc_->serialize()==snapshot,"Playhead following never edits document or restarts audio");
+        button(play);check(stops==1 && play->GetLabel()=="Play Song" && loop->IsEnabled(),"Stop restores transport");
+        tick(loop,false);button(play);check(starts==2 && !repeat && started==1,"Restart uses currently selected Song");
+        cursor={};panel_->pollPlayback();check(stops==2 && head->GetLabel()==wxString::FromUTF8("—"),"Completion releases playback and clears cursor");
+        button(play);select(list,2);check(stops==3 && panel_->selectedSong()==2,"Manual Song selection stops playback");
+        button(play);select(positions,1);check(stops==4,"Manual position selection stops playback");
+        button(play);auto* tempo=find<wxTextCtrl>("Tempo song");tempo->SetValue("120,0");check(stops==5,"Typing a field stops playback before automatic follow can change its target");
+        panel_->commit();while(doc_->canUndo()) doc_->undo();panel_->refresh(doc_.get());
+        check(doc_->serialize()==snapshot,"Transport and its field edit undo leave original document");
+        const auto errors=errors_;fail=true;button(play);check(errors_==errors+1 && play->GetLabel()=="Play Song" && loop->IsEnabled(),"Backend errors restore idle transport");fail=false;
+        frame_->SetClientSize(720,370);settle();
+        for(wxWindow* w:{static_cast<wxWindow*>(play),static_cast<wxWindow*>(loop),static_cast<wxWindow*>(head)}) check(panel_->GetScreenRect().Contains(w->GetScreenRect().GetBottomRight()),"Song transport fits compact layout");
+        button(play);panel_->refresh(nullptr);check(stops==6 && !play->IsEnabled() && !loop->IsEnabled(),"Unloading stops playback and disables transport");
+        // Clear callbacks capturing locals before they leave scope.
+        panel_->playbackCallbacks({},{},{});panel_->refresh(doc_.get());
+    }
     void run() {
         const auto original=doc_->serialize();const std::size_t s0=0x130000,s1=s0+528,ev=0x138400;
         auto* list=find<wxDataViewListCtrl>("Elenco song");auto* positions=find<wxDataViewListCtrl>("Posizioni della song");
@@ -80,6 +111,7 @@ class TestApp final : public wxApp {
         check(reopened.songs()[10].length==3 && reopened.songs()[10].positions[2].pattern==64 && reopened.songEventProblem().empty(),"Saved positions reopen");
         while(doc_->canUndo()) doc_->undo();panel_->refresh(doc_.get());
         check(doc_->serialize()==original && changed_>0,"Every song edit undoes to the original file");
+        playbackChecks();
         panel_->refresh(nullptr);check(list->GetItemCount()==0 && !name->IsEnabled() && !insert->IsEnabled(),"Unloading clears the panel");
         std::cout<<checks<<" native song panel checks passed; saved "<<destination_.string()<<'\n';
     }

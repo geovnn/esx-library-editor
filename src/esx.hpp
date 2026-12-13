@@ -394,6 +394,8 @@ public:
     // within 20000, every event on an existing position of its song);
     // otherwise why positions cannot be inserted, removed or moved.
     std::string songEventProblem() const;
+    // Effective recorded events (TABLE17–21), in file order. Read-only.
+    std::vector<std::array<std::uint8_t,8>> songEvents(std::size_t songIndex) const;
     // Structural edits keep the recorded events with their positions: events
     // after an inserted or removed position are renumbered, the events of a
     // removed position are deleted and the following songs' events packed.
@@ -500,7 +502,7 @@ private:
     bool commitRawBytes(const std::map<std::size_t,std::uint8_t>& bytes);
     // Rewrites one song's positions (with its length) and events.
     bool commitSongLayout(std::size_t songIndex, const std::vector<SongPosition>& positions, const std::vector<std::array<std::uint8_t,8>>& events);
-    std::vector<std::array<std::uint8_t,8>> songEvents(std::size_t songIndex) const;
+
     void applyAssignments(const std::vector<AssignmentEdit>& changes, bool forward);
     void applyEdit(const Edit& change, bool forward);
     void captureRangeChange(Edit& change, std::optional<SampleRange> after = {});

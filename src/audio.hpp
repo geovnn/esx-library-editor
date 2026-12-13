@@ -37,3 +37,17 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+namespace esx { struct SongPlayback; struct SongPlayhead; }
+class SongAudioPlayer {
+public:
+    SongAudioPlayer();
+    ~SongAudioPlayer();
+    bool play(esx::SongPlayback data,bool loop,std::string& error);
+    void stop();
+    bool isPlaying() const;
+    esx::SongPlayhead current() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};

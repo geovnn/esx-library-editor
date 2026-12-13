@@ -121,24 +121,37 @@ PatternPlayback::Part makePart(const PatternPlayback::Part& shell,const Raw& raw
     return part;
 }
 }
-PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,int outputRate,const PatternPlayback* reuse) {
+PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,int outputRate,const PatternPlayback* reuse,const Options* options) {
     if(index>=doc.patterns().size()) throw std::runtime_error("Pattern non trovato.");
     if(outputRate<8000 || outputRate>192000) throw std::runtime_error("Frequenza di ascolto non valida.");
     const auto& pattern=doc.patterns()[index];
-    if(!std::isfinite(pattern.tempo) || pattern.tempo<20 || pattern.tempo>300 || pattern.bars<1 || pattern.bars>8 || pattern.lastStep<1 || pattern.lastStep>16)
+    const double tempo=options && options->tempo>0?options->tempo:pattern.tempo;
+    const auto control=[&](int operation,int fallback){if(options) {auto it=options->controls.find(operation);if(it!=options->controls.end()) return it->second;}return fallback;};
+    const auto parameter=[&](int row,PartParameter p) {
+        int value=doc.patternPartParameter(index,row,p);
+        if(options) for(const auto& [operation,raw]:options->controls) {
+            if(patternMotionRow(operation)!=row) continue;
+            if(patternMotionParameter(operation)==p) value=motionRaw(p,raw);
+            else if(p==PartParameter::MotionStatus && ((operation&31)==23 || operation==0x1e1)) value=row==15?(raw>=43?2:0):(raw<43?0:raw<86?1:2);
+        }
+        return value;
+    };
+    if(!std::isfinite(tempo) || tempo<20 || tempo>300 || pattern.bars<1 || pattern.bars>8 || pattern.lastStep<1 || pattern.lastStep>16)
         throw std::runtime_error("Tempo o lunghezza del pattern non validi per l'ascolto.");
     PatternPlayback out;out.rate=outputRate;out.bars=pattern.bars;out.lastStep=pattern.lastStep;
     static constexpr double stepsPerQuarter[]={4,8,3,6};
     if(pattern.beat<0 || pattern.beat>3) throw std::runtime_error("Beat non valido per l'ascolto.");
-    out.stepFrames=outputRate*60./pattern.tempo/stepsPerQuarter[pattern.beat];
+    out.stepFrames=outputRate*60./tempo/stepsPerQuarter[pattern.beat];
     out.cycleFrames=out.stepFrames*out.bars*out.lastStep;
     std::map<int,std::shared_ptr<const WavAudio>> cache;
-    const auto accentSteps=doc.patternSteps(index,15);
-    const double accentLevel=std::clamp(doc.patternPartParameter(index,15,PartParameter::Level),0,127)/127.;
+    auto accentSteps=doc.patternSteps(index,15);
+    if(options) for(const auto& note:options->notes) if(note.row==15 && note.step>=0 && note.step<128) accentSteps[note.step]=true;
+    const double accentLevel=std::clamp(parameter(15,PartParameter::Level),0,127)/127.;
     for(int row=0;row<patternPlaybackParts;++row) {
         if(patternStereoMaster(pattern,row)>=0) continue;
         const bool keyboard=row==9 || row==10,slicePart=row==13,stretchPart=row==11 || row==12;
-        const bool audible=doc.patternSoloMode(index)?doc.patternPartSoloed(index,row):!doc.patternPartFlag(index,PatternPartFlag::Mute,row);
+        const auto mute=options && options->mute?*options->mute:pattern.partStatus[0];
+        const bool audible=!((mute>>row)&1); // In Solo mode the stored bits are inverted too.
         if(!audible) continue;
         const auto number=pattern.assignments[std::size_t(row)];
         const auto found=std::find_if(doc.samples().begin(),doc.samples().end(),[&](const auto& s){return s.number==number;});
@@ -168,12 +181,16 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
             if(chosen>=slices.size() || slices[chosen].length==0) continue;
             region=slices[chosen];
         }
+        if(!cache.count(number) && options && options->pcm) {
+            auto found=options->pcm->find(number);if(found!=options->pcm->end()) cache[number]=found->second;
+        }
         if(!cache.count(number)) {
             auto decoded=std::make_shared<WavAudio>(WavAudio::parse(doc.wav(*found)));
             std::shared_ptr<const WavAudio> shared=decoded;
             if(reuse) for(const auto& other:reuse->parts)
                 if(other.audio && other.audio->rate==decoded->rate && other.audio->channels==decoded->channels && other.audio->pcm==decoded->pcm) {shared=other.audio;break;}
             cache[number]=shared;
+            if(options && options->pcm) (*options->pcm)[number]=shared;
         }
         if(region) {
             if(std::uint64_t(region->start)+region->length>cache.at(number)->frames()) continue;
@@ -183,24 +200,24 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
         part.stereo=found->channels==2 && (row==0 || row==2 || row==11);
         // Stretch Step (stored as steps - 1) sixteenths at the pattern tempo
         // cover the sample from its start to its end marker.
-        if(stretchPart) part.stretch=double(part.sample.end-part.sample.start+1)/((found->stretch+1)*outputRate*15./pattern.tempo);
+        if(stretchPart) part.stretch=double(part.sample.end-part.sample.start+1)/((found->stretch+1)*outputRate*15./tempo);
         // Manual p.41: the loop point is ignored for drum parts (one shot);
         // slices play one shot too.
         if(!keyboard) part.sample.loop.reset();
         part.levelScale=found->level==1?1.:std::pow(10.,-12./20.);
-        part.wholeFrames=4*outputRate*60./pattern.tempo;
+        part.wholeFrames=4*outputRate*60./tempo;
         // The knob values, then the motion sequence (manual p.68-69): with
         // Smooth, continuous parameters follow a curve even while a note
         // sounds; with TrigHold, and for switches, start point and glide
         // in any mode, each note takes the value of its step.
         Raw knobs{};
-        for(int i=0;i<partParameterCount;++i) knobs[std::size_t(i)]=patternPartHasParameter(row,PartParameter(i))?doc.patternPartParameter(index,row,PartParameter(i)):-1;
+        for(int i=0;i<partParameterCount;++i) knobs[std::size_t(i)]=patternPartHasParameter(row,PartParameter(i))?parameter(row,PartParameter(i)):-1;
         const int status=knobs[std::size_t(PartParameter::MotionStatus)];
         std::vector<std::pair<PartParameter,std::array<int,patternStepCount>>> held;
         bool smoothFilter=false;
         if(status==1 || status==2) for(const auto& motion:doc.patternMotions(index)) {
             const auto parameter=patternMotionParameter(motion.operation);
-            if(patternMotionRow(motion.operation)!=row || !parameter) continue;
+            if(patternMotionRow(motion.operation)!=row || !parameter || (options && options->controls.count(motion.operation))) continue;
             const auto values=motionValues(*parameter,motion.values,out.bars,out.lastStep);
             if(!values) continue;
             if(status==1 && smoothParameter(*parameter)) {
@@ -210,19 +227,30 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
                 smoothFilter|=*parameter==PartParameter::Cutoff || *parameter==PartParameter::EgIntensity || *parameter==PartParameter::Resonance;
             } else held.push_back({*parameter,*values});
         }
+        if(options) for(const auto& [operation,values]:options->smooth) {
+            const auto parameter=patternMotionParameter(operation);
+            if(patternMotionRow(operation)!=row || !parameter || !options->controls.count(operation)) continue;
+            out.curves.push_back({row,*parameter,values,false});
+            smoothFilter|=*parameter==PartParameter::Cutoff || *parameter==PartParameter::EgIntensity || *parameter==PartParameter::Resonance;
+        }
         const auto shell=part;
         const bool lr=doc.patternPartFlag(index,PatternPartFlag::OutputLR,row);
         part=makePart(shell,knobs,keyboard,smoothFilter,lr,outputRate,out.stepFrames);
+        if(keyboard && options) part.pitch=std::exp2(options->transpose/12.);
         std::map<Raw,int> variants;
-        const int accentStatus=doc.patternPartParameter(index,15,PartParameter::MotionStatus);
+        const int accentStatus=parameter(15,PartParameter::MotionStatus);
         std::optional<std::array<int,patternStepCount>> accentMotion;
         if(accentStatus!=0) for(const auto& motion:doc.patternMotions(index))
-            if(motion.operation==0x1e0) {accentMotion=motionValues(PartParameter::Level,motion.values,out.bars,out.lastStep);break;}
+            if(motion.operation==0x1e0 && !(options && options->controls.count(0x1e0))) {accentMotion=motionValues(PartParameter::Level,motion.values,out.bars,out.lastStep);break;}
         const double swing=pattern.beat<2 && doc.patternPartFlag(index,PatternPartFlag::Swing,row)?std::clamp(pattern.swing,0,25)/50.*out.stepFrames:0.;
         for(int bar=0;bar<out.bars;++bar) for(int step=0;step<out.lastStep;++step) {
             const int position=bar*16+step;
-            const auto s=doc.patternStep(index,row,position);
-            if(!s.on) continue;
+            const auto original=doc.patternStep(index,row,position);
+            std::vector<std::pair<PatternStep,double>> notes;
+            if(options) for(const auto& note:options->notes) if(note.row==row && note.step==position) notes.push_back({{true,note.note,0},note.gate});
+            if(notes.empty() && original.on) notes.push_back({original,-1});
+            for(const auto& recorded:notes) {
+            const auto s=recorded.first;
             Raw raw=knobs;
             for(const auto& [parameter,values]:held) raw[std::size_t(parameter)]=values[std::size_t(position)];
             PatternPlayback::Event event{0,row};
@@ -231,6 +259,7 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
                 if(found==variants.end()) {
                     found=variants.emplace(raw,int(out.sounds.size())).first;
                     out.sounds.push_back(makePart(shell,raw,keyboard,smoothFilter,lr,outputRate,out.stepFrames));
+                    if(keyboard && options) out.sounds.back().pitch=std::exp2(options->transpose/12.);
                 }
                 event.sound=found->second;
             }
@@ -245,37 +274,45 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
             }
             // Roll: Roll Type 2/3/4 notes per step (manual p.42), spread over
             // the step as swing actually lengthens or shortens it.
-            const int rolls=raw[std::size_t(PartParameter::Roll)]>0?std::clamp(pattern.rollType,0,2)+2:1;
-            const double time=(bar*out.lastStep+step)*out.stepFrames+(step%2?swing:0.);
+            const int rolls=recorded.second<0 && raw[std::size_t(PartParameter::Roll)]>0?std::clamp(pattern.rollType,0,2)+2:1;
+            const double time=(bar*out.lastStep+step)*out.stepFrames+(step%2 && recorded.second<0?swing:0.);
             const double length=out.stepFrames+(step%2?-swing:(step+1<out.lastStep?swing:0.));
             event.pitch=keyboard?std::exp2((s.note-60)/12.):1.;
-            event.gate=keyboard?patternGateSteps(s.gate)*out.stepFrames:std::numeric_limits<double>::infinity();
+            event.gate=keyboard?(recorded.second>=0?recorded.second:patternGateSteps(s.gate))*out.stepFrames:std::numeric_limits<double>::infinity();
             if(rolls>1) event.gate=std::min(event.gate,length/rolls);
             // Preview accent: reduce soft hits, keep hard hits at part level.
             // The Accent motion sequence (always TrigHold) sets the level per step.
-            const double level=accentMotion?std::clamp((*accentMotion)[std::size_t(position)],0,127)/127.:accentLevel;
+            double songAccent=accentLevel;
+            if(options && options->controls.count(0x1e0))
+                if(const auto curve=options->smooth.find(0x1e0);curve!=options->smooth.end()) songAccent=curve->second[std::size_t(position)]/127.;
+            const double level=accentMotion?std::clamp((*accentMotion)[std::size_t(position)],0,127)/127.:songAccent;
             event.gain=doc.patternPartFlag(index,PatternPartFlag::Accent,row) && !accentSteps[position]?1.-level*0.5:1.;
             event.retrigger=rolls>1;
             for(int k=0;k<rolls;++k) {event.frame=time+k*length/rolls;out.events.push_back(event);}
+            }
         }
     }
     std::stable_sort(out.events.begin(),out.events.end(),[](const auto& a,const auto& b){return a.frame<b.frame;});
     // Effects: settings, motion of Edit 1/2 (operation 0x1e4 + 4 * fx + edit)
     // and which ones receive sound, directly or through the chain.
-    out.wholeFrames=4*outputRate*60./pattern.tempo;
-    out.chain=std::clamp(doc.patternParameter(index,PatternParameter::FxChain),0,3);
+    out.wholeFrames=4*outputRate*60./tempo;
+    out.chain=control(0x1f5,doc.patternParameter(index,PatternParameter::FxChain)*32)/32;
     const auto motions=doc.patternMotions(index);
     for(int fx=0;fx<3;++fx) {
         auto& effect=out.effects[std::size_t(fx)];
-        effect.type=doc.patternEffectParameter(index,fx,EffectParameter::Type);
-        effect.edit1=std::clamp(doc.patternEffectParameter(index,fx,EffectParameter::Edit1),0,127);
-        effect.edit2=std::clamp(doc.patternEffectParameter(index,fx,EffectParameter::Edit2),0,127);
-        if(doc.patternEffectParameter(index,fx,EffectParameter::Motion)) for(const auto& motion:motions)
-            for(int edit=0;edit<2;++edit) if(motion.operation==0x1e4+4*fx+1+edit)
+        effect.type=control(0x1e4+4*fx,doc.patternEffectParameter(index,fx,EffectParameter::Type)*8)/8;
+        effect.edit1=control(0x1e5+4*fx,std::clamp(doc.patternEffectParameter(index,fx,EffectParameter::Edit1),0,127));
+        effect.edit2=control(0x1e6+4*fx,std::clamp(doc.patternEffectParameter(index,fx,EffectParameter::Edit2),0,127));
+        if(control(0x1e7+4*fx,doc.patternEffectParameter(index,fx,EffectParameter::Motion)*127)>=64) for(const auto& motion:motions)
+            for(int edit=0;edit<2;++edit) if(motion.operation==0x1e4+4*fx+1+edit && !(options && options->controls.count(motion.operation)))
                 if(const auto values=motionValues(PartParameter::Level,motion.values,out.bars,out.lastStep)) {
                     effect.motion[std::size_t(edit)]=true;
                     for(int i=0;i<patternStepCount;++i) effect.curves[std::size_t(edit)][std::size_t(i)]=float(std::clamp((*values)[std::size_t(i)],0,127));
                 }
+        if(options) for(int edit=0;edit<2;++edit) {
+            const int operation=0x1e5+4*fx+edit;const auto values=options->smooth.find(operation);
+            if(options->controls.count(operation) && values!=options->smooth.end()) {effect.motion[edit]=true;effect.curves[edit]=values->second;effect.wrap[edit]=false;}
+        }
         const auto sends=[&](const PatternPlayback::Part& p){return p.audio && p.fxSend==fx;};
         effect.active=std::any_of(out.parts.begin(),out.parts.end(),sends) || std::any_of(out.sounds.begin(),out.sounds.end(),sends) ||
             (fx>0 && out.effects[std::size_t(fx-1)].active && (out.chain==3 || out.chain==fx));
@@ -365,13 +402,14 @@ void PatternRenderer::replace(PatternPlayback& next) noexcept {
     const std::size_t previous=std::size_t(current_),incoming=1-previous;
     // Tails still fading on the generation about to be retired end here.
     for(auto* bank:{&voices_,&tails_}) for(auto& v:*bank) if(v.active && v.slot==int(incoming)) v.active=false;
+    external_[incoming]=nullptr;
     std::swap(slots_[incoming],next);
     current_=int(incoming);
     const auto& now=current();
     for(std::size_t i=0;i<voices_.size();++i) {
         auto& v=voices_[i];
         if(!v.active) continue;
-        if(sameSound(soundOf(slots_[previous],i,v.sound),soundOf(now,i,v.sound))) v.slot=current_;
+        if(sameSound(soundOf(source(previous),i,v.sound),soundOf(now,i,v.sound))) v.slot=current_;
         else release(i);
     }
     // Same step position in the new timing (exact when the tempo is unchanged).
@@ -380,6 +418,21 @@ void PatternRenderer::replace(PatternPlayback& next) noexcept {
     origin_=double(frame_)-position;cycle_=0;
     // Events up to the previous frame have been played.
     event_=0;while(event_<now.events.size() && now.events[event_].frame<=position-1.) ++event_;
+}
+void PatternRenderer::transition(const PatternPlayback& next,double boundary,double offset,bool preserve) noexcept {
+    const auto previous=std::size_t(current_),incoming=1-previous;
+    for(auto* bank:{&voices_,&tails_}) for(auto& voice:*bank) if(voice.active && voice.slot==int(incoming)) voice.active=false;
+    external_[incoming]=&next;current_=int(incoming);
+    for(std::size_t i=0;i<voices_.size();++i) if(voices_[i].active) {
+        auto& voice=voices_[i];
+        if(preserve && sameSound(soundOf(source(previous),i,voice.sound),soundOf(next,i,voice.sound))) {
+            if(voice.gate>boundary && std::isfinite(voice.gate)) voice.gate=boundary+(voice.gate-boundary)*next.stepFrames/source(previous).stepFrames;
+            voice.slot=current_;
+        }
+        else release(i);
+    }
+    origin_=boundary-offset;cycle_=0;event_=0;
+    while(event_<next.events.size() && next.events[event_].frame<offset-1e-7) ++event_;
 }
 void PatternRenderer::release(std::size_t part) noexcept {
     // A voice cut while still sounding fades out on the part's tail voice
@@ -420,11 +473,11 @@ void PatternRenderer::trigger(const PatternPlayback::Event& e) noexcept {
 namespace {
 // A motion curve at a position in the pattern: each step moves linearly
 // toward the next step's value, the last one toward the first.
-double curveAt(const std::array<float,patternStepCount>& values,const PatternPlayback& data,double local) noexcept {
+double curveAt(const std::array<float,patternStepCount>& values,const PatternPlayback& data,double local,bool wrap=true) noexcept {
     const int count=data.bars*data.lastStep;
     const double at=std::clamp(std::fmod(std::max(0.,local),data.cycleFrames)/data.stepFrames,0.,double(count));
     const int n=std::min(count-1,int(at));
-    const auto index=[&](int k){k%=count;return std::size_t((k/data.lastStep)*16+k%data.lastStep);};
+    const auto index=[&](int k){k=wrap?k%count:std::min(k,count-1);return std::size_t((k/data.lastStep)*16+k%data.lastStep);};
     return values[index(n)]+(values[index(n+1)]-values[index(n)])*(at-n);
 }
 }
@@ -433,7 +486,7 @@ PatternRenderer::Live PatternRenderer::live(const PatternPlayback& data,const Pa
     using P=PartParameter;
     for(const auto& c:data.curves) {
         if(std::size_t(c.part)!=part) continue;
-        const double value=curveAt(c.values,data,local);
+        const double value=curveAt(c.values,data,local,c.wrap);
         switch(c.parameter) {
             case P::Level: live.gain=value/127.*p.levelScale;break;
             case P::Pan: live.pan=value<64?(value-64)/64.:(value-64)/63.;break;
@@ -454,7 +507,7 @@ PatternRenderer::Live PatternRenderer::live(const PatternPlayback& data,const Pa
     return live;
 }
 void PatternRenderer::play(Voice& v,double (&bus)[5][2],std::size_t part,double local) noexcept {
-    const auto& data=slots_[std::size_t(v.slot)];
+    const auto& data=source(std::size_t(v.slot));
     const auto& p=soundOf(data,part,v.sound);
     if(!p.audio || double(frame_)>=v.gate+64.) {v.active=false;return;}
     // The end marker is inclusive: fractional positions in the
@@ -660,9 +713,12 @@ void PatternRenderer::render(float* left,float* right,std::size_t count) noexcep
             // next one, otherwise it joins the L/R output (manual p.51).
             for(std::size_t fx=0;fx<3;++fx) {
                 const auto& e=d.effects[fx];
-                if(!e.active) continue;
-                if(effectTypes_[fx]!=e.type) {effects_[fx].reset();effectTypes_[fx]=e.type;}
-                const double edit1=e.motion[0]?curveAt(e.curves[0],d,local):e.edit1,edit2=e.motion[1]?curveAt(e.curves[1],d,local):e.edit2;
+                if(effectTypes_[fx]!=e.type) {effects_[fx].reset();effectTypes_[fx]=e.type;effectAlive_[fx]=false;}
+                effectAlive_[fx]=effectAlive_[fx] || e.active || bus[fx+1][0]!=0 || bus[fx+1][1]!=0;
+                // A new pattern may stop sending while the existing reverb or
+                // delay still rings. Keep its clock running until a type change.
+                if(!effectAlive_[fx]) continue;
+                const double edit1=e.motion[0]?curveAt(e.curves[0],d,local,e.wrap[0]):e.edit1,edit2=e.motion[1]?curveAt(e.curves[1],d,local,e.wrap[1]):e.edit2;
                 double el=bus[fx+1][0],er=bus[fx+1][1];
                 effects_[fx].process(e.type,edit1,edit2,d.wholeFrames,d.stepFrames,el,er);
                 const bool next=(fx==0 && (d.chain==1 || d.chain==3)) || (fx==1 && (d.chain==2 || d.chain==3));

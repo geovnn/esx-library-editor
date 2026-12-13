@@ -1,5 +1,6 @@
 #pragma once
 #include "esx.hpp"
+#include <map>
 #include "pattern_effects.hpp"
 #include <array>
 #include <limits>
@@ -72,14 +73,14 @@ struct PatternPlayback {
     struct Event {double frame=0;int part=0;double pitch=1,gate=0,gain=1;bool retrigger=false,region=false;std::uint32_t start=0,end=0;int sound=-1;};
     // Smooth motion sequence: stored values of a parameter per step
     // (bar*16+step), followed between steps while notes sound.
-    struct Curve {int part=0;PartParameter parameter=PartParameter::Level;std::array<float,patternStepCount> values{};};
+    struct Curve {int part=0;PartParameter parameter=PartParameter::Level;std::array<float,patternStepCount> values{};bool wrap=true;};
     std::array<Part,patternPlaybackParts> parts{};
     std::vector<Part> sounds;
     std::vector<Curve> curves;
     // FX1..FX3 (TABLE11): type 0..15, Edit 1/2 0..127; with the effect's
     // Motion on, a recorded Edit follows its curve (always Smooth, p.69).
     // active: a part (or the previous effect in the chain) feeds it.
-    struct Effect {int type=0;double edit1=0,edit2=0;std::array<bool,2> motion{};std::array<std::array<float,patternStepCount>,2> curves{};bool active=false;};
+    struct Effect {int type=0;double edit1=0,edit2=0;std::array<bool,2> motion{};std::array<std::array<float,patternStepCount>,2> curves{};bool active=false;std::array<bool,2> wrap{true,true};};
     std::array<Effect,3> effects{};
     // FX Chain 0..3: none, 1>2, 2>3, 1>2>3.
     int chain=0;
@@ -92,7 +93,18 @@ struct PatternPlayback {
     int rate=48000,bars=1,lastStep=16;
     // reuse: data already playing; parts whose audio is unchanged share its
     // PCM, so the renderer can tell that their voices may keep sounding.
-    static PatternPlayback prepare(const Document& doc,std::size_t pattern,int rate=48000,const PatternPlayback* reuse=nullptr);
+    struct RecordedNote {int step=0,row=0,note=60;double gate=0.25;};
+    // Song-only overrides. The document and its history remain untouched.
+    struct Options {
+        double tempo=0;
+        int transpose=0;
+        std::optional<std::uint16_t> mute;
+        std::map<int,int> controls; // TABLE25, control scale 0..127
+        std::map<int,std::array<float,patternStepCount>> smooth;
+        std::vector<RecordedNote> notes;
+        std::map<int,std::shared_ptr<const WavAudio>>* pcm=nullptr;
+    };
+    static PatternPlayback prepare(const Document& doc,std::size_t pattern,int rate=48000,const PatternPlayback* reuse=nullptr,const Options* options=nullptr);
     int stepAt(std::uint64_t frame,bool loop) const noexcept;
 };
 // One owner (audio thread). Render output is planar float stereo in [-1,1].
@@ -116,10 +128,13 @@ class PatternRenderer {
     // may still be fading on.
     std::array<PatternPlayback,2> slots_{};
     int current_=0;
+    std::array<const PatternPlayback*,2> external_{};
+    const PatternPlayback& source(std::size_t slot) const noexcept {return external_[slot]?*external_[slot]:slots_[slot];}
     // One sounding voice per part, plus the fading tail of the voice it cut.
     std::array<Voice,patternPlaybackParts> voices_{},tails_{};
     std::array<PatternEffect,3> effects_{};
     std::array<int,3> effectTypes_{-1,-1,-1};
+    std::array<bool,3> effectAlive_{};
     // Valve Force: tube gain moving toward the data's value, DC blocker state.
     double tube_=0,tubeIn_[2]{},tubeOut_[2]{};
     void valveForce(double& l,double& r) noexcept;
@@ -128,7 +143,7 @@ class PatternRenderer {
     double origin_=0; // frame where cycle 0 of the current data starts
     std::size_t event_=0;
     bool loop_=true;
-    const PatternPlayback& current() const noexcept {return slots_[std::size_t(current_)];}
+    const PatternPlayback& current() const noexcept {return source(std::size_t(current_));}
     double cycleStart() const noexcept {return origin_+double(cycle_)*current().cycleFrames;}
     void trigger(const PatternPlayback::Event& e) noexcept;
     void release(std::size_t part) noexcept;
@@ -155,6 +170,10 @@ public:
     // others fade out. next receives the retired data, to be freed by the
     // caller outside the audio thread.
     void replace(PatternPlayback& next) noexcept;
+    // A prepared Song snapshot, owned for the renderer's entire lifetime.
+    // boundary is its exact start in the global frame clock; offset is its
+    // starting frame within the pattern. No copies, allocation or destruction.
+    void transition(const PatternPlayback& next,double boundary,double offset,bool preserve=true) noexcept;
     void render(float* left,float* right,std::size_t frames) noexcept;
     bool finished() const noexcept;
     // Step under the playhead (bar*16+step), -1 once finite playback ends.

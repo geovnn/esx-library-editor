@@ -219,7 +219,7 @@ void PatternEffect::eq(double edit1,double edit2,double& l,double& r) noexcept {
         eqEdits_[0]=edit1;eqEdits_[1]=edit2;
         for(int band=0;band<2;++band) {
             const double gain=std::clamp(((band?edit2:edit1)-64.)/63.,-1.,1.)*15.,A=std::pow(10.,gain/40.);
-            const double w=2*pi*(band?5000.:200.)/rate_,cw=std::cos(w),alpha=std::sin(w)/2.*std::sqrt(2.),root=2.*std::sqrt(A)*alpha;
+            const double w=2*pi*std::min(band?5000.:200.,0.45*rate_)/rate_,cw=std::cos(w),alpha=std::sin(w)/2.*std::sqrt(2.),root=2.*std::sqrt(A)*alpha;
             const double sign=band?1.:-1.;
             // Low shelf (sign -1) and high shelf (sign +1) of the RBJ cookbook.
             const double b0=A*((A+1)+sign*(A-1)*cw+root),b1=-2*sign*A*((A-1)+sign*(A+1)*cw),b2=A*((A+1)+sign*(A-1)*cw-root);
