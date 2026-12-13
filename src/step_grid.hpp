@@ -36,6 +36,13 @@ private:
     std::optional<int> pattern_;
     int page_=0,focusRow_=0,focusStep_=0,hoverRow_=-1,hoverStep_=-1,hoverStatus_=-1;
     int playbackStep_=-1;
+    bool blockSelected_=false,selectingBlock_=false;
+    int anchorRow_=0,anchorStep_=0,leadRow_=0,leadStep_=0,dragAnchorRow_=0,dragAnchorStep_=0;
+    std::optional<esx::StepBlock> stepClipboard_;
+    std::function<bool(esx::StepBlockRegion)> clearBlock_;
+    std::function<bool(int,int,const esx::StepBlock&)> pasteBlock_;
+    std::function<void(const std::string&)> blockError_,blockActivity_;
+
     int dragRow_=-1;bool dragValue_=false;esx::PatternSteps dragSteps_;
     int rowHeight_=0;
     EditHandler edit_;StatusHandler status_;RowHandler rowClicked_;NotesHandler notes_;CellHandler cell_;MotionHandler motion_;
@@ -99,6 +106,38 @@ private:
     bool valid() const {return doc_ && pattern_ && *pattern_>=0 && std::size_t(*pattern_)<doc_->patterns().size();}
     bool masked(int page,int step) const {return page>=length() || step>=lastStep();}
     bool editable(int row,int step) const {return valid() && !masked(page_,step);}
+    bool activeIndex(int index) const {return valid() && index>=0 && index<128 && !masked(index/16,index%16);}
+    bool blockContains(int row,int index) const {
+        if(!blockSelected_ || !activeIndex(index)) return false;
+        const auto r=blockRegion();return row>=r.firstRow && row<=r.lastRow && index>=r.firstStep && index<=r.lastStep;
+    }
+    void extendBlock(int row,int index) {
+        if(!activeIndex(index)) return;
+        if(!blockSelected_) {anchorRow_=focusRow_;anchorStep_=focusIndex();}
+        if(!activeIndex(anchorStep_)) {anchorRow_=row;anchorStep_=index;}
+        leadRow_=std::clamp(row,0,15);leadStep_=index;blockSelected_=true;
+        focusRow_=leadRow_;focusStep_=index%16;page_=index/16;
+        ensureVisible(focusRow_);Refresh();focusChanged();
+    }
+    void blockFailure(const std::string& message) {if(blockError_) blockError_(message);else wxBell();}
+    void blockActivity(const std::string& message) {if(blockActivity_) blockActivity_(message);}
+    bool extendByKey(int key) {
+        int row=focusRow_,index=focusIndex();if(!activeIndex(index)) return false;
+        int logical=(index/16)*lastStep()+index%16;
+        switch(key) {
+        case WXK_LEFT: logical=std::max(0,logical-1);break;
+        case WXK_RIGHT: logical=std::min(length()*lastStep()-1,logical+1);break;
+        case WXK_UP: row=std::max(0,row-1);break;
+        case WXK_DOWN: row=std::min(15,row+1);break;
+        case WXK_PAGEUP: logical=std::max(0,logical-lastStep());break;
+        case WXK_PAGEDOWN: logical=std::min(length()*lastStep()-1,logical+lastStep());break;
+        case WXK_HOME: logical=(index/16)*lastStep();break;
+        case WXK_END: logical=(index/16+1)*lastStep()-1;break;
+        default: return false;
+        }
+        extendBlock(row,(logical/lastStep())*16+logical%lastStep());
+        if(rowClicked_) rowClicked_(row);return true;
+    }
     bool solo() const {return valid() && doc_->patternSoloMode(std::size_t(*pattern_));}
     bool statusEditable(int row,int column) const {return valid() && row<esx::patternStatusParts && !(column==0 && solo());}
     esx::PatternSteps steps(int row) const {
@@ -148,12 +187,14 @@ private:
         if(!editable(focusRow_,focusStep_) || !esx::patternRowHasNotes(focusRow_)) {wxBell();return;}
         const int index=focusIndex();const auto step=doc_->patternStep(std::size_t(*pattern_),focusRow_,index);
         const int note=step.note+delta;if(note<0 || note>127) {wxBell();return;}
+        clearBlockSelection();
         applyNotes(focusRow_,{{index,true,note,{}}},stepName(focusRow_,index)+", nota "+esx::patternNoteName(note)+".");
     }
     void gateFocused(int delta) {
         if(!editable(focusRow_,focusStep_) || !esx::patternRowHasGates(focusRow_)) {wxBell();return;}
         const int index=focusIndex();const auto step=doc_->patternStep(std::size_t(*pattern_),focusRow_,index);
         const int gate=step.gate+delta;if(gate<0 || gate>255) {wxBell();return;}
+        clearBlockSelection();
         applyNotes(focusRow_,{{index,{},{},gate}},stepName(focusRow_,index)+", gate "+esx::patternGateLabel(gate)+".");
     }
     // Transposition of a range of steps, including the pitch kept by off steps;
@@ -212,6 +253,7 @@ private:
         if(page_>=length()) tip+=wxString::FromUTF8("\nOltre la Lunghezza del pattern: mascherato sulla ESX-1, conservato nel file.");
         else if(h.step>=lastStep()) tip+=wxString::FromUTF8("\nOltre il Last step: mascherato sulla ESX-1, conservato nel file.");
         if(h.row==15) tip+=wxString::FromUTF8("\nAccent: step attivo = colpo forte.");
+        tip+=wxString::FromUTF8("\nMaiusc+trascina o Maiusc+frecce: seleziona un blocco; Alt+clic: destinazione senza modifiche. Cmd/Ctrl+C/X/V: appunti; Esc: deseleziona.");
         SetToolTip(tip);
     }
     void onPaint(wxPaintEvent&) {
@@ -242,6 +284,9 @@ private:
             dc.SetTextForeground(current?wxColour(*wxWHITE):beyond?gray:fg);
             const auto label=wxString::Format(wxS("%d"),p+1);const auto size=dc.GetTextExtent(label);
             dc.DrawText(label,r.x+(r.width-size.x)/2,r.y+(r.height-size.y)/2);
+            if(blockSelected_ && p>=blockRegion().firstStep/16 && p<=blockRegion().lastStep/16) {
+                dc.SetPen(wxPen(wxColour(175,133,240),FromDIP(2)));dc.DrawLine(r.x+FromDIP(3),r.GetBottom()-FromDIP(2),r.GetRight()-FromDIP(3),r.GetBottom()-FromDIP(2));
+            }
         }
         if(!valid()) {dc.SetTextForeground(gray);dc.DrawText("Nessun pattern selezionato",left,gridTop()+FromDIP(8));return;}
         // Column headers: status flags, then step numbers with beat groups of 4 steps (3 in triplets).
@@ -282,6 +327,10 @@ private:
                     const auto label=wxString::FromUTF8(esx::patternNoteName(doc_->patternStep(index,row,page_*esx::patternStepsPerPage+s).note));
                     const auto size=dc.GetTextExtent(label);
                     if(size.x<=r.width-FromDIP(2)) {dc.SetTextForeground(hidden?shade(*wxWHITE,0.7):wxColour(*wxWHITE));dc.DrawText(label,r.x+(r.width-size.x)/2,r.y+(r.height-size.y)/2-FromDIP(1));}
+                }
+                if(blockContains(row,page_*16+s)) {
+                    dc.SetBrush(*wxTRANSPARENT_BRUSH);dc.SetPen(wxPen(wxColour(175,133,240),FromDIP(2)));
+                    dc.DrawRoundedRectangle(wxRect(r).Inflate(FromDIP(1)),FromDIP(3));
                 }
                 // Selected step for the note editor: shown even without keyboard focus.
                 if(!laneFocused_ && row==focusRow_ && s==focusStep_ && (HasFocus() || gates)) {
@@ -401,7 +450,15 @@ private:
         SetFocus();const auto h=hit(e.GetPosition());
         if(h.row==-2) {setPage(h.page);return;}
         if(h.row<0) return;
+        if(h.row<16 && h.step>=0 && h.status<0 && e.ShiftDown()) {
+            if(!activeIndex(page_*16+h.step)) return;
+            laneFocused_=false;dragAnchorRow_=h.row;dragAnchorStep_=page_*16+h.step;
+            extendBlock(h.row,page_*16+h.step);selectingBlock_=true;
+            if(rowClicked_) rowClicked_(h.row);
+            if(!HasCapture()) CaptureMouse();return;
+        }
         if(h.row==16) {
+            clearBlockSelection();
             if(h.step<0) return;
             laneFocused_=true;focusStep_=h.step;
             const auto m=motion();if(!m || masked(page_,h.step)) {Refresh();return;}
@@ -414,8 +471,10 @@ private:
         if(rowClicked_) rowClicked_(h.row);
         if(h.status>=0) {toggleStatus(h.row,h.status);return;}
         if(h.step<0) return;
+        const bool selectOnly=e.AltDown() || blockSelected_;
         const bool sameCell=h.row==focusRow_ && h.step==focusStep_;
-        focusRow_=h.row;focusStep_=h.step;focusChanged();
+        clearBlockSelection();focusRow_=h.row;focusStep_=h.step;focusChanged();
+        if(selectOnly) {Refresh();return;}
         if(!editable(h.row,h.step)) {Refresh();return;}
         // Steps with note and gate: the first click on an active step selects it
         // for the note editor, a second click switches it off.
@@ -427,6 +486,13 @@ private:
     }
     void onMove(wxMouseEvent& e) {
         const auto h=hit(e.GetPosition());updateTip(h);
+        if(selectingBlock_ && e.LeftIsDown()) {
+            int row=h.row;
+            if(row<0 || row>15) row=std::clamp((e.GetPosition().y-gridTop())/rowHeight(),0,15);
+            const int step=std::clamp((e.GetPosition().x-stepsLeft())/cellWidth(),0,std::min(16,lastStep())-1);
+            anchorRow_=dragAnchorRow_;anchorStep_=dragAnchorStep_;
+            extendBlock(row,page_*16+step);return;
+        }
         if(motionDragging_ && e.LeftIsDown()) {
             const int step=std::clamp((e.GetPosition().x-stepsLeft())/cellWidth(),0,esx::patternStepsPerPage-1);
             motionPaint(step,motionValueAt(e.GetPosition().y));Refresh();return;
@@ -437,6 +503,10 @@ private:
         if(!masked(page_,step)) {const int index=page_*esx::patternStepsPerPage+step;if(dragSteps_[index]!=dragValue_) {dragSteps_[index]=dragValue_;focusStep_=step;focusChanged();Refresh();}}
     }
     void finishDrag(bool apply) {
+        if(selectingBlock_) {
+            selectingBlock_=false;if(HasCapture()) ReleaseMouse();
+            if(!apply) clearBlockSelection();Refresh();focusChanged();return;
+        }
         if(motionDragging_) {finishMotion(apply);return;}
         if(HasCapture()) ReleaseMouse();
         if(dragRow_<0) return;
@@ -450,12 +520,25 @@ private:
     }
     void toggleFocused() {
         if(!editable(focusRow_,focusStep_)) {wxBell();return;}
+        clearBlockSelection();
         auto next=doc_->patternSteps(std::size_t(*pattern_),focusRow_);const int index=page_*esx::patternStepsPerPage+focusStep_;
         next.flip(index);apply(focusRow_,next,describe(focusRow_,1,next[index]));
     }
     void onKey(wxKeyEvent& e) {
         if(!valid()) {e.Skip();return;}
         const int key=e.GetKeyCode();
+        if(key==WXK_ESCAPE) {
+            if(selectingBlock_ || dragRow_>=0 || motionDragging_) finishDrag(false);
+            clearBlockSelection();Refresh();focusChanged();return;
+        }
+        if(!laneFocused_ && e.CmdDown()) {
+            if(key=='C') {copyStepBlock(false);return;}
+            if(key=='X') {copyStepBlock(true);return;}
+            if(key=='V') {pasteStepBlock();return;}
+            if(key=='A') {selectAllStepBlocks();return;}
+        }
+        if(!laneFocused_ && e.ShiftDown() && !e.AltDown() && !e.CmdDown() && extendByKey(key)) return;
+        if(!laneFocused_ && (key==WXK_DELETE || key==WXK_BACK)) {clearSelectedSteps();return;}
         if(laneFocused_) {
             const bool alt=e.AltDown() && !e.ControlDown() && !e.CmdDown();
             switch(key) {
@@ -479,6 +562,7 @@ private:
             case WXK_LEFT: gateFocused(e.ShiftDown()?-4:-1);return;
             default: break;
         }
+        if(key==WXK_LEFT || key==WXK_RIGHT || key==WXK_UP || key==WXK_DOWN || key==WXK_HOME || key==WXK_END) clearBlockSelection();
         switch(key) {
         case WXK_LEFT: if(focusStep_>0) --focusStep_;else if(page_>0) {--page_;focusStep_=esx::patternStepsPerPage-1;}break;
         case WXK_RIGHT: if(focusStep_<esx::patternStepsPerPage-1) ++focusStep_;else if(page_<7) {++page_;focusStep_=0;}break;
@@ -508,12 +592,18 @@ private:
         const auto h=hit(pos);
         if(!valid()) return;
         if(h.row==16 || (h.row<0 && laneFocused_)) {motionContext(pos);return;}
-        const int row=h.row>=0?h.row:focusRow_;laneFocused_=false;
-        focusRow_=row;if(h.row>=0 && h.step>=0) focusStep_=h.step;Refresh();focusChanged();
+        const int row=h.row>=0 && h.row<16?h.row:focusRow_;laneFocused_=false;
+        if(h.step>=0 && !blockContains(row,page_*16+h.step)) {clearBlockSelection();focusRow_=row;focusStep_=h.step;}
+        Refresh();focusChanged();
         if(rowClicked_) rowClicked_(row);
         const auto name=esx::patternStepRowName(row);const auto current=doc_->patternSteps(std::size_t(*pattern_),row);
         const int base=page_*esx::patternStepsPerPage,bar=page_+1;const bool notes=esx::patternRowHasNotes(row),gates=esx::patternRowHasGates(row);
         wxMenu menu;
+        const int copyBlock=wxWindow::NewControlId(),cutBlock=wxWindow::NewControlId(),pasteBlock=wxWindow::NewControlId(),eraseBlock=wxWindow::NewControlId(),selectBar=wxWindow::NewControlId(),selectPattern=wxWindow::NewControlId(),deselect=wxWindow::NewControlId();
+        menu.Append(copyBlock,"Copia blocco di step");menu.Append(cutBlock,"Taglia blocco di step");menu.Append(pasteBlock,"Incolla blocco di step");menu.Append(eraseBlock,"Cancella step selezionati");
+        menu.Enable(copyBlock,canCopyStepBlock());menu.Enable(cutBlock,canCopyStepBlock());menu.Enable(pasteBlock,canPasteStepBlock());menu.Enable(eraseBlock,canCopyStepBlock());
+        menu.AppendSeparator();menu.Append(selectBar,"Seleziona la battuta (tutte le parti)");menu.Append(selectPattern,"Seleziona tutti gli step");menu.Append(deselect,"Deseleziona");
+        menu.Enable(selectBar,page_<length());menu.Enable(deselect,blockSelected_);menu.AppendSeparator();
         const int clearPage=wxWindow::NewControlId(),clearAll=wxWindow::NewControlId(),repeat=wxWindow::NewControlId();
         menu.Append(clearPage,wxString::Format(wxS("Svuota %s nella battuta %d"),wxString::FromUTF8(name),bar));
         menu.Append(clearAll,wxString::Format(wxS("Svuota tutti gli step di %s"),wxString::FromUTF8(name)));
@@ -535,6 +625,13 @@ private:
             }
         }
         const int chosen=GetPopupMenuSelectionFromUser(menu,pos);
+        if(chosen==copyBlock) {copyStepBlock(false);return;}
+        if(chosen==cutBlock) {copyStepBlock(true);return;}
+        if(chosen==pasteBlock) {pasteStepBlock();return;}
+        if(chosen==eraseBlock) {clearSelectedSteps();return;}
+        if(chosen==selectBar) {selectBlock(0,page_*16,15,page_*16+std::min(16,lastStep())-1);return;}
+        if(chosen==selectPattern) {selectAllStepBlocks();return;}
+        if(chosen==deselect) {clearBlockSelection();Refresh();focusChanged();return;}
         auto next=current;
         if(chosen==clearPage) {for(int s=0;s<esx::patternStepsPerPage;++s) next[base+s]=false;apply(row,next,name+": battuta "+std::to_string(bar)+" svuotata.");}
         else if(chosen==clearAll) apply(row,esx::PatternSteps{},name+": tutti gli step svuotati.");
@@ -633,10 +730,11 @@ public:
     int accentGap() const {return FromDIP(8);}
     void setRowHeight(int height) {rowHeight_=std::max(height,FromDIP(18));updateMinSize();Refresh();}
     void setPattern(const esx::Document* doc,std::optional<int> pattern) {
-        if(dragRow_>=0 || motionDragging_) finishDrag(false);
+        if(dragRow_>=0 || motionDragging_ || selectingBlock_) finishDrag(false);
         const bool changed=doc!=doc_ || pattern!=pattern_;
         doc_=doc;pattern_=pattern;
-        if(changed) {page_=0;focusStep_=0;}
+        if(changed) {page_=0;focusStep_=0;clearBlockSelection();}
+        else if(blockSelected_ && (!activeIndex(anchorStep_) || !activeIndex(leadStep_))) clearBlockSelection();
         hoverRow_=hoverStep_=hoverStatus_=-1;Refresh();focusChanged();
     }
     void setPlaybackStep(int step) {
@@ -644,12 +742,60 @@ public:
         // Follow the playhead only while it is on the page shown: after the
         // user turns to another page the grid stays there until the
         // playhead reaches it.
-        const bool following=playbackStep_<0 || playbackStep_/16==page_;
+        const bool following=!blockSelected_ && !selectingBlock_ && (playbackStep_<0 || playbackStep_/16==page_);
         playbackStep_=step;
         if(following && step>=0 && step<128 && step/16!=page_) setPage(step/16);
         Refresh();
     }
     int playbackStep() const {return playbackStep_;}
+    void onStepBlocks(std::function<bool(esx::StepBlockRegion)> clear,std::function<bool(int,int,const esx::StepBlock&)> paste,
+                      std::function<void(const std::string&)> error={},std::function<void(const std::string&)> activity={}) {
+        clearBlock_=std::move(clear);pasteBlock_=std::move(paste);blockError_=std::move(error);blockActivity_=std::move(activity);
+    }
+    esx::StepBlockRegion blockRegion() const {
+        if(!blockSelected_) return {focusRow_,focusRow_,focusIndex(),focusIndex()};
+        return {std::min(anchorRow_,leadRow_),std::max(anchorRow_,leadRow_),std::min(anchorStep_,leadStep_),std::max(anchorStep_,leadStep_)};
+    }
+    bool hasBlockSelection() const {return blockSelected_;}
+    bool hasStepClipboard() const {return stepClipboard_.has_value();}
+    void clearBlockSelection() {blockSelected_=false;}
+    void selectBlock(int firstRow,int firstStep,int lastRow,int lastStep) {
+        if(!activeIndex(firstStep) || !activeIndex(lastStep) || firstRow<0 || firstRow>15 || lastRow<0 || lastRow>15) return;
+        laneFocused_=false;anchorRow_=firstRow;anchorStep_=firstStep;blockSelected_=true;extendBlock(lastRow,lastStep);
+    }
+    void selectAllStepBlocks() {if(valid()) selectBlock(0,0,15,(length()-1)*16+std::min(16,lastStep())-1);}
+    bool canCopyStepBlock() const {
+        const auto r=blockRegion();return valid() && !laneFocused_ && activeIndex(r.firstStep) && activeIndex(r.lastStep);
+    }
+    bool canPasteStepBlock() const {
+        if(!canCopyStepBlock() || !stepClipboard_) return false;const auto r=blockRegion();
+        return doc_->patternStepBlockPasteProblem(std::size_t(*pattern_),r.firstRow,r.firstStep,*stepClipboard_).empty();
+    }
+    bool copyStepBlock(bool cut=false) {
+        if(!canCopyStepBlock()) return false;
+        try {
+            auto copy=doc_->copyPatternStepBlock(std::size_t(*pattern_),blockRegion());
+            if(cut && (!clearBlock_ || !clearBlock_(blockRegion()))) return false;
+            stepClipboard_=std::move(copy);
+            blockActivity(std::string(cut?"Blocco tagliato: ":"Blocco copiato: ")+std::to_string(stepClipboard_->rows.size())+" righe × "+std::to_string(stepClipboard_->width())+" step.");
+            Refresh();focusChanged();return true;
+        }catch(const std::exception& e) {blockFailure(e.what());return false;}
+    }
+    bool clearSelectedSteps() {
+        if(!canCopyStepBlock() || !clearBlock_) return false;
+        const bool result=clearBlock_(blockRegion());Refresh();focusChanged();return result;
+    }
+    bool pasteStepBlock() {
+        if(!canCopyStepBlock() || !stepClipboard_ || !pasteBlock_) return false;
+        const auto r=blockRegion();
+        const auto problem=doc_->patternStepBlockPasteProblem(std::size_t(*pattern_),r.firstRow,r.firstStep,*stepClipboard_);
+        if(!problem.empty()) {blockFailure(problem);return false;}
+        if(!pasteBlock_(r.firstRow,r.firstStep,*stepClipboard_)) return false;
+        int end=r.firstStep,count=0;
+        for(int s=r.firstStep;s<128 && count<stepClipboard_->width();++s) if(activeIndex(s)) {end=s;++count;}
+        selectBlock(r.firstRow,r.firstStep,r.firstRow+int(stepClipboard_->rows.size())-1,end);
+        blockActivity("Blocco incollato. Un solo Annulla ripristina gli step precedenti.");return true;
+    }
     int page() const {return page_;}
     void setPage(int page) {
         if(page<0 || page>7 || page==page_) return;
@@ -658,7 +804,7 @@ public:
     }
     int focusRow() const {return focusRow_;}
     int focusStep() const {return focusStep_;}
-    void focusCell(int row,int step) {focusRow_=std::clamp(row,0,esx::patternStepRows-1);focusStep_=std::clamp(step,0,esx::patternStepsPerPage-1);Refresh();focusChanged();}
+    void focusCell(int row,int step) {clearBlockSelection();laneFocused_=false;focusRow_=std::clamp(row,0,esx::patternStepRows-1);focusStep_=std::clamp(step,0,esx::patternStepsPerPage-1);Refresh();focusChanged();}
     // Index 0..127 of the focused step.
     int focusedStepIndex() const {return focusIndex();}
     bool focusedStepEditable() const {return editable(focusRow_,focusStep_);}
@@ -666,6 +812,21 @@ public:
     void pressKey(int key,bool alt,bool shift=false) {wxKeyEvent e(wxEVT_KEY_DOWN);e.m_keyCode=key;e.m_altDown=alt;e.m_shiftDown=shift;onKey(e);}
     // Test and accessibility entry points: same paths as mouse and keyboard.
     void toggleCell(int row,int step) {focusCell(row,step);toggleFocused();}
+    void clickCell(int row,int step,bool alt=false,bool shift=false) {
+        wxMouseEvent down(wxEVT_LEFT_DOWN);down.SetPosition(wxPoint(stepsLeft()+step*cellWidth()+cellWidth()/2,rowTop(row)+rowHeight()/2));
+        down.m_leftDown=true;down.m_altDown=alt;down.m_shiftDown=shift;onDown(down);finishDrag(true);
+    }
+    void selectCells(int fromRow,int fromStep,int toRow,int toStep) {
+        const int cw=cellWidth();auto at=[&](int row,int step){return wxPoint(stepsLeft()+step*cw+cw/2,rowTop(row)+rowHeight()/2);};
+        focusCell(fromRow,fromStep);
+        wxMouseEvent down(wxEVT_LEFT_DOWN);down.SetPosition(at(fromRow,fromStep));down.m_leftDown=true;down.m_shiftDown=true;onDown(down);
+        wxMouseEvent move(wxEVT_MOTION);move.SetPosition(at(toRow,toStep));move.m_leftDown=true;move.m_shiftDown=true;onMove(move);
+        finishDrag(true);
+    }
+    void clipboardKey(int key) {wxKeyEvent event(wxEVT_KEY_DOWN);event.m_keyCode=key;
+        event.SetControlDown(true);
+        onKey(event);
+    }
     void clickStatus(int row,int column) {
         wxMouseEvent down(wxEVT_LEFT_DOWN);down.SetPosition(wxPoint(column*statusCell()+statusCell()/2,rowTop(row)+rowHeight()/2));down.m_leftDown=true;onDown(down);
         finishDrag(true);

@@ -166,12 +166,34 @@ class PatternPanel final : public wxPanel {
             steps_->Refresh();updateStepEditor();return true;
         }catch(const std::exception& e){report(e.what());steps_->Refresh();updateStepEditor();return false;}
     }
+    bool clearStepBlock(esx::StepBlockRegion region) {
+        if(!doc_ || !selected_ || !commit()) return false;
+        try {
+            if(doc_->clearPatternStepBlock(std::size_t(*selected_),region)) {
+                if(changed_) changed_();notifyActivity("Step selezionati cancellati. Un solo Annulla ripristina il blocco.");
+            }
+            steps_->Refresh();updateStepEditor();return true;
+        }catch(const std::exception& e){report(e.what());return false;}
+    }
+    bool pasteStepBlock(int row,int step,const esx::StepBlock& block) {
+        if(!doc_ || !selected_ || !commit()) return false;
+        try {
+            if(doc_->pastePatternStepBlock(std::size_t(*selected_),row,step,block)) {if(changed_) changed_();}
+            steps_->Refresh();updateStepEditor();return true;
+        }catch(const std::exception& e){report(e.what());return false;}
+    }
     void updateStepEditor() {
         if(!stepInfo_) return;
         const bool valid=doc_ && selected_.has_value();const int row=steps_->focusRow(),index=steps_->focusedStepIndex();
-        const bool notes=valid && esx::patternRowHasNotes(row),gates=valid && esx::patternRowHasGates(row),editable=gates && steps_->focusedStepEditable();
+        const auto block=steps_->blockRegion();const bool multiple=steps_->hasBlockSelection() && (block.firstRow!=block.lastRow || block.firstStep!=block.lastStep);
+        const bool notes=valid && esx::patternRowHasNotes(row),gates=valid && esx::patternRowHasGates(row),editable=gates && steps_->focusedStepEditable() && !multiple;
         wxString info;
         if(!valid) info=wxString::FromUTF8("Nessun pattern selezionato");
+        else if(multiple) {
+            int columns=0;const auto& pattern=doc_->patterns()[std::size_t(*selected_)];
+            for(int s=block.firstStep;s<=block.lastStep;++s) if(s/16<pattern.bars && s%16<pattern.lastStep) ++columns;
+            info=wxString::Format(wxS("Blocco: %d righe × %d step"),block.lastRow-block.firstRow+1,columns);
+        }
         else if(!gates) info=wxString::FromUTF8("Nota e gate: scegli uno step Keyboard o Audio In");
         else {
             const auto step=doc_->patternStep(static_cast<std::size_t>(*selected_),row,index);
@@ -963,6 +985,10 @@ public:
         steps_->onNotes([this](int row,const std::vector<esx::PatternStepEdit>& edits,const std::string& message){return changeNotes(row,edits,message);});
         steps_->onCellChanged([this]{updateStepEditor();});
         steps_->onMotion([this](int slot,const std::vector<esx::PatternMotionEdit>& edits,const std::string& message){return changeMotion(slot,edits,message);});
+        steps_->onStepBlocks([this](esx::StepBlockRegion region){return clearStepBlock(region);},
+            [this](int row,int step,const esx::StepBlock& block){return pasteStepBlock(row,step,block);},
+            [this](const std::string& message){report(message);},[this](const std::string& message){notifyActivity(message);});
+
         split->SplitHorizontally(list_,stepPane,-FromDIP(590));
         // The sequencer keeps a preferred height (all 16 rows at first, then whatever
         // the user drags the sash to); the pattern list takes the remaining height,
@@ -1094,6 +1120,12 @@ public:
     bool addMotionSequence(int operation) {return addMotion(operation);}
     bool removeMotionSequence() {return removeMotion();}
     bool patternsFocused() const {return list_ && list_->HasFocus();}
+    bool stepsFocused() const {return steps_->HasFocus() && !steps_->laneFocused();}
+    bool canCopySteps() const {return steps_->canCopyStepBlock();}
+    bool canPasteSteps() const {return steps_->canPasteStepBlock();}
+    bool copySteps(bool cut=false) {return commit() && steps_->copyStepBlock(cut);}
+    bool pasteSteps() {return commit() && steps_->pasteStepBlock();}
+    void selectAllSteps() {steps_->selectAllStepBlocks();}
     bool partsFocused() const {
         for(const wxWindow* w=wxWindow::FindFocus();w;w=w->GetParent()) if(w==partsBox_) return true;
         return false;

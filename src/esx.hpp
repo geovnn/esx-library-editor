@@ -112,6 +112,16 @@ struct PatternStepEdit {
     std::optional<int> note = {};
     std::optional<int> gate = {};
 };
+// A rectangular selection uses inclusive storage indices (0..127). Columns
+// beyond Last step are skipped, so a block spans musical steps across bars.
+struct StepBlockRegion {int firstRow=0,lastRow=0,firstStep=0,lastStep=0;};
+enum class StepBlockRowKind { Triggers, Keyboard, AudioIn };
+StepBlockRowKind stepBlockRowKind(int row);
+struct StepBlock {
+    struct Row {StepBlockRowKind kind=StepBlockRowKind::Triggers;std::vector<PatternStep> steps;};
+    std::vector<Row> rows;
+    int width() const {return rows.empty()?0:static_cast<int>(rows.front().steps.size());}
+};
 // Sound parameters of each sequencer row (TABLE6 Drum, TABLE7 Keyboard,
 // TABLE8 Stretch/Slice, TABLE9 Audio In, TABLE10 Accent). Values are the raw
 // stored values: 0..127 (Pitch, EG Intensity and Mod Depth centred on 64, Pan
@@ -337,6 +347,13 @@ public:
     bool setPatternPartSlice(std::size_t patternIndex, int row, int slice);
     // Applies all edits as one undo step; only changed bytes are recorded.
     bool editPatternSteps(std::size_t patternIndex, int row, const std::vector<PatternStepEdit>& edits);
+    StepBlock copyPatternStepBlock(std::size_t patternIndex,StepBlockRegion region) const;
+    // Clears triggers only, preserving the note/gate data of off steps.
+    bool clearPatternStepBlock(std::size_t patternIndex,StepBlockRegion region);
+    // Empty when the entire block fits and all row formats match. Paste never
+    // truncates a block, extends Length, or changes masked steps.
+    std::string patternStepBlockPasteProblem(std::size_t patternIndex,int row,int step,const StepBlock& block) const;
+    bool pastePatternStepBlock(std::size_t patternIndex,int row,int step,const StepBlock& block);
     std::vector<SongReference> patternSongReferences(int patternIndex) const;
     bool isInitPattern(std::size_t patternIndex) const;
     PatternData copyPattern(std::size_t patternIndex) const;

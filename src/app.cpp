@@ -192,12 +192,13 @@ public:
         Bind(wxEVT_MENU,[this](wxCommandEvent&){copySamplesToClipboard(true);},idContextCut);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){copySamplesToClipboard(false);},idContextCopy);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){pasteSamplesFromClipboard();},idContextPaste);
-        Bind(wxEVT_MENU,[this](wxCommandEvent& e){if(list_->HasFocus()) {list_->SelectAll(); updateSelection();} else e.Skip();},wxID_SELECTALL);
+        Bind(wxEVT_MENU,[this](wxCommandEvent& e){if(list_->HasFocus()) {list_->SelectAll(); updateSelection();} else if(patternPanel_ && patternPanel_->stepsFocused()) patternPanel_->selectAllSteps();else e.Skip();},wxID_SELECTALL);
         auto clipboardTarget=[this] {
             if(!doc_ || !tabs_ || fileDialogPending_ || closing_) return 0;
             const int tab=tabs_->GetSelection();
             if(tab==0 && list_ && list_->HasFocus()) return 4;
             if(tab==1 && patternPanel_) {
+                if(patternPanel_->stepsFocused()) return 5;
                 if(patternPanel_->partsFocused()) return 3;
                 if(patternPanel_->patternsFocused()) return 2;
             }
@@ -206,21 +207,24 @@ public:
         };
         Bind(wxEVT_MENU,[this,clipboardTarget](wxCommandEvent& e){
             const int target=clipboardTarget();
-            if(target==4) copySamplesToClipboard(true);
+            if(target==5) patternPanel_->copySteps(true);
+            else if(target==4) copySamplesToClipboard(true);
             else if(target==2) patternPanel_->cutPattern();
             else if(target==3) patternPanel_->cutPart();
             else if(target==0) e.Skip();
         },wxID_CUT);
         Bind(wxEVT_MENU,[this,clipboardTarget](wxCommandEvent& e){
             const int target=clipboardTarget();
-            if(target==4) copySamplesToClipboard(false);
+            if(target==5) patternPanel_->copySteps(false);
+            else if(target==4) copySamplesToClipboard(false);
             else if(target==2) patternPanel_->copyPattern();
             else if(target==3) patternPanel_->copyPart();
             else if(target==0) e.Skip();
         },wxID_COPY);
         Bind(wxEVT_MENU,[this,clipboardTarget](wxCommandEvent& e){
             const int target=clipboardTarget();
-            if(target==4) pasteSamplesFromClipboard();
+            if(target==5) patternPanel_->pasteSteps();
+            else if(target==4) pasteSamplesFromClipboard();
             else if(target==2) patternPanel_->pastePattern();
             else if(target==3) patternPanel_->pastePart();
             else if(target==0) e.Skip();
@@ -230,6 +234,7 @@ public:
                 const int target=clipboardTarget();
                 if(target==0) {e.Skip();return;}
                 if(target==1) {e.Enable(false);return;}
+                if(target==5) {e.Enable(id==wxID_PASTE?patternPanel_->canPasteSteps():patternPanel_->canCopySteps());return;}
                 if(target==4) {e.Enable(id==wxID_PASTE?!sampleClipboard_.empty():!selectedNumbers().empty());return;}
                 if(target==2) e.Enable(id==wxID_PASTE?patternPanel_->canPastePattern():patternPanel_->selectedPattern().has_value());
                 else e.Enable(id==wxID_PASTE?patternPanel_->canPastePart():patternPanel_->selectedPattern().has_value());

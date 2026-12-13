@@ -149,3 +149,7 @@ I test nativi facoltativi richiedono `ESX_BUILD_GUI_TESTS=ON`, una sessione desk
 - Simulazione dello stretch nell’ascolto.
 
 Il backlog descrive possibilità future: non è un ordine di implementarle tutte. Prosegui sull’attività concordata con l’utente, documenta i cambiamenti e distingui sempre verifiche eseguite e verifiche ancora pendenti.
+
+## Branch separato: blocchi di step
+
+`feature/step-blocks`, base `3a55954`, worktree `/Users/giovanni/orca/workspaces/open-electribe/step-blocks`. Nuovo motore `src/step_block.cpp` con snapshot rettangolari di stato/nota/gate, compatibilità delle righe, rispetto di Length/Last step e cronologia atomica. `StepGrid` gestisce selezione e clipboard interne persistenti; `PatternPanel` applica le modifiche; `Editor` instrada Modifica secondo il focus. Nuovi test `step_block_tests.cpp` e `step_block_panel_tests.cpp`. I comandi e i vincoli sono descritti nell’ultima sezione di README e ROADMAP. Il lavoro e la build del timestretch sono separati: non sovrascriverli durante l’integrazione. Non include la motion sequence nei blocchi.

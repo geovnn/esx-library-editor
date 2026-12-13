@@ -372,3 +372,13 @@ build/esx-playback-tests file.esx 0 anteprima.wav
 ```
 
 Con `ESX_BUILD_GUI_TESTS=ON`, su macOS `build/esx-pattern-audio-tests` verifica anche avvio, clock del dispositivo, loop, stop, fine, riavvio e sostituzione del playback.
+
+## Selezione e appunti dei blocchi di step
+
+Nel sequencer Pattern, **Maiusc+trascinamento** seleziona un rettangolo di step su più righe. **Maiusc+clic** estende la selezione dal cursore; **Maiusc+frecce** la estende anche fra battute, saltando gli step mascherati. Maiusc+Pagina su/giù estende alla battuta precedente/successiva. Le celle selezionate hanno un bordo viola e le battute coinvolte sono sottolineate. Il contatore «Blocco» mostra righe e step; il cursore audio non cambia pagina durante la selezione.
+
+Con il focus sulla griglia, **Cmd/Ctrl+C**, **X** e **V** copiano, tagliano e incollano il blocco; i comandi sono anche nel menu Modifica e nel menu contestuale. **Cmd/Ctrl+A** seleziona tutti gli step attivi, **Canc/Backspace** cancella i trigger selezionati, **Esc** deseleziona. Il menu contestuale permette anche di selezionare la battuta di tutte le parti. Senza selezione esplicita, il blocco è la singola cella del cursore.
+
+Per scegliere la destinazione senza cambiare uno step, usare **Alt+clic** o le frecce. Anche il primo clic normale dopo una selezione posiziona soltanto il cursore. Incolla parte dall’angolo superiore sinistro della selezione, oppure dal cursore, e seleziona il risultato. Gli appunti sono interni all’app, distinti da quelli di parti/pattern/campioni, e restano disponibili cambiando pattern o libreria.
+
+Il blocco contiene stato, nota e gate, comprese le note e i gate conservati dagli step spenti. Sono compatibili fra loro le righe con soli trigger (Drum, Stretch, Slice, Accent); Keyboard richiede Keyboard e Audio In richiede Audio In. L’intero incolla viene rifiutato se una riga non è compatibile o il blocco non entra: nessun troncamento né aumento automatico della Lunghezza. Gli step mascherati da Last step vengono saltati sia in copia sia in incolla e restano invariati. Ogni Taglia, Cancella o Incolla è un solo passo di Annulla; Taglia/Cancella spengono i trigger conservando note e gate. Le assegnazioni dei campioni, i parametri delle parti e le motion sequence restano quelli della destinazione. Le modifiche arrivano al playback in corso tramite il normale aggiornamento del pattern.
