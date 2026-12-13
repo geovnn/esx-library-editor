@@ -160,6 +160,48 @@ void slices() {
     p=esx::PatternPlayback::prepare(d,0);
     check(!p.parts[0].audio || p.parts[0].sample.start==0,"A replaced sample must not play a stale slice region");
 }
+void slicePart() {
+    // Slice sample over 8 steps (header byte 39) of 6000 frames each.
+    auto raw=document().serialize();
+    raw[0x1b0100+37]=4;raw[0x1b0100+39]=8;
+    const auto slice=[&](int i,unsigned start,unsigned length) {be32(raw,0x1b4200+i*16,start);be32(raw,0x1b4200+i*16+8,length);};
+    slice(0,0,1000);slice(1,12000,500);slice(2,12100,300);slice(3,45000,3000);
+    auto d=esx::Document::parse(raw);
+    const auto table=d.sampleSlices(d.samples()[0]);
+    check(d.sampleSliceSteps(d.samples()[0])==8 && table.size()==4 && table[0].step==0 && table[1].step==2 && table[2].step==2 && table[3].step==7,
+        "Slice steps: nearest step to the slice start, clamped to the last one");
+    d.editPatternSteps(0,0,{{0,false},{1,false},{16,false}});
+    check(d.setPatternSample(0,13,0),"Assign the slice sample to the Slice part");
+    d.editPatternSteps(0,13,{{0,true},{1,true},{2,true},{8,true},{10,true},{15,true}});
+    auto p=esx::PatternPlayback::prepare(d,0);
+    std::vector<esx::PatternPlayback::Event> hits;for(const auto& e:p.events) if(e.part==13) hits.push_back(e);
+    const auto at=[&](std::size_t i,int step,unsigned start,unsigned end) {return hits[i].region && hits[i].frame==step*6000. && hits[i].start==start && hits[i].end==end;};
+    check(hits.size()==5 && at(0,0,0,999) && at(1,2,12000,12499) && at(2,8,0,999) && at(3,10,12000,12499) && at(4,15,45000,47999),
+        "Each step must play its slice, the first one on shared steps, repeating every slice-step count, and stay silent without one");
+    check(p.parts[13].audio && !p.parts[13].sample.loop && std::isinf(hits[0].gate),"The Slice part plays one shot like a drum");
+    auto mix=render(p,false,16000,256);
+    check(mix[2*400]>0 && mix[2*1100]==0 && mix[2*12400]>0 && mix[2*12520]==0,"A Slice part step must stop at the end of its slice");
+    d.setPatternPartParameter(0,13,esx::PartParameter::StartPoint,127);p=esx::PatternPlayback::prepare(d,0);
+    check(std::any_of(p.events.begin(),p.events.end(),[](const auto& e){return e.part==13 && e.start==12499 && e.end==12499;}),"Start point must move within each slice");
+    d.setPatternPartParameter(0,13,esx::PartParameter::StartPoint,0);
+    d.setPatternPartParameter(0,13,esx::PartParameter::Roll,1);p=esx::PatternPlayback::prepare(d,0);
+    check(std::count_if(p.events.begin(),p.events.end(),[](const auto& e){return e.part==13 && e.retrigger && e.region;})==10,"Rolls repeat the step's slice");
+    d.setPatternPartParameter(0,13,esx::PartParameter::Roll,0);
+    // Copies keep the slice steps; a sample without them stays silent.
+    check(d.transferSample(0,5,false) && d.setPatternSample(0,13,5),"Copy the slice sample");
+    p=esx::PatternPlayback::prepare(d,0);
+    check(std::count_if(p.events.begin(),p.events.end(),[](const auto& e){return e.part==13;})==5,"A copied slice sample must keep its slice steps");
+    raw[0x1b0100+39]=0;auto none=esx::Document::parse(raw);none.editPatternSteps(0,0,{{0,false},{1,false},{16,false}});
+    none.setPatternSample(0,13,0);none.editPatternSteps(0,13,{{0,true}});
+    p=esx::PatternPlayback::prepare(none,0);
+    check(!p.parts[13].audio && p.events.empty(),"Without slice steps the Slice part must stay silent");
+    // The renderer plays an event's region instead of the part's markers.
+    auto direct=simple();direct.events={{0,0,1,INFINITY,1,false,true,40,59}};
+    mix=render(direct,false,100);
+    check(mix[2*15]>0 && mix[2*21]==0,"A region event must play only its frames");
+    direct.events[0].end=100;bool rejected=false;try {esx::PatternRenderer r(direct);}catch(const std::runtime_error&) {rejected=true;}
+    check(rejected,"A region past the audio must be rejected");
+}
 // Renders frames, calling replace(next) once when the stream reaches `at`.
 std::vector<float> renderSwap(esx::PatternPlayback first,esx::PatternPlayback next,bool loop,std::size_t at,std::size_t frames,esx::PatternPlayback* retired=nullptr) {
     esx::PatternRenderer r(std::move(first),loop);std::vector<float> l(frames),h(frames),out(frames*2);
@@ -220,7 +262,7 @@ void liveUpdates() {
     d.replaceWav(0,{48000,1,std::vector<std::int16_t>(4800,-3000)});
     again=esx::PatternPlayback::prepare(d,0,48000,&first);
     check(again.parts[0].audio!=first.parts[0].audio && again.parts[0].audio->pcm.size()==4800,"Replaced audio must not be taken from the playing data");
-    bool refused=false;auto bad=simple();bad.events[0].part=12;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {refused=true;}
+    bool refused=false;auto bad=simple();bad.events[0].part=-1;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {refused=true;}
     check(refused,"validate() must refuse data before it reaches replace()");
 }
 void rollAndEnvelope() {
@@ -271,8 +313,8 @@ void rollAndEnvelope() {
 }
 int main(int argc,char** argv) {
     try {
-        preparation();mixing();slices();liveUpdates();rollAndEnvelope();
-        bool invalid=false;try {auto bad=simple();bad.events[0].part=11;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
+        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();
+        bool invalid=false;try {auto bad=simple();bad.events[0].part=esx::patternPlaybackParts;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {
             auto d=esx::Document::load(std::filesystem::u8path(argv[1]));

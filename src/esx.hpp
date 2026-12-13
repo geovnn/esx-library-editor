@@ -37,7 +37,10 @@ struct Sample {
 // bytes per slice). Inferred from the factory data, not from Korg: bytes 0-3
 // start frame, 8-11 frames to play; bytes 4-7 and 12-15 are not understood.
 // In all 638 factory slices start+length stays below the next slice start.
-struct SampleSlice { std::uint32_t start = 0, length = 0; };
+// step: the step of the slice sample (0..slice steps-1) the slice sounds on in
+// the Slice part, nearest to its start (-1 without slice steps). Also
+// inferred: with it, 89.6% of the factory Slice part steps land on a slice.
+struct SampleSlice { std::uint32_t start = 0, length = 0; int step = -1; };
 struct Pattern {
     int number = 0, bars = 1;
     // Raw header values (byte offsets within the 4280-byte pattern):
@@ -323,6 +326,9 @@ public:
     // Slice table of a mono slice sample, as it would be saved (copies carry
     // their own table; imported audio has none). Empty for other samples.
     std::vector<SampleSlice> sampleSlices(const Sample& sample) const;
+    // Steps the whole slice sample spans (mono header byte 39, inferred:
+    // e.g. 16 for a one-bar loop); 0 when unknown or not a slice sample.
+    int sampleSliceSteps(const Sample& sample) const;
     // Needs a slice sample on the part, as on the ESX-1; a slice must exist in
     // it. All sets only the MSB, keeping the low bits.
     bool setPatternPartSlice(std::size_t patternIndex, int row, int slice);

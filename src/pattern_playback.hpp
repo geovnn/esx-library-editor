@@ -5,6 +5,9 @@
 #include <memory>
 
 namespace esx {
+// Rows the renderer knows: Drum 1..9A/B (0..8), Keyboard 1/2 (9, 10), the
+// Stretch rows (11, 12, never prepared) and the Slice part (13).
+constexpr int patternPlaybackParts=14;
 // Amp EG time of TABLE6/7 EG Time 0..127 in seconds (estimate; 127 = none).
 double ampEgSeconds(int raw);
 // Immutable prepared audio: the render thread never accesses Document or wx.
@@ -19,8 +22,10 @@ struct PatternPlayback {
         bool reverse=false,stereo=false,decay=false;
     };
     // retrigger: a roll repeat, which restarts even when gates overlap.
-    struct Event {double frame=0;int part=0;double pitch=1,gate=0,gain=1;bool retrigger=false;};
-    std::array<Part,11> parts{};
+    // region: play frames start..end (inclusive) one shot instead of the
+    // part's markers (the Slice part's slice under the step).
+    struct Event {double frame=0;int part=0;double pitch=1,gate=0,gain=1;bool retrigger=false,region=false;std::uint32_t start=0,end=0;};
+    std::array<Part,patternPlaybackParts> parts{};
     std::vector<Event> events;
     double stepFrames=0,cycleFrames=0;
     int rate=48000,bars=1,lastStep=16;
@@ -34,13 +39,15 @@ struct PatternPlayback {
 class PatternRenderer {
     // fade: frames left of a declick fade-out (-1 = none); slot: the data
     // generation whose part the voice plays.
-    struct Voice {double position=0,increment=1,gate=0,gain=0;std::uint64_t age=0;int fade=-1,slot=0;bool active=false;};
+    // start..end: the frames the voice plays (inclusive), looping back to
+    // loop when looping.
+    struct Voice {double position=0,increment=1,gate=0,gain=0;std::uint64_t age=0;std::uint32_t start=0,end=0,loop=0;int fade=-1,slot=0;bool active=false,looping=false;};
     // The current data and the previous one, which tails cut by replace()
     // may still be fading on.
     std::array<PatternPlayback,2> slots_{};
     int current_=0;
     // One sounding voice per part, plus the fading tail of the voice it cut.
-    std::array<Voice,11> voices_{},tails_{};
+    std::array<Voice,patternPlaybackParts> voices_{},tails_{};
     int declickFrames_=96;
     std::uint64_t frame_=0,cycle_=0;
     double origin_=0; // frame where cycle 0 of the current data starts

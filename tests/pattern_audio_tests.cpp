@@ -46,7 +46,7 @@ int main() {
         bool moved=false;
         for(int i=0;i<60 && !moved;++i) {std::this_thread::sleep_for(std::chrono::milliseconds(10));moved=player.currentStep()!=before;}
         check(moved,"The clock must keep advancing after updates");
-        auto bad=preview();bad.events[0].part=12;
+        auto bad=preview();bad.events[0].part=esx::patternPlaybackParts;
         check(!player.update(std::move(bad),error) && player.isPlaying(),"Invalid data must be refused without stopping playback");
         player.stop();check(!player.current(),"Stop must release the posted data");
         std::cout<<"Native audio device: start, clock, 3 loops/stops, completion, restart, replacement and live updates passed\n";return 0;

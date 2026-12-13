@@ -578,6 +578,12 @@ int Document::patternPartSliceCount(std::size_t index,int row) const {
     for(const auto& sample:samples_) if(sample.number==number) return sample.channels==1 && sample.slice?sample.slices:0;
     return 0;
 }
+int Document::sampleSliceSteps(const Sample& sample) const {
+    if(sample.channels!=1 || !sample.slice || sample.number<0 || sample.number>=256 || imports_.count(sample.number)) return 0;
+    if(const auto copied=copies_.find(sample.number);copied!=copies_.end()) return copied->second->header.size()==40?copied->second->header[39]:0;
+    const auto offset=0x1b0100+std::size_t(sample.number)*40+39;
+    return offset<bytes_.size()?bytes_[offset]:0;
+}
 std::vector<SampleSlice> Document::sampleSlices(const Sample& sample) const {
     std::vector<SampleSlice> result;
     if(sample.channels!=1 || !sample.slice || sample.slices<=0 || sample.number<0 || sample.number>=256 || imports_.count(sample.number)) return result;
@@ -591,7 +597,12 @@ std::vector<SampleSlice> Document::sampleSlices(const Sample& sample) const {
         table=bytes_.data()+base;
     }
     const auto field=[&](std::size_t p) {return std::uint32_t(table[p])<<24|std::uint32_t(table[p+1])<<16|std::uint32_t(table[p+2])<<8|table[p+3];};
-    for(int i=0;i<std::min(sample.slices,128);++i) result.push_back({field(std::size_t(i)*16),field(std::size_t(i)*16+8)});
+    const int steps=sampleSliceSteps(sample);
+    for(int i=0;i<std::min(sample.slices,128);++i) {
+        SampleSlice slice{field(std::size_t(i)*16),field(std::size_t(i)*16+8)};
+        if(steps>0 && sample.frames>0) slice.step=std::min(steps-1,int(std::lround(double(slice.start)*steps/sample.frames)));
+        result.push_back(slice);
+    }
     return result;
 }
 bool Document::setPatternPartSlice(std::size_t index,int row,int slice) {

@@ -37,20 +37,35 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
     std::map<int,std::shared_ptr<const WavAudio>> cache;
     const auto accentSteps=doc.patternSteps(index,15);
     const double accentLevel=std::clamp(doc.patternPartParameter(index,15,PartParameter::Level),0,127)/127.;
-    for(int row=0;row<11;++row) {
-        if(patternStereoMaster(pattern,row)>=0) continue;
+    for(int row=0;row<patternPlaybackParts;++row) {
+        // The Stretch parts need time stretching, which isn't implemented.
+        if(row==11 || row==12 || patternStereoMaster(pattern,row)>=0) continue;
+        const bool keyboard=row==9 || row==10,slicePart=row==13;
         const bool audible=doc.patternSoloMode(index)?doc.patternPartSoloed(index,row):!doc.patternPartFlag(index,PatternPartFlag::Mute,row);
         if(!audible) continue;
         const auto number=pattern.assignments[std::size_t(row)];
         const auto found=std::find_if(doc.samples().begin(),doc.samples().end(),[&](const auto& s){return s.number==number;});
-        if(found==doc.samples().end()) continue;
+        if(found==doc.samples().end() || !patternSampleCompatible(row,*found)) continue;
+        // Slice part: each step plays the slice whose position in the slice
+        // sample matches the step (counting from the start of the pattern,
+        // repeated every slice-step count), and stays silent where none does.
+        std::vector<SampleSlice> slices;
+        std::vector<int> sliceAt;
+        if(slicePart) {
+            slices=doc.sampleSlices(*found);
+            sliceAt.assign(std::size_t(std::max(0,doc.sampleSliceSteps(*found))),-1);
+            for(std::size_t i=0;i<slices.size();++i)
+                if(slices[i].length>0 && slices[i].step>=0 && std::size_t(slices[i].step)<sliceAt.size() && sliceAt[std::size_t(slices[i].step)]<0)
+                    sliceAt[std::size_t(slices[i].step)]=int(i);
+            if(std::none_of(sliceAt.begin(),sliceAt.end(),[](int i){return i>=0;})) continue;
+        }
         auto& part=out.parts[std::size_t(row)];part.sample=*found;
         // A single slice plays its region of the slice table as a one shot;
         // All (or a sample without slices) plays the markers as usual. A
         // slice the sample doesn't have stays silent rather than playing
         // the whole waveform in its place.
         std::optional<SampleSlice> region;
-        if(found->channels==1 && found->slice && doc.patternPartSlice(index,row)>=0) {
+        if(!slicePart && found->channels==1 && found->slice && doc.patternPartSlice(index,row)>=0) {
             const auto slices=doc.sampleSlices(*found);
             const auto chosen=std::size_t(doc.patternPartSlice(index,row));
             if(chosen>=slices.size() || slices[chosen].length==0) continue;
@@ -72,13 +87,14 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
         part.gain=std::clamp(parameter(PartParameter::Level),0,127)/127.*(found->level==1?1.:std::pow(10.,-12./20.));
         const int pan=std::clamp(parameter(PartParameter::Pan),0,127);
         part.pan=pan<64?(pan-64)/64.:(pan-64)/63.;
-        part.pitch=row<9?drumPitch(parameter(PartParameter::Pitch)):1.;
+        part.pitch=keyboard?1.:drumPitch(parameter(PartParameter::Pitch));
         part.reverse=parameter(PartParameter::Reverse)!=0;
         part.stereo=found->channels==2 && (row==0 || row==2);
         const double start=std::clamp(parameter(PartParameter::StartPoint),0,127)/127.;
         part.sample.start+=static_cast<std::uint32_t>(start*(part.sample.end-part.sample.start));
-        // Manual p.41: the loop point is ignored for drum parts (one shot).
-        if(row<9) part.sample.loop.reset();
+        // Manual p.41: the loop point is ignored for drum parts (one shot);
+        // slices play one shot too.
+        if(!keyboard) part.sample.loop.reset();
         if(part.sample.loop && (*part.sample.loop<part.sample.start || *part.sample.loop>=part.sample.end)) part.sample.loop.reset();
         // TABLE6/7 Amp EG 0 = Gate (full level, off after EG Time), 1 = EG (decay over EG Time).
         part.decay=parameter(PartParameter::AmpEg)!=0;
@@ -91,14 +107,24 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
             const int position=bar*16+step;
             const auto s=doc.patternStep(index,row,position);
             if(!s.on) continue;
+            PatternPlayback::Event event{0,row};
+            if(slicePart) {
+                const int chosen=sliceAt[std::size_t((bar*out.lastStep+step)%int(sliceAt.size()))];
+                if(chosen<0) continue;
+                const auto& slice=slices[std::size_t(chosen)];
+                if(std::uint64_t(slice.start)+slice.length>part.audio->frames()) continue;
+                event.region=true;event.end=slice.start+slice.length-1;
+                event.start=slice.start+static_cast<std::uint32_t>(start*(event.end-slice.start));
+            }
             const double time=(bar*out.lastStep+step)*out.stepFrames+(step%2?swing:0.);
             const double length=out.stepFrames+(step%2?-swing:(step+1<out.lastStep?swing:0.));
-            const double pitch=row>=9?std::exp2((s.note-60)/12.):part.pitch;
-            double gate=row>=9?patternGateSteps(s.gate)*out.stepFrames:std::numeric_limits<double>::infinity();
-            if(rolls>1) gate=std::min(gate,length/rolls);
+            event.pitch=keyboard?std::exp2((s.note-60)/12.):part.pitch;
+            event.gate=keyboard?patternGateSteps(s.gate)*out.stepFrames:std::numeric_limits<double>::infinity();
+            if(rolls>1) event.gate=std::min(event.gate,length/rolls);
             // Preview accent: reduce soft hits, keep hard hits at part level.
-            const double gain=doc.patternPartFlag(index,PatternPartFlag::Accent,row) && !accentSteps[position]?1.-accentLevel*0.5:1.;
-            for(int k=0;k<rolls;++k) out.events.push_back({time+k*length/rolls,row,pitch,gate,gain,rolls>1});
+            event.gain=doc.patternPartFlag(index,PatternPartFlag::Accent,row) && !accentSteps[position]?1.-accentLevel*0.5:1.;
+            event.retrigger=rolls>1;
+            for(int k=0;k<rolls;++k) {event.frame=time+k*length/rolls;out.events.push_back(event);}
         }
     }
     std::stable_sort(out.events.begin(),out.events.end(),[](const auto& a,const auto& b){return a.frame<b.frame;});
@@ -116,8 +142,12 @@ void PatternRenderer::validate(const PatternPlayback& data) {
         throw std::runtime_error("Durata del playback non valida.");
     double previous=-1;
     for(const auto& e:data.events) {
-        if(e.part<0 || e.part>=11 || !std::isfinite(e.frame) || e.frame<previous || e.frame<0 || e.frame>=data.cycleFrames || !std::isfinite(e.pitch) || e.pitch<=0 || !(e.gate>0) || !std::isfinite(e.gain))
+        if(e.part<0 || e.part>=patternPlaybackParts || !std::isfinite(e.frame) || e.frame<previous || e.frame<0 || e.frame>=data.cycleFrames || !std::isfinite(e.pitch) || e.pitch<=0 || !(e.gate>0) || !std::isfinite(e.gain))
             throw std::runtime_error("Evento del playback non valido.");
+        if(e.region) {
+            const auto& p=data.parts[std::size_t(e.part)];
+            if(!p.audio || e.start>e.end || e.end>=p.audio->frames()) throw std::runtime_error("Slice del playback non valida.");
+        }
         previous=e.frame;
     }
     for(const auto& p:data.parts) if(p.audio) {
@@ -182,25 +212,30 @@ void PatternRenderer::trigger(const PatternPlayback::Event& e) noexcept {
     // Shared amplifiers for Drum 6A/B and 7A/B.
     if(e.part==5 || e.part==6) release(std::size_t(e.part==5?6:5));
     if(e.part==7 || e.part==8) release(std::size_t(e.part==7?8:7));
-    const bool legato=e.part>=9 && !e.retrigger && v.active && v.slot==current_ && double(frame_)<=v.gate;
-    if(!legato) {release(std::size_t(e.part));v.position=p.reverse?p.sample.end:p.sample.start;v.age=0;v.fade=-1;}
+    const bool legato=(e.part==9 || e.part==10) && !e.retrigger && v.active && v.slot==current_ && double(frame_)<=v.gate;
+    if(!legato) {
+        release(std::size_t(e.part));
+        v.start=e.region?e.start:p.sample.start;v.end=e.region?e.end:p.sample.end;
+        v.looping=!e.region && p.sample.loop;v.loop=v.looping?*p.sample.loop:0;
+        v.position=p.reverse?v.end:v.start;v.age=0;v.fade=-1;
+    }
     v.increment=e.pitch*p.audio->rate/d.rate*(p.reverse?-1.:1.);
     v.gate=double(frame_)+e.gate;v.gain=e.gain;v.slot=current_;v.active=true;
 }
 void PatternRenderer::play(Voice& v,double& l,double& r,std::size_t part) noexcept {
     const auto& p=slots_[std::size_t(v.slot)].parts[part];
     if(!p.audio || double(frame_)>=v.gate+64.) {v.active=false;return;}
-    const auto& s=p.sample;
     // The end marker is inclusive: fractional positions in the
     // last frame interpolate toward the loop head, not past PCM.
-    if(v.position<s.start || v.position>=double(s.end)+1.) {v.active=false;return;}
+    if(v.position<v.start || v.position>=double(v.end)+1.) {v.active=false;return;}
+    const bool loop=v.looping && !p.reverse;
     double envelope=std::min(1.,double(v.age+1)/32.);
     if(v.fade>=0) {
         if(v.fade==0) {v.active=false;return;}
         envelope*=double(v.fade--)/declickFrames_;
     }
-    const auto a=std::size_t(v.position);auto b=std::min<std::size_t>(a+1,s.end);
-    if(a==s.end && !p.reverse && s.loop) b=*s.loop;
+    const auto a=std::size_t(v.position);auto b=std::min<std::size_t>(a+1,v.end);
+    if(a==v.end && loop) b=v.loop;
     const double fraction=v.position-a;
     auto value=[&](int ch) {const auto channels=std::size_t(p.audio->channels);return (p.audio->pcm[a*channels+ch]*(1.-fraction)+p.audio->pcm[b*channels+ch]*fraction)/32768.;};
     if(std::isfinite(v.gate)) envelope*=std::clamp((v.gate+64.-double(frame_))/64.,0.,1.);
@@ -217,15 +252,15 @@ void PatternRenderer::play(Voice& v,double& l,double& r,std::size_t part) noexce
             envelope*=std::clamp((p.egFrames+declickFrames_-t)/declickFrames_,0.,1.);
         }
     }
-    if(!s.loop || p.reverse) {
-        const double remaining=p.reverse?(v.position-s.start+1):(s.end-v.position+1);
+    if(!loop) {
+        const double remaining=p.reverse?(v.position-v.start+1):(v.end-v.position+1);
         envelope*=std::clamp(remaining/std::abs(v.increment)/32.,0.,1.);
     }
     const double gain=p.gain*v.gain*envelope*0.5;
     const double vl=value(0),vr=p.stereo?value(1):vl;
     l+=vl*gain*(p.pan>0?1.-p.pan:1.);r+=vr*gain*(p.pan<0?1.+p.pan:1.);
     v.position+=v.increment;++v.age;
-    if(!p.reverse && s.loop && v.position>=double(s.end)+1.) v.position=*s.loop+std::fmod(v.position-*s.loop,double(s.end-*s.loop+1));
+    if(loop && v.position>=double(v.end)+1.) v.position=v.loop+std::fmod(v.position-v.loop,double(v.end-v.loop+1));
 }
 void PatternRenderer::render(float* left,float* right,std::size_t count) noexcept {
     for(std::size_t f=0;f<count;++f) {
