@@ -1,5 +1,6 @@
 #pragma once
 #include "esx.hpp"
+#include "pattern_effects.hpp"
 #include <array>
 #include <limits>
 #include <memory>
@@ -46,6 +47,9 @@ struct PatternPlayback {
         // the pattern tempo, BPM Sync, and whether Mod Type/Dest are valid.
         double levelScale=1,wholeFrames=96000;
         bool bpmSync=false,modEnabled=true;
+        // Effect 0..2 the part is sent to (FX Send and FX Select), -1 for
+        // none or the 3/4 output, which skips the effects (manual p.48).
+        int fxSend=-1;
         bool reverse=false,stereo=false,decay=false;
     };
     // retrigger: a roll repeat, which restarts even when gates overlap.
@@ -60,6 +64,14 @@ struct PatternPlayback {
     std::array<Part,patternPlaybackParts> parts{};
     std::vector<Part> sounds;
     std::vector<Curve> curves;
+    // FX1..FX3 (TABLE11): type 0..15, Edit 1/2 0..127; with the effect's
+    // Motion on, a recorded Edit follows its curve (always Smooth, p.69).
+    // active: a part (or the previous effect in the chain) feeds it.
+    struct Effect {int type=0;double edit1=0,edit2=0;std::array<bool,2> motion{};std::array<std::array<float,patternStepCount>,2> curves{};bool active=false;};
+    std::array<Effect,3> effects{};
+    // FX Chain 0..3: none, 1>2, 2>3, 1>2>3.
+    int chain=0;
+    double wholeFrames=96000;
     std::vector<Event> events;
     double stepFrames=0,cycleFrames=0;
     int rate=48000,bars=1,lastStep=16;
@@ -88,6 +100,8 @@ class PatternRenderer {
     int current_=0;
     // One sounding voice per part, plus the fading tail of the voice it cut.
     std::array<Voice,patternPlaybackParts> voices_{},tails_{};
+    std::array<PatternEffect,3> effects_{};
+    std::array<int,3> effectTypes_{-1,-1,-1};
     int declickFrames_=96;
     std::uint64_t frame_=0,cycle_=0;
     double origin_=0; // frame where cycle 0 of the current data starts
@@ -97,7 +111,8 @@ class PatternRenderer {
     double cycleStart() const noexcept {return origin_+double(cycle_)*current().cycleFrames;}
     void trigger(const PatternPlayback::Event& e) noexcept;
     void release(std::size_t part) noexcept;
-    void play(Voice& v,double& l,double& r,std::size_t part,double local) noexcept;
+    // bus: L/R output (0) and the inputs of FX1..FX3 (1..3).
+    void play(Voice& v,double (&bus)[4][2],std::size_t part,double local) noexcept;
     void filter(Voice& v,const PatternPlayback::Part& p,const Live& live,double& l,double& r,double offset) const noexcept;
     double modulation(Voice& v,const PatternPlayback::Part& p,double cycle) noexcept;
     Live live(const PatternPlayback& data,const PatternPlayback::Part& p,std::size_t part,double local) const noexcept;

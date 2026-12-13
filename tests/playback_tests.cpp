@@ -515,9 +515,71 @@ void motionSequences() {
     rejected=false;bad=p;bad.events[0].sound=int(bad.sounds.size());try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
     check(rejected,"An event naming a missing variant must be rejected");
 }
+void effects() {
+    using esx::PartParameter;using esx::EffectParameter;
+    check(esx::effectDelayNotes(0)==1./64 && esx::effectDelayNotes(127)==1 && esx::effectDelayNotes(28)==1./16,"Delay divisions 1/64..1/1");
+    // Reading: sends, the 3/4 output, the chain and effect motion.
+    auto d=document();auto p=esx::PatternPlayback::prepare(d,0);
+    check(p.parts[0].fxSend==-1 && std::none_of(p.effects.begin(),p.effects.end(),[](const auto& e){return e.active;}),"Without sends no effect runs");
+    d.setPatternPartParameter(0,0,PartParameter::FxSend,1);d.setPatternPartParameter(0,0,PartParameter::FxSelect,1);
+    d.setPatternEffectParameter(0,1,EffectParameter::Type,esx::EffectBpmDelay);
+    p=esx::PatternPlayback::prepare(d,0);
+    check(p.parts[0].fxSend==1 && !p.effects[0].active && p.effects[1].active && !p.effects[2].active && p.effects[1].type==esx::EffectBpmDelay,"FX Send and FX Select choose the effect");
+    d.setPatternParameter(0,esx::PatternParameter::FxChain,2);
+    check(esx::PatternPlayback::prepare(d,0).effects[2].active,"The chain 2>3 feeds FX3");
+    d.setPatternPartFlag(0,esx::PatternPartFlag::OutputLR,0,false);
+    check(esx::PatternPlayback::prepare(d,0).parts[0].fxSend==-1,"Parts on the 3/4 output skip the effects (manual p.48)");
+    d.setPatternPartFlag(0,esx::PatternPartFlag::OutputLR,0,true);
+    const int slot=d.addPatternMotion(0,0x1e4+4*1+2);check(slot>=0 && d.editPatternMotion(0,slot,{{0,10},{1,90}}),"Record FX2 Edit 2");
+    p=esx::PatternPlayback::prepare(d,0);
+    check(p.effects[1].motion[1] && !p.effects[1].motion[0] && p.effects[1].curves[1][0]==10 && p.effects[1].curves[1][1]==90,"FX motion becomes a curve");
+    // Rendering: a 100-frame hit, hard left, into FX1; delays of 200 frames.
+    auto base=simple();base.lastStep=16;base.stepFrames=250;base.cycleFrames=4000;base.wholeFrames=3200;base.parts[0].pan=-1;base.parts[0].fxSend=0;
+    auto& fx=base.effects[0];fx.active=true;fx.type=esx::EffectBpmDelay;fx.edit1=28;fx.edit2=127;
+    auto mix=render(base,false,1000);
+    check(mix[2*50]>0 && mix[2*50+1]==0 && mix[2*250]==0 && mix[2*250+1]>0 && mix[2*450]>0 && mix[2*450+1]==0 && std::abs(mix[2*450]/mix[2*250+1]-0.75)<1e-3,
+        "BPM Sync Delay echoes cross between the sides with feedback");
+    check(mix==render(base,false,1000,64),"Effects must not depend on the block size");
+    auto off=base;off.effects[0].edit2=0;
+    check(render(off,false,1000)==render([&]{auto dry=base;dry.parts[0].fxSend=-1;return dry;}(),false,1000),"Depth 0 leaves only the direct sound");
+    auto mod=base;mod.effects[0].type=esx::EffectModDelay;mix=render(mod,false,1000);
+    check(mix[2*250]>0 && mix[2*250+1]>0 && mix[2*350]==0,"Mod Delay echoes the mono mix after the delay time");
+    auto verb=base;verb.effects[0].type=esx::EffectReverb;verb.effects[0].edit1=100;verb.effects[0].edit2=127;mix=render(verb,false,4000);
+    check(rms(mix,2000,3000)>1e-4 && rms(mix,2000,3000,1)>1e-4,"Reverb leaves a tail on both sides");
+    verb.effects[0].edit2=0;mix=render(verb,false,4000);
+    check(rms(mix,2000,3000)==0,"Reverb Level 0 adds nothing");
+    // Compressor: a long hit at -12 dB comes down with Sens 127; Sens 0 is neutral.
+    auto comp=tone(8,4800);comp.parts[0].audio=std::make_shared<esx::WavAudio>(esx::WavAudio{48000,1,std::vector<std::int16_t>(4800,16000)});comp.parts[0].fxSend=0;
+    auto& c=comp.effects[0];c.active=true;c.type=esx::EffectCompressor;c.edit1=0;c.edit2=0;
+    const auto dry=render([&]{auto x=comp;x.parts[0].fxSend=-1;return x;}(),false,4800);
+    check(render(comp,false,4800)==dry,"Compressor Sens 0 leaves the sound unchanged");
+    c.edit1=127;mix=render(comp,false,4800);
+    check(mix[2*3000]<dry[2*3000]*0.5 && mix[2*3000]>dry[2*3000]*0.1,"Compressor Sens 127 reduces a loud sound");
+    // Phaser: Depth 0 is neutral, Depth 127 changes a 6 kHz tone.
+    auto phase=tone(8);phase.parts[0].fxSend=0;phase.effects[0]={esx::EffectPhaser,64,0,{},{},true};
+    const auto plain=render([&]{auto x=phase;x.parts[0].fxSend=-1;return x;}(),false,4800);
+    check(render(phase,false,4800)==plain,"Phaser Depth 0 leaves the sound unchanged");
+    phase.effects[0].edit2=127;check(std::abs(rms(render(phase,false,4800),1000,2000)-rms(plain,1000,2000))>rms(plain,1000,2000)*0.05,"Phaser Depth 127 changes the sound");
+    // Types not implemented yet pass the sound through.
+    auto eq=phase;eq.effects[0].type=13;check(render(eq,false,4800)==plain,"Effects not implemented yet must pass the sound through");
+    // Chain: FX1 (a neutral Reverb) feeds the FX2 delay only with 1>2.
+    auto chain=base;chain.effects[0]={esx::EffectReverb,0,0,{},{},true};chain.effects[1]={esx::EffectBpmDelay,28,127,{},{},true};
+    check(render(chain,false,1000)[2*250+1]==0,"Without the chain FX2 gets nothing");
+    chain.chain=1;check(render(chain,false,1000)[2*250+1]>0,"With 1>2 FX1's output goes through FX2");
+    // Motion curve on Depth: 0 at the hit, 127 from step 2.
+    auto moving=base;moving.effects[0].motion[1]=true;moving.effects[0].curves[1].fill(127);moving.effects[0].curves[1][0]=0;moving.effects[0].curves[1][1]=0;
+    mix=render(moving,false,1000);
+    check(mix[2*280+1]>0 && mix[2*280+1]<render(base,false,1000)[2*280+1]*0.3,"FX Edit motion must move the effect over time");
+    // Live replacement keeps delay tails; invalid effects are rejected.
+    check(renderSwap(base,base,true,230,1000)==render(base,true,1000),"Replacing with the same data must keep the effect state");
+    bool rejected=false;auto bad=base;bad.effects[0].type=16;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
+    check(rejected,"An unknown effect type must be rejected");
+    rejected=false;bad=base;bad.chain=4;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
+    check(rejected,"An unknown chain must be rejected");
+}
 int main(int argc,char** argv) {
     try {
-        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();
+        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();effects();
         bool invalid=false;try {auto bad=simple();bad.events[0].part=esx::patternPlaybackParts;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {
