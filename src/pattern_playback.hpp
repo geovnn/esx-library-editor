@@ -23,13 +23,18 @@ struct PatternPlayback {
 // One owner (audio thread). Render output is planar float stereo in [-1,1].
 // Calling with different block sizes produces the same stream.
 class PatternRenderer {
-    struct Voice {double position=0,increment=1,gate=0,gain=0;std::uint64_t age=0;bool active=false;};
+    // fade: frames left of a declick fade-out (-1 = none).
+    struct Voice {double position=0,increment=1,gate=0,gain=0;std::uint64_t age=0;int fade=-1;bool active=false;};
     PatternPlayback data_;
-    std::array<Voice,11> voices_{};
+    // One sounding voice per part, plus the fading tail of the voice it cut.
+    std::array<Voice,11> voices_{},tails_{};
+    int declickFrames_=96;
     std::uint64_t frame_=0,cycle_=0;
     std::size_t event_=0;
     bool loop_=true;
     void trigger(const PatternPlayback::Event& e) noexcept;
+    void release(std::size_t part) noexcept;
+    void play(Voice& v,const PatternPlayback::Part& p,double& l,double& r) noexcept;
 public:
     explicit PatternRenderer(PatternPlayback data,bool loop=true);
     void render(float* left,float* right,std::size_t frames) noexcept;

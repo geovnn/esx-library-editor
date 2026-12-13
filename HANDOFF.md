@@ -8,8 +8,7 @@ Repository originale sul Mac:
 
 `/Users/giovanni/Desktop/open-electribe`
 
-- Branch di sviluppo playback: `feature/pattern-playback` (base `main` a `0ce4f11`).
-- Base del playback: `0ce4f113bfcc2f4e4f6cf9c225b2a54be5aa4c07`.
+- Branch: `main` (il playback è nato su `feature/pattern-playback`, base `a472ec7`).
 - Versione attuale: **0.7.0 Preview**.
 
 È una ricreazione funzionale dell’editor:
@@ -56,7 +55,8 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 - Play/Stop/Loop sopra l’elenco, clock audio e cursore con cambio pagina; snapshot, modifiche e navigazione interrompono l’ascolto.
 - `pattern_playback.*`: renderer C++ indipendente dalla UI, Drum/Keyboard, timing frazionario, swing, note/gate/legato, marker/loop, reverse/start point, stereo, choke, Play level, mixer livello/pan/accent approssimati.
 - `PatternAudioPlayer` in `audio.hpp`, streaming macOS in `pattern_audio_macos.mm` (AVAudioSourceNode); fallback wx prerenderizzato, solo controllo sintattico.
-- Non ancora: Stretch/Slice/Audio In e slice singole, roll/glide, EG, filtri/modulazione, motion/FX/Valve Force, Song. Bus 3/4 incluso nel mix stereo. Dettagli e limiti in README.
+- Slice singole di Drum/Keyboard dalla tabella delle slice (`Document::sampleSlices`); dissolvenza di 2 ms della voce interrotta da ripartenza o choke.
+- Non ancora: parti Stretch/Slice/Audio In, roll/glide, EG, filtri/modulazione, motion/FX/Valve Force, Song. Bus 3/4 incluso nel mix stereo. Dettagli e limiti in README.
 
 ### Song
 
@@ -96,7 +96,7 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 
 ## Verifiche
 
-Passati **4636 controlli in 10 suite CTest**, inclusi 3989 Pattern/Song/Globali e 43 playback; **247 controlli nativi UI** (149 Pattern, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
+Passati **4649 controlli in 10 suite CTest**, inclusi 3989 Pattern/Song/Globali e 56 playback; **247 controlli nativi UI** (149 Pattern, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
 
 La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 

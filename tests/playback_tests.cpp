@@ -117,14 +117,53 @@ void mixing() {
     check(mix[120]>0.08 && mix[120]<0.10,"Overlapping Keyboard gates must preserve sample phase (legato)");
     p.events={{0,9,1,50,1},{50,9,1,150,1}};mix=render(p,false,150);
     check(mix[120]>0.08 && mix[120]<0.10,"Gates that exactly touch must also play legato");
+    // Choke: 6A fades out over 2 ms (96 frames at 48 kHz) once 6B starts.
     p=simple();p.parts[5]=p.parts[0];p.parts[6]=p.parts[0];p.parts[0].audio.reset();p.parts[5].sample.loop=0;
-    p.parts[6].gain=0;p.events={{0,5,1,INFINITY,1},{50,6,1,INFINITY,1}};mix=render(p,false,100);
-    check(mix[80]>0 && mix[100]==0,"Drum 6B must choke Drum 6A");
+    p.parts[6].gain=0;p.events={{0,5,1,INFINITY,1},{50,6,1,INFINITY,1}};mix=render(p,false,200);
+    check(mix[80]>0 && mix[100]>0 && mix[2*120]<mix[100] && mix[2*146]==0 && mix[2*180]==0,"Drum 6B must choke Drum 6A after a short fade");
+    // Retrigger of a sounding part: no step in the output (before: 0.24 in one frame).
+    p=simple();p.parts[0].sample.loop=0;p.events={{0,0,1,INFINITY,1},{100,0,1,INFINITY,1}};mix=render(p,false,300);
+    double jump=0;for(std::size_t f=1;f<300;++f) jump=std::max(jump,double(std::abs(mix[f*2]-mix[(f-1)*2])));
+    check(mix[2*99]>0.2 && mix[2*250]>0.2 && jump<0.02,"Retriggering a sounding part must fade the old voice out instead of cutting it");
+    p=simple();p.parts[5]=p.parts[0];p.parts[6]=p.parts[0];p.parts[0].audio.reset();p.parts[5].sample.loop=0;p.parts[6].sample.loop=0;
+    p.events={{0,5,1,INFINITY,1},{100,6,1,INFINITY,1}};mix=render(p,false,300);
+    jump=0;for(std::size_t f=1;f<300;++f) jump=std::max(jump,double(std::abs(mix[f*2]-mix[(f-1)*2])));
+    check(jump<0.02 && mix[2*250]>0.2,"Choke between 6A and 6B must not click");
+}
+void slices() {
+    // Sample 000 becomes a slice sample with three slices; the third one
+    // points past the audio and must stay silent.
+    auto raw=document().serialize();
+    raw[0x1b0100+37]=3;
+    const auto slice=[&](int i,unsigned start,unsigned length) {be32(raw,0x1b4200+i*16,start);be32(raw,0x1b4200+i*16+4,length/2);be32(raw,0x1b4200+i*16+8,length);be32(raw,0x1b4200+i*16+12,0x10000);};
+    slice(0,0,1000);slice(1,2000,500);slice(2,40000,9000);
+    auto d=esx::Document::parse(raw);
+    check(d.sampleSlices(d.samples()[0]).size()==3 && d.sampleSlices(d.samples()[0])[1].start==2000 && d.sampleSlices(d.samples()[0])[1].length==500,"Slice table entries: start at bytes 0-3, length at bytes 8-11");
+    auto p=esx::PatternPlayback::prepare(d,0);
+    check(p.parts[0].audio && p.parts[0].sample.start==0 && p.parts[0].sample.end==47999,"All must play the whole sample");
+    d.setPatternPartSlice(0,0,1);p=esx::PatternPlayback::prepare(d,0);
+    check(p.parts[0].audio && p.parts[0].sample.start==2000 && p.parts[0].sample.end==2499 && !p.parts[0].sample.loop && p.events.size()==2,"A single slice must play its region as a one shot");
+    auto mix=render(p,false,1200,256);
+    check(mix[2*400]>0 && mix[2*520]==0,"A slice must stop at the end of its region");
+    d.setPatternPartParameter(0,0,esx::PartParameter::StartPoint,127);
+    check(esx::PatternPlayback::prepare(d,0).parts[0].sample.start==2499,"Start point must move within the slice");
+    d.setPatternPartParameter(0,0,esx::PartParameter::StartPoint,0);
+    d.setPatternPartSlice(0,0,2);p=esx::PatternPlayback::prepare(d,0);
+    check(!p.parts[0].audio && p.events.empty(),"A slice outside the audio must stay silent instead of playing the whole sample");
+    // A copy carries the table to its new slot; replaced audio has none.
+    d.setPatternPartSlice(0,0,1);
+    check(d.transferSample(0,5,false) && d.setPatternSample(0,0,5),"Copy the slice sample");
+    p=esx::PatternPlayback::prepare(d,0);
+    check(d.sampleSlices(d.samples()[1]).size()==3 && p.parts[0].sample.start==2000 && p.parts[0].sample.end==2499,"A copied sample must keep its slice table");
+    check(d.replaceWav(5,{48000,1,std::vector<std::int16_t>(4800,9000)}),"Replace the copied sample");
+    check(d.sampleSlices(*std::find_if(d.samples().begin(),d.samples().end(),[](auto& s){return s.number==5;})).empty(),"Replaced audio must not reuse the old slice table");
+    p=esx::PatternPlayback::prepare(d,0);
+    check(!p.parts[0].audio || p.parts[0].sample.start==0,"A replaced sample must not play a stale slice region");
 }
 }
 int main(int argc,char** argv) {
     try {
-        preparation();mixing();
+        preparation();mixing();slices();
         bool invalid=false;try {auto bad=simple();bad.events[0].part=11;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {

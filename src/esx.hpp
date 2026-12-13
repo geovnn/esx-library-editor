@@ -33,6 +33,11 @@ struct Sample {
     double previewElapsed(double elapsed) const;
     std::string slot() const;
 };
+// One entry of the mono slice table (0x1b4200, 2048 bytes per sample, 16
+// bytes per slice). Inferred from the factory data, not from Korg: bytes 0-3
+// start frame, 8-11 frames to play; bytes 4-7 and 12-15 are not understood.
+// In all 638 factory slices start+length stays below the next slice start.
+struct SampleSlice { std::uint32_t start = 0, length = 0; };
 struct Pattern {
     int number = 0, bars = 1;
     // Raw header values (byte offsets within the 4280-byte pattern):
@@ -315,6 +320,9 @@ public:
     // Slices of the sample assigned to a Drum or Keyboard part; 0 when it is
     // not a slice sample (or Off, stereo, missing).
     int patternPartSliceCount(std::size_t patternIndex, int row) const;
+    // Slice table of a mono slice sample, as it would be saved (copies carry
+    // their own table; imported audio has none). Empty for other samples.
+    std::vector<SampleSlice> sampleSlices(const Sample& sample) const;
     // Needs a slice sample on the part, as on the ESX-1; a slice must exist in
     // it. All sets only the MSB, keeping the low bits.
     bool setPatternPartSlice(std::size_t patternIndex, int row, int slice);

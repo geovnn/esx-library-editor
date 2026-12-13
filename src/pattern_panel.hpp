@@ -899,7 +899,7 @@ public:
         patternLoop_=new wxCheckBox(browser,wxID_ANY,"Loop");patternLoop_->SetValue(true);patternLoop_->SetName("Loop del pattern");
         patternPosition_=label(browser,wxString::FromUTF8("—"));patternPosition_->SetName("Posizione del playback");patternPosition_->SetMinSize(FromDIP(wxSize(140,-1)));
         auto* previewNote=label(browser,"Anteprima Drum/Keyboard",10,false,true);
-        const auto limits=wxString::FromUTF8("Riproduce una copia delle impostazioni all'avvio. Modificare o cambiare pattern interrompe l'ascolto.\nSenza Stretch, Slice, Audio In, filtri, inviluppi EG, FX, motion, roll e glide; le slice singole non suonano.\nLe uscite 3/4 sono incluse nel mix stereo. Pitch, livello, pan e accent sono un'approssimazione software.");
+        const auto limits=wxString::FromUTF8("Riproduce una copia delle impostazioni all'avvio. Modificare o cambiare pattern interrompe l'ascolto.\nSenza le parti Stretch, Slice e Audio In, filtri, inviluppi EG, FX, motion, roll e glide.\nLe uscite 3/4 sono incluse nel mix stereo. Pitch, livello, pan e accent sono un'approssimazione software.");
         previewNote->SetToolTip(limits);patternPlay_->SetToolTip(limits);
         transport->Add(patternPlay_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,8);transport->Add(patternLoop_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
         transport->Add(patternPosition_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);transport->Add(previewNote,0,wxALIGN_CENTER_VERTICAL);

@@ -578,6 +578,22 @@ int Document::patternPartSliceCount(std::size_t index,int row) const {
     for(const auto& sample:samples_) if(sample.number==number) return sample.channels==1 && sample.slice?sample.slices:0;
     return 0;
 }
+std::vector<SampleSlice> Document::sampleSlices(const Sample& sample) const {
+    std::vector<SampleSlice> result;
+    if(sample.channels!=1 || !sample.slice || sample.slices<=0 || sample.number<0 || sample.number>=256 || imports_.count(sample.number)) return result;
+    const std::uint8_t* table=nullptr;
+    if(const auto copied=copies_.find(sample.number);copied!=copies_.end()) {
+        if(copied->second->slice.size()!=2048) return result;
+        table=copied->second->slice.data();
+    } else {
+        const auto base=0x1b4200+std::size_t(sample.number)*2048;
+        if(base+2048>bytes_.size()) return result;
+        table=bytes_.data()+base;
+    }
+    const auto field=[&](std::size_t p) {return std::uint32_t(table[p])<<24|std::uint32_t(table[p+1])<<16|std::uint32_t(table[p+2])<<8|table[p+3];};
+    for(int i=0;i<std::min(sample.slices,128);++i) result.push_back({field(std::size_t(i)*16),field(std::size_t(i)*16+8)});
+    return result;
+}
 bool Document::setPatternPartSlice(std::size_t index,int row,int slice) {
     const auto offset=sliceOffset(row);
     if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
