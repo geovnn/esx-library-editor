@@ -5,6 +5,7 @@ Editor C++ con interfaccia nativa wxWidgets per librerie Korg ESX-1.
 ## Funzioni disponibili
 
 - Apertura e trascinamento di un file `.esx`, con controlli su firme, dimensioni e indirizzi audio.
+- Creazione di una nuova libreria vuota per ESX-1 o ESX-1SD (File › Nuova libreria…, Cmd/Ctrl+N).
 - Elenco dei campioni presenti, ricerca per nome o slot e filtri mono/stereo/senza assegnazioni. Ogni voce del filtro mostra il numero di risultati fra parentesi, aggiornato anche durante la ricerca; il contatore separato, la guida alla multiselezione e il pulsante «Seleziona visibili» sotto la lista sono stati rimossi.
 - Forma d'onda dell'audio reale, con entrambi i canali per i campioni stereo.
 - Selettori Inizio/Fine trascinabili sopra la forma d’onda, con ascolto del tratto scelto; esportazione del campione completo in WAV PCM 16 bit, alla frequenza memorizzata nel file.
@@ -49,7 +50,7 @@ Lo zoom non modifica PCM, marker, memoria, cronologia o tratto ascoltato: anche 
 
 I marker sono salvati con Salva copia ESX e non tagliano il PCM. Un loop mono attivo fuori dal nuovo intervallo viene portato al limite più vicino; un loop disattivato resta disattivato. Gli altri dati loop/stretch/slice restano conservati. La sostituzione con audio diverso reimposta i marker; copia e spostamento conservano il tratto selezionato. L’ascolto nell’ispettore applica Inizio/Fine, loop e Play level, senza simulare effetti del pattern, stretch o slice. Le anteprime nel dialogo di sostituzione confrontano i WAV completi senza loop, applicando a entrambi il Play level del campione attuale.
 
-Nelle proprietà, Stretch step offre Off oppure 1–128 sedicesimi; Play level offre 0 dB e +12 dB, come nel [manuale Korg ESX-1](https://cdn.korg.com/us/support/download/files/9115fd92cd0b3ba561c37b07703f94a9.pdf). Ogni scelta è una modifica annullabile e viene conservata con Salva copia ESX, senza cambiare PCM o memoria occupata. Copia e spostamento conservano i parametri; la sostituzione con un WAV diverso reimposta Stretch step su Off e conserva Play level. Per Stretch step, i valori grezzi da 128 a 254 sono negativi come byte con segno, come Off (255), e sono mostrati come «Off (valore originale N)»: la libreria factory usa 128 su alcuni loop di frase (OrgGliss, FR0, FR1, FR8, FR10) e le parti Stretch non li accettano, come per Off. Il byte resta invariato finché non si sceglie un nuovo valore. Questa lettura non è ancora verificata sullo strumento. Gli altri valori Play level non riconosciuti sono mostrati come «Valore esistente (N)» e mantenuti allo stesso modo. I controlli si disabilitano senza una selezione singola. L’anteprima applica Play level; il time-stretch resta da simulare.
+Nelle proprietà, Stretch step offre Off oppure 1–128 sedicesimi; Play level offre 0 dB e +12 dB, come nel [manuale Korg ESX-1](https://cdn.korg.com/us/support/download/files/9115fd92cd0b3ba561c37b07703f94a9.pdf). Ogni scelta è una modifica annullabile e viene conservata con Salva copia ESX, senza cambiare PCM o memoria occupata. Copia e spostamento conservano i parametri; la sostituzione con un WAV diverso reimposta Stretch step su Off e conserva Play level. Per Stretch step, i valori grezzi da 128 a 254 sono negativi come byte con segno, come Off (255), e sono mostrati come «Off (valore originale N)»: la libreria factory usa 128 su alcuni loop di frase (OrgGliss, FR0, FR1, FR8, FR10) e le parti Stretch non li accettano, come per Off. Il byte resta invariato finché non si sceglie un nuovo valore. Questa lettura non è ancora verificata sullo strumento. Gli altri valori Play level non riconosciuti sono mostrati come «Valore esistente (N)» e mantenuti allo stesso modo. I controlli si disabilitano senza una selezione singola. L’ascolto del campione applica Play level ma non lo stretch; il playback del pattern stira i campioni sulle parti Stretch.
 
 L’ascolto riserva 12 dB di margine a 0 dB, seguendo il comportamento descritto nel [manuale Korg, pagina 20](https://cdn.korg.com/us/support/download/files/9115fd92cd0b3ba561c37b07703f94a9.pdf#page=20): a 0 dB il PCM dell’anteprima viene attenuato di 12 dB, a +12 dB mantiene il livello originale del WAV. Il passaggio aggiunge quindi 12 dB relativi senza introdurre clipping. A 0 dB l’ascolto risulta più basso rispetto alle build precedenti. L’elaborazione riguarda soltanto l’audio temporaneo di ascolto: PCM ESX, esportazione WAV, marker, durata e memoria restano invariati. I valori Play level sconosciuti usano il margine di 0 dB nell’anteprima e restano intatti nel file. Cambiare Play level interrompe l’ascolto; il clic successivo sulla forma d’onda applica il nuovo livello, anche al loop.
 
@@ -158,6 +159,20 @@ All’avvio la finestra viene dimensionata e posizionata nell’area utile del m
 La finestra principale può essere ridotta fino a 760 × 520 unità logiche, rispetto al precedente minimo di 1080 × 820. Nelle finestre basse l’intestazione decorativa viene nascosta e i margini ridotti; con più spazio ricompare automaticamente. Ricerca e filtro si dispongono in verticale quando la lista è stretta. I dettagli del campione scorrono separatamente, per raggiungere proprietà, rinomina e sostituzione anche con poca altezza. Il nome del file e i riepiloghi lunghi usano i puntini di sospensione.
 
 Verifica locale macOS completata con la libreria reale: riduzione al minimo, scorrimento dei dettagli fino agli ultimi comandi, ricerca BD-19, apertura e annullamento della rinomina, schede Pattern/Song e ritorno al layout ampio. Nessuna nuova prova nelle VM è stata eseguita per questa modifica.
+
+## Nuova libreria
+
+File › Nuova libreria… (Cmd/Ctrl+N) chiede il modello, ESX-1 (SmartMedia) o ESX-1SD (scheda SD), e poi il nome del nuovo file. Le modifiche non salvate della libreria aperta vanno prima salvate o scartate, come all'apertura di un altro file. La libreria viene scritta, riletta per verifica e aperta. Un file esistente non viene mai sostituito: va scelto un nome nuovo. Come per ogni libreria aperta, le modifiche successive si conservano con Salva copia ESX su un altro file.
+
+Contenuto della libreria vuota:
+- nessun campione, con tutti i 256 slot mono e 128 stereo liberi;
+- 256 pattern Init a 120 BPM, come li scrive «Inizializza pattern», con tutte le parti su Off;
+- 64 song vuote;
+- Pattern Set da A.01 a B.64 in ordine;
+- impostazioni globali come nelle librerie Korg esaminate: Memory Protect disattivato (le librerie di fabbrica lo hanno attivo), Audio In Stereo, clock interno, tutti i messaggi MIDI abilitati, pitch bend +2, canali 1, 2 e 10;
+- note delle Drum e mappa dei controller ai valori predefiniti delle tabelle MIDI Korg.
+
+I due modelli hanno la stessa struttura e differiscono solo per le firme nelle intestazioni (byte 12–19 e 0x1B000C–0x1B0017). Tutte le librerie ESX-1 e ESX-1SD esaminate hanno la firma del proprio modello qualunque sia il contenuto, quindi non sono checksum. La libreria vuota coincide con un file Blank in formato SD nelle intestazioni, nelle impostazioni globali, nelle song, nell'intestazione dei campioni e nella chiusura dell'area audio. Differisce dove quel file conserva dati residui: aree non usate, slot campione vuoti, tabelle delle slice, Pattern Set; in più i suoi pattern hanno nome vuoto, cassa in quattro sulla Drum 1 e campione 000. Il caricamento sulla ESX-1 non è ancora verificato.
 
 ## Limiti di questa versione
 

@@ -124,6 +124,7 @@ public:
         SetMinSize(FromDIP(wxSize(760,520)));
         auto* menu=new wxMenuBar;
         auto* file=new wxMenu;
+        file->Append(wxID_NEW,wxString::FromUTF8("Nuova libreria…\tCtrl+N"));
         file->Append(wxID_OPEN,wxString::FromUTF8("Apri…\tCtrl+O"));
         file->Append(wxID_SAVE,wxString::FromUTF8("Salva copia ESX…\tCtrl+S"));
         file->Append(wxID_SAVEAS,wxString::FromUTF8("Salva copia ESX con nome…\tCtrl+Shift+S"));
@@ -173,6 +174,7 @@ public:
         menu->Append(patternMenu,"Pattern");
         auto* help=new wxMenu; help->Append(wxID_ABOUT,"Informazioni su Open Electribe"); menu->Append(help,"Aiuto");
         SetMenuBar(menu);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){newLibrary();},wxID_NEW);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::OpenEsx);},wxID_OPEN);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::SaveEsx);},wxID_SAVE);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::SaveEsx);},wxID_SAVEAS);
@@ -1214,6 +1216,38 @@ private:
             fileDialogPending_=false;
             if(file) load(wxString::FromUTF8(file->u8string()));
         },source_.empty()?std::filesystem::path{}:pathOf(wxFileName(source_).GetPath()));
+    }
+    // File > New library: choose the model, then a new file name; the empty
+    // library is written and verified there, then opened like any other.
+    // Existing files are never replaced.
+    void newLibrary() {
+        if(fileDialogPending_ || closing_) return;
+        CallAfter([this]{
+            if(fileDialogPending_ || closing_ || IsBeingDeleted()) return;
+            confirmAbandon([this](bool proceed){if(proceed) chooseNewLibrary();});
+        });
+    }
+    void chooseNewLibrary() {
+        wxArrayString formats;
+        formats.Add(wxString::FromUTF8("ESX-1 (SmartMedia)"));formats.Add(wxString::FromUTF8("ESX-1SD (scheda SD)"));
+        wxSingleChoiceDialog dialog(this,wxString::FromUTF8("Una libreria vuota: nessun campione, 256 pattern Init, 64 song vuote e impostazioni globali predefinite.\nScegli il modello: i due formati hanno la stessa struttura e differiscono solo nella firma del file."),"Nuova libreria",formats);
+        dialog.SetSelection(doc_ && doc_->format()==esx::LibraryFormat::Esx1Sd?1:0);
+        if(dialog.ShowModal()!=wxID_OK) return;
+        const auto format=dialog.GetSelection()==1?esx::LibraryFormat::Esx1Sd:esx::LibraryFormat::Esx1;
+        fileDialogPending_=true;
+        chooseFile(this,FilePurpose::SaveEsx,[this,format](FileSelection destination){
+            fileDialogPending_=false;
+            if(!destination) return;
+            const auto path=wxString::FromUTF8(destination->u8string());
+            try {
+                if(wxFileName(path).GetExt().Lower()!="esx") throw std::runtime_error("Usa l'estensione .esx per la nuova libreria.");
+                if(wxFileName::Exists(path)) throw std::runtime_error("Il file esiste già: la nuova libreria non sostituisce file esistenti. Scegli un altro nome.");
+                esx::Document::blank(format).saveCopy(*destination);
+            } catch(const std::exception& e) {
+                wxMessageBox(wxString::FromUTF8(e.what()),"Nuova libreria non creata",wxOK|wxICON_ERROR,this);return;
+            }
+            if(loadNow(path)) showActivity("Nuova libreria creata e verificata: "+path);
+        },source_.empty()?std::filesystem::path{}:pathOf(wxFileName(source_).GetPath()),"Nuova libreria.esx");
     }
     void cleanup() {
         audio_.stop();

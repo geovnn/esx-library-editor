@@ -264,6 +264,9 @@ struct SampleClip {
     std::array<std::vector<std::uint8_t>, 2> blocks;
 };
 enum class SampleTransferMode { Copy, Move, Swap };
+// ESX-1 (SmartMedia) and ESX-1SD libraries share one layout; only their
+// signatures differ.
+enum class LibraryFormat { Esx1, Esx1Sd };
 struct SampleBatchPreview {
     SampleTransferMode mode = SampleTransferMode::Copy;
     std::vector<std::pair<int,int>> plan; // source -> destination, or clip index -> destination for pastes
@@ -276,6 +279,12 @@ class Document {
 public:
     static Document load(const std::filesystem::path& path);
     static Document parse(std::vector<std::uint8_t> bytes);
+    // A new empty library: no samples, 256 Init patterns, 64 empty songs,
+    // default global settings. It has no file of origin until saved.
+    static Document blank(LibraryFormat format);
+    // The model the file was written for, from its signature; none when
+    // the signature is unknown.
+    std::optional<LibraryFormat> format() const;
     const std::vector<Sample>& samples() const { return samples_; }
     const std::vector<Pattern>& patterns() const { return patterns_; }
     const std::vector<Song>& songs() const { return songs_; }

@@ -86,6 +86,8 @@ Annulla/Ripristina comprende campioni, pattern, song e impostazioni globali, res
 
 Su macOS il pannello nel titolo gestisce nome, tag Finder e posizione del file. Questa gestione non salva le modifiche musicali pendenti. Non confondere l’autosalvataggio dei metadati Finder con quello dell’ESX.
 
+Nuova libreria (File › Nuova libreria…, `wxID_NEW`): `Document::blank(LibraryFormat)` in `src/new_library.cpp` genera il file vuoto ESX-1 o ESX-1SD (firme di modello, 256 Init via `resetPattern`, 64 song vuote, globali predefiniti, area audio vuota); `Document::format()` legge la firma. L'app scrive con `saveCopy` senza sostituire file esistenti, poi apre il file. Test: `tests/new_library_tests.cpp`. Caricamento sulla ESX-1 non verificato.
+
 Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), insieme a copia/spostamento multipli e scambio. Vedi la sezione dedicata in `ROADMAP.md`.
 
 ## File principali
@@ -99,13 +101,14 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 - `src/wave_view.hpp` e `src/waveform.hpp`: forma d’onda e navigazione.
 - `src/sample_*.cpp`: operazioni e parametri dei campioni.
 - `src/file_save.cpp`: salvataggio atomico e protezione dell’originale.
+- `src/new_library.cpp`: libreria vuota ESX-1/ESX-1SD e riconoscimento del modello.
 - `src/audio_macos.mm` e `src/audio_wx.cpp`: backend audio.
 - `tests/pattern_tests.cpp`: test del motore Pattern.
 - `tests/pattern_panel_tests.cpp`: test nativi del pannello.
 
 ## Verifiche
 
-Passati **4967 controlli in 11 suite CTest**, inclusi 3989 Pattern/Song/Globali, 252 playback e 122 blocchi di step; **343 controlli nativi UI** (160 Pattern, 85 blocchi di step, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
+Passati **5000 controlli in 12 suite CTest**, inclusi 3989 Pattern/Song/Globali, 252 playback, 122 blocchi di step e 33 nuova libreria; **343 controlli nativi UI** (160 Pattern, 85 blocchi di step, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
 
 La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 
