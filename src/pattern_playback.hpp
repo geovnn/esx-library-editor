@@ -10,6 +10,11 @@ namespace esx {
 constexpr int patternPlaybackParts=14;
 // Amp EG time of TABLE6/7 EG Time 0..127 in seconds (estimate; 127 = none).
 double ampEgSeconds(int raw);
+// Filter cutoff 0..127 (fractions allowed) in Hz: 20 Hz to about 20 kHz,
+// ten octaves on an exponential scale (estimate; not documented by Korg).
+double filterCutoffHz(double knob);
+// Damping (1/Q) of Resonance 0..127: Q from 0.5 to 15 (estimate).
+double filterDamping(int resonance);
 // Immutable prepared audio: the render thread never accesses Document or wx.
 struct PatternPlayback {
     struct Part {
@@ -19,6 +24,11 @@ struct PatternPlayback {
         // Amp EG: frames of EG Time (infinite = none); decay = EG type,
         // otherwise Gate.
         double egFrames=std::numeric_limits<double>::infinity();
+        // Filter (TABLE6/7): 0..3 = LPF/HPF/BPF/BPF+, -1 = none (an open
+        // LPF or HPF without EG). cutoff 0..127; damping from
+        // filterDamping(); filterEg = EG Int -63..63.
+        int filter=-1;
+        double cutoff=127,damping=2,filterEg=0;
         bool reverse=false,stereo=false,decay=false;
     };
     // retrigger: a roll repeat, which restarts even when gates overlap.
@@ -41,7 +51,8 @@ class PatternRenderer {
     // generation whose part the voice plays.
     // start..end: the frames the voice plays (inclusive), looping back to
     // loop when looping.
-    struct Voice {double position=0,increment=1,gate=0,gain=0;std::uint64_t age=0;std::uint32_t start=0,end=0,loop=0;int fade=-1,slot=0;bool active=false,looping=false;};
+    // s1/s2: filter state per channel.
+    struct Voice {double position=0,increment=1,gate=0,gain=0,s1[2]{},s2[2]{};std::uint64_t age=0;std::uint32_t start=0,end=0,loop=0;int fade=-1,slot=0;bool active=false,looping=false;};
     // The current data and the previous one, which tails cut by replace()
     // may still be fading on.
     std::array<PatternPlayback,2> slots_{};
@@ -58,6 +69,7 @@ class PatternRenderer {
     void trigger(const PatternPlayback::Event& e) noexcept;
     void release(std::size_t part) noexcept;
     void play(Voice& v,double& l,double& r,std::size_t part) noexcept;
+    void filter(Voice& v,const PatternPlayback::Part& p,double& l,double& r) const noexcept;
 public:
     // Throws when the data can't be rendered safely.
     static void validate(const PatternPlayback& data);

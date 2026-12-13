@@ -310,10 +310,78 @@ void rollAndEnvelope() {
     keys2.events={{0,9,1,100,1},{150,9,1,200,1}};mix=render(keys2,false,400);
     check(mix[2*350]>0,"A separate note restarts the EG");
 }
+// A one shot of `frames` frames: a sine of `period` frames on the left,
+// a constant on the right (stereo only).
+esx::PatternPlayback tone(double period,std::size_t frames=4800,int channels=1) {
+    esx::PatternPlayback p;p.rate=48000;p.stepFrames=double(frames);p.cycleFrames=double(frames);p.lastStep=1;
+    std::vector<std::int16_t> pcm;
+    for(std::size_t i=0;i<frames;++i) {pcm.push_back(std::int16_t(std::lround(16000*std::sin(2*M_PI*double(i)/period))));if(channels==2) pcm.push_back(16000);}
+    auto& part=p.parts[0];part.audio=std::make_shared<esx::WavAudio>(esx::WavAudio{48000,channels,pcm});
+    part.sample.frames=std::uint32_t(frames);part.sample.end=std::uint32_t(frames-1);part.sample.channels=channels;part.gain=1.;part.stereo=channels==2;
+    p.events.push_back({0,0,1,INFINITY,1});return p;
+}
+double rms(const std::vector<float>& mix,std::size_t from,std::size_t to,int channel=0) {
+    double sum=0;for(std::size_t i=from;i<to;++i) sum+=double(mix[2*i+channel])*mix[2*i+channel];
+    return std::sqrt(sum/double(to-from));
+}
+void filters() {
+    using esx::PartParameter;
+    check(esx::filterCutoffHz(0)==20 && std::abs(esx::filterCutoffHz(127)-20480)<1e-9 && esx::filterCutoffHz(64)>esx::filterCutoffHz(63),"Cutoff curve: 20 Hz to 20.48 kHz, rising");
+    check(esx::filterDamping(0)==2 && std::abs(esx::filterDamping(127)-2./30)<1e-12,"Resonance: Q from 0.5 to 15");
+    // Reading the part: an open LPF or HPF without EG is skipped.
+    auto d=document();auto p=esx::PatternPlayback::prepare(d,0);
+    check(p.parts[0].filter==-1,"The default open LPF must leave the sound untouched");
+    d.setPatternPartParameter(0,0,PartParameter::Cutoff,60);d.setPatternPartParameter(0,0,PartParameter::Resonance,127);p=esx::PatternPlayback::prepare(d,0);
+    check(p.parts[0].filter==0 && p.parts[0].cutoff==60 && p.parts[0].damping==esx::filterDamping(127),"A closed LPF must be read with its cutoff and resonance");
+    d.setPatternPartParameter(0,0,PartParameter::FilterType,1);d.setPatternPartParameter(0,0,PartParameter::Cutoff,0);
+    check(esx::PatternPlayback::prepare(d,0).parts[0].filter==-1,"An HPF at 0 without EG is open");
+    d.setPatternPartParameter(0,0,PartParameter::EgIntensity,70);p=esx::PatternPlayback::prepare(d,0);
+    check(p.parts[0].filter==1 && p.parts[0].filterEg==6,"EG Int moves an open HPF");
+    d.setPatternPartParameter(0,0,PartParameter::EgIntensity,0);d.setPatternPartParameter(0,0,PartParameter::FilterType,3);
+    check(esx::PatternPlayback::prepare(d,0).parts[0].filterEg==-63,"EG Int 0 and 1 are both -63 (TABLE6)");
+    // Rendering: a 6 kHz sine (8 frames per cycle).
+    const double dry=rms(render(tone(8),false,4800),1000,2000);
+    auto low=tone(8);low.parts[0].filter=0;low.parts[0].cutoff=30;
+    check(rms(render(low,false,4800),1000,2000)<dry*0.01,"A low LPF must remove a 6 kHz tone");
+    auto high=low;high.parts[0].filter=1;
+    check(std::abs(rms(render(high,false,4800),1000,2000)/dry-1)<0.02,"A low HPF must pass a 6 kHz tone");
+    const double at6k=127*std::log2(6000./20)/10;
+    auto band=low;band.parts[0].filter=2;band.parts[0].cutoff=at6k;
+    check(std::abs(rms(render(band,false,4800),1000,2000)/dry-1)<0.02,"A BPF must pass its centre frequency at unity gain");
+    band.parts[0].cutoff=30;check(rms(render(band,false,4800),1000,2000)<dry*0.05,"A BPF must remove frequencies far from the centre");
+    band.parts[0].filter=3;check(std::abs(rms(render(band,false,4800),1000,2000)/dry-1)<0.02,"BPF+ must keep the dry sound");
+    // A stereo part filters each channel: an HPF removes the constant right side.
+    auto stereo=tone(8,4800,2);stereo.parts[0].filter=1;stereo.parts[0].cutoff=60;
+    auto mix=render(stereo,false,4800);
+    check(rms(mix,1000,2000,0)>dry*0.98 && rms(mix,1000,2000,1)<1e-3,"Each stereo channel must be filtered on its own");
+    // Filter EG: a closed LPF opened by EG Int +63 closes over EG Time.
+    auto eg=low;eg.parts[0].cutoff=0;eg.parts[0].filterEg=63;eg.parts[0].egFrames=4000;
+    mix=render(eg,false,4800);
+    check(rms(mix,0,150)>dry*0.5 && rms(mix,400,800)<rms(mix,0,400) && rms(mix,3000,3500)<dry*0.01,"The filter EG must open the filter at the trigger and close over EG Time");
+    eg.parts[0].filterEg=-63;eg.parts[0].cutoff=127;eg.parts[0].egFrames=INFINITY;
+    check(rms(render(eg,false,4800),1000,2000)<dry*0.01,"EG Time 127 must hold the EG offset");
+    // Legato keyboard notes don't restart the filter EG (manual p.49).
+    auto keys=tone(8,9600);keys.parts[9]=keys.parts[0];keys.parts[0].audio.reset();
+    keys.parts[9].filter=0;keys.parts[9].cutoff=0;keys.parts[9].filterEg=63;keys.parts[9].egFrames=4000;
+    // EG Time is shared with the Amp EG (Gate here), so the notes fall within it.
+    keys.events={{0,9,1,3000,1},{2000,9,1,1000,1}};
+    check(rms(render(keys,false,9600),2000,2150)<dry*0.05,"A legato note must not restart the filter EG");
+    keys.events={{0,9,1,1500,1},{2000,9,1,1000,1}};
+    check(rms(render(keys,false,9600),2000,2150)>dry*0.5,"A new note restarts the filter EG");
+    // A cutoff change while playing reaches the sounding voice without a restart.
+    auto open=tone(8);open.parts[0].filter=0;open.parts[0].cutoff=126;
+    auto closed=open;closed.parts[0].cutoff=30;closed.parts[0].audio=open.parts[0].audio;
+    mix=renderSwap(open,closed,false,2000,4800);
+    check(rms(mix,1000,2000)>dry*0.9 && rms(mix,2500,3500)<dry*0.01,"A new cutoff must apply to the sounding voice");
+    bool rejected=false;auto bad=tone(8);bad.parts[0].filter=4;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
+    check(rejected,"An unknown filter type must be rejected");
+    rejected=false;bad.parts[0].filter=0;bad.parts[0].damping=0;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
+    check(rejected,"A filter without damping must be rejected");
+}
 }
 int main(int argc,char** argv) {
     try {
-        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();
+        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();
         bool invalid=false;try {auto bad=simple();bad.events[0].part=esx::patternPlaybackParts;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {

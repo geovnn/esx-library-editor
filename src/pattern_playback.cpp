@@ -23,6 +23,8 @@ double ampEgSeconds(int raw) {
     if(raw>=127) return std::numeric_limits<double>::infinity();
     return 0.01*std::pow(500.,std::clamp(raw,0,126)/127.);
 }
+double filterCutoffHz(double knob) {return 20.*std::exp2(std::clamp(knob,0.,127.)/127.*10.);}
+double filterDamping(int resonance) {return 2./std::pow(30.,std::clamp(resonance,0,127)/127.);}
 PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,int outputRate,const PatternPlayback* reuse) {
     if(index>=doc.patterns().size()) throw std::runtime_error("Pattern non trovato.");
     if(outputRate<8000 || outputRate>192000) throw std::runtime_error("Frequenza di ascolto non valida.");
@@ -99,6 +101,13 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
         // TABLE6/7 Amp EG 0 = Gate (full level, off after EG Time), 1 = EG (decay over EG Time).
         part.decay=parameter(PartParameter::AmpEg)!=0;
         part.egFrames=ampEgSeconds(parameter(PartParameter::EgTime))*outputRate;
+        // Filter: a fully open LPF (127) or HPF (0) without EG leaves the
+        // sound unchanged and is skipped.
+        const int filterType=parameter(PartParameter::FilterType),cutoff=std::clamp(parameter(PartParameter::Cutoff),0,127);
+        part.filterEg=std::clamp(parameter(PartParameter::EgIntensity),1,127)-64;
+        part.cutoff=cutoff;part.damping=filterDamping(parameter(PartParameter::Resonance));
+        const bool open=part.filterEg==0 && ((filterType==0 && cutoff==127) || (filterType==1 && cutoff==0));
+        part.filter=filterType>=0 && filterType<=3 && !open?filterType:-1;
         // Roll: Roll Type 2/3/4 notes per step (manual p.42), spread over the
         // step as swing actually lengthens or shortens it.
         const int rolls=parameter(PartParameter::Roll)?std::clamp(pattern.rollType,0,2)+2:1;
@@ -155,6 +164,8 @@ void PatternRenderer::validate(const PatternPlayback& data) {
         if(p.sample.start>p.sample.end || p.sample.end>=p.audio->frames() || !std::isfinite(p.gain) || !std::isfinite(p.pan) || !(p.egFrames>0) || (p.stereo && p.audio->channels!=2) ||
             (p.sample.loop && (*p.sample.loop<p.sample.start || *p.sample.loop>=p.sample.end)))
             throw std::runtime_error("Campione del playback non valido.");
+        if(p.filter<-1 || p.filter>3 || !(p.cutoff>=0 && p.cutoff<=127) || !(p.damping>0 && p.damping<=2) || !(p.filterEg>=-63 && p.filterEg<=63))
+            throw std::runtime_error("Filtro del playback non valido.");
     }
 }
 PatternRenderer::PatternRenderer(PatternPlayback data,bool loop):loop_(loop) {
@@ -218,6 +229,7 @@ void PatternRenderer::trigger(const PatternPlayback::Event& e) noexcept {
         v.start=e.region?e.start:p.sample.start;v.end=e.region?e.end:p.sample.end;
         v.looping=!e.region && p.sample.loop;v.loop=v.looping?*p.sample.loop:0;
         v.position=p.reverse?v.end:v.start;v.age=0;v.fade=-1;
+        for(int c=0;c<2;++c) v.s1[c]=v.s2[c]=0;
     }
     v.increment=e.pitch*p.audio->rate/d.rate*(p.reverse?-1.:1.);
     v.gate=double(frame_)+e.gate;v.gain=e.gain;v.slot=current_;v.active=true;
@@ -257,10 +269,34 @@ void PatternRenderer::play(Voice& v,double& l,double& r,std::size_t part) noexce
         envelope*=std::clamp(remaining/std::abs(v.increment)/32.,0.,1.);
     }
     const double gain=p.gain*v.gain*envelope*0.5;
-    const double vl=value(0),vr=p.stereo?value(1):vl;
+    double vl=value(0),vr=p.stereo?value(1):vl;
+    if(p.filter>=0) filter(v,p,vl,vr);
     l+=vl*gain*(p.pan>0?1.-p.pan:1.);r+=vr*gain*(p.pan<0?1.+p.pan:1.);
     v.position+=v.increment;++v.age;
     if(loop && v.position>=double(v.end)+1.) v.position=v.loop+std::fmod(v.position-v.loop,double(v.end-v.loop+1));
+}
+void PatternRenderer::filter(Voice& v,const PatternPlayback::Part& p,double& l,double& r) const noexcept {
+    // Filter EG: from the trigger (legato notes don't restart it, manual
+    // p.49) the cutoff moves by EG Int and returns over EG Time, decaying
+    // exponentially to 1%. EG Int ±63 spans the whole cutoff range; EG Time
+    // 127 holds the offset. Curve and range are estimates.
+    double knob=p.cutoff;
+    if(p.filterEg!=0) knob+=p.filterEg*2.*(std::isfinite(p.egFrames)?std::exp(-4.60517*double(v.age)/p.egFrames):1.);
+    const double rate=current().rate,hz=std::min(filterCutoffHz(knob),0.45*rate);
+    // Trapezoidal state variable filter: stable while the cutoff moves.
+    const double g=std::tan(3.14159265358979323846*hz/rate),k=p.damping;
+    const double a1=1./(1.+g*(g+k)),a2=g*a1,a3=g*a2;
+    auto run=[&](double x,int c) {
+        const double v3=x-v.s2[c],band=a1*v.s1[c]+a2*v3,low=v.s2[c]+a2*v.s1[c]+a3*v3;
+        v.s1[c]=2.*band-v.s1[c];v.s2[c]=2.*low-v.s2[c];
+        switch(p.filter) {
+            case 0: return low;
+            case 1: return x-k*band-low;
+            case 2: return k*band; // unity gain at the cutoff
+            default: return x+band; // BPF+: the band added to the dry sound
+        }
+    };
+    l=run(l,0);r=p.stereo?run(r,1):l;
 }
 void PatternRenderer::render(float* left,float* right,std::size_t count) noexcept {
     for(std::size_t f=0;f<count;++f) {
