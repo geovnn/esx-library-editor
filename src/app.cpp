@@ -1004,13 +1004,15 @@ private:
             if(!doc_) throw std::runtime_error("Apri una libreria ESX.");
             stop();cleanup();
             auto playback=esx::PatternPlayback::prepare(*doc_,std::size_t(index));
+            playback.tubeGain=patternPanel_->tubeGain();
             std::string error;
             if(!patternAudio_.play(std::move(playback),loop,error)) throw std::runtime_error(error);
-            showActivity("Anteprima Drum/Keyboard del pattern "+text(doc_->patterns()[std::size_t(index)].slot())+". Le modifiche si sentono subito, senza fermare l'ascolto.");
+            showActivity("Anteprima del pattern "+text(doc_->patterns()[std::size_t(index)].slot())+". Le modifiche si sentono subito, senza fermare l'ascolto.");
         },[this]{patternAudio_.stop();},[this]{return patternAudio_.currentStep();},[this](int index){
             if(!doc_) throw std::runtime_error("Apri una libreria ESX.");
             if(!patternAudio_.isPlaying()) return; // a finite run just ended: the panel timer stops it
             auto playback=esx::PatternPlayback::prepare(*doc_,std::size_t(index),48000,patternAudio_.current());
+            playback.tubeGain=patternPanel_->tubeGain();
             std::string error;
             if(!patternAudio_.update(std::move(playback),error)) throw std::runtime_error(error);
         });

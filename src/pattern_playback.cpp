@@ -23,6 +23,20 @@ double ampEgSeconds(int raw) {
     if(raw>=127) return std::numeric_limits<double>::infinity();
     return 0.01*std::pow(500.,std::clamp(raw,0,126)/127.);
 }
+void valveForceCurve(double gain,double& l,double& r) noexcept {
+    if(!(gain>0)) return;
+    gain=std::min(gain,1.);
+    // Drive 1..6 into a biased tanh (the bias adds even harmonics), scaled
+    // so small sounds gain up to 2x; mixed in over the first 0.25 so the
+    // knob starts smoothly from the untouched sound.
+    constexpr double bias=0.25;
+    const double drive=1.+5.*gain,makeup=1.+gain,wet=std::min(1.,gain*4.);
+    const double offset=std::tanh(bias),slope=1.-offset*offset;
+    for(double* x:{&l,&r}) {
+        const double y=(std::tanh(drive**x+bias)-offset)/(drive*slope)*makeup;
+        *x+=(y-*x)*wet;
+    }
+}
 double filterCutoffHz(double knob) {return 20.*std::exp2(std::clamp(knob,0.,127.)/127.*10.);}
 double filterDamping(int resonance) {return 2./std::pow(30.,std::clamp(resonance,0,127)/127.);}
 double modulationHz(int speed) {return 0.1*std::pow(300.,std::clamp(speed,0,127)/127.);}
@@ -103,6 +117,7 @@ PatternPlayback::Part makePart(const PatternPlayback::Part& shell,const Raw& raw
     const bool open=!smoothFilter && part.filterEg==0 && !(part.modDest==1 && part.modDepth!=0) && ((filterType==0 && cutoff==127) || (filterType==1 && cutoff==0));
     part.filter=filterType>=0 && filterType<=3 && !open?filterType:-1;
     part.fxSend=lr && value(P::FxSend)>0?std::clamp(value(P::FxSelect),0,2):-1;
+    part.individual=!lr;
     return part;
 }
 }
@@ -314,6 +329,7 @@ void PatternRenderer::validate(const PatternPlayback& data) {
         if(c.part<0 || c.part>=patternPlaybackParts || !smoothParameter(c.parameter) || std::any_of(c.values.begin(),c.values.end(),[](float v){return !(v>=0 && v<=127);}))
             throw std::runtime_error("Motion sequence del playback non valida.");
     if(data.chain<0 || data.chain>3 || !(data.wholeFrames>0) || !std::isfinite(data.wholeFrames)) throw std::runtime_error("Effetti del playback non validi.");
+    if(!(data.tubeGain>=0 && data.tubeGain<=1)) throw std::runtime_error("Tube gain del playback non valido.");
     const auto inRange=[](double v){return v>=0 && v<=127;};
     for(const auto& e:data.effects)
         if(e.active && (e.type<0 || e.type>15 || !inRange(e.edit1) || !inRange(e.edit2) ||
@@ -433,7 +449,7 @@ PatternRenderer::Live PatternRenderer::live(const PatternPlayback& data,const Pa
     }
     return live;
 }
-void PatternRenderer::play(Voice& v,double (&bus)[4][2],std::size_t part,double local) noexcept {
+void PatternRenderer::play(Voice& v,double (&bus)[5][2],std::size_t part,double local) noexcept {
     const auto& data=slots_[std::size_t(v.slot)];
     const auto& p=soundOf(data,part,v.sound);
     if(!p.audio || double(frame_)>=v.gate+64.) {v.active=false;return;}
@@ -489,7 +505,7 @@ void PatternRenderer::play(Voice& v,double (&bus)[4][2],std::size_t part,double 
     const double gain=L.gain*v.gain*envelope*amp*0.5;
     double vl=value(0),vr=p.stereo?value(1):vl;
     if(p.filter>=0) filter(v,p,L,vl,vr,cutoff);
-    auto& out=bus[std::size_t(p.fxSend+1)];
+    auto& out=bus[p.individual?4:std::size_t(p.fxSend+1)];
     out[0]+=vl*gain*(pan>0?1.-pan:1.);out[1]+=vr*gain*(pan<0?1.+pan:1.);
     v.position+=step;++v.age;
     if(loop && v.position>=double(v.end)+1.) v.position=v.loop+std::fmod(v.position-v.loop,double(v.end-v.loop+1));
@@ -536,6 +552,21 @@ void PatternRenderer::filter(Voice& v,const PatternPlayback::Part& p,const Live&
     };
     l=run(l,0);r=p.stereo?run(r,1):l;
 }
+void PatternRenderer::valveForce(double& l,double& r) noexcept {
+    // The knob moves in about 20 ms instead of jumping; at 0 the sound and
+    // the DC blocker state stay untouched.
+    const double target=current().tubeGain;
+    if(tube_==target && target==0) return;
+    tube_+=(target-tube_)*std::min(1.,1./(0.02*current().rate));
+    if(std::abs(tube_-target)<1e-6) tube_=target;
+    valveForceCurve(tube_,l,r);
+    // A 10 Hz DC blocker removes the offset the asymmetric curve adds.
+    const double pole=1.-2.*3.14159265358979323846*10./current().rate;
+    for(int c=0;c<2;++c) {
+        double& x=c==0?l:r;
+        tubeOut_[c]=x-tubeIn_[c]+pole*tubeOut_[c];tubeIn_[c]=x;x=tubeOut_[c];
+    }
+}
 void PatternRenderer::render(float* left,float* right,std::size_t count) noexcept {
     for(std::size_t f=0;f<count;++f) {
         double l=0,r=0;
@@ -543,7 +574,7 @@ void PatternRenderer::render(float* left,float* right,std::size_t count) noexcep
             const auto& d=current();
             while(event_<d.events.size() && double(frame_)>=cycleStart()+d.events[event_].frame) trigger(d.events[event_++]);
             const double local=double(frame_)-cycleStart();
-            double bus[4][2]={};
+            double bus[5][2]={};
             for(std::size_t i=0;i<voices_.size();++i) {
                 if(tails_[i].active) play(tails_[i],bus,i,local);
                 if(voices_[i].active) play(voices_[i],bus,i,local);
@@ -562,6 +593,8 @@ void PatternRenderer::render(float* left,float* right,std::size_t count) noexcep
                 out[0]+=el;out[1]+=er;
             }
             l=bus[0][0];r=bus[0][1];
+            valveForce(l,r);
+            l+=bus[4][0];r+=bus[4][1];
             // A short final fade for finite playback, without truncating loops.
             const double fade=loop_?1.:std::clamp((d.cycleFrames-(double(frame_)-cycleStart()))/64.,0.,1.);
             l*=fade;r*=fade;

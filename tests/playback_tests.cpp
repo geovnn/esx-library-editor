@@ -626,9 +626,32 @@ void moreEffects() {
     check(rms(render(with(sine,esx::EffectLpf,30,0),false,4800),1000,2000)<rms(sineDry,1000,2000)*0.01,"The LPF effect removes 6 kHz at a low cutoff");
     check(rms(render(with(flat,esx::EffectHpf,100,0),false,4800),3000,4000)<1e-4,"The HPF effect removes a constant");
 }
+void valveForce() {
+    // The curve: 0 untouched, small sounds up to twice as loud, peaks bounded, monotonic.
+    double l=0.3,r=-0.3;esx::valveForceCurve(0,l,r);check(l==0.3 && r==-0.3,"Tube gain 0 leaves the sound untouched");
+    l=0.001;r=-0.001;esx::valveForceCurve(1,l,r);check(std::abs(l/0.001-2)<0.05 && std::abs(r/-0.001-2)<0.05,"Full tube gain doubles small sounds");
+    bool bounded=true,rising=true;double previous=-10;
+    for(double x=-1;x<=1;x+=0.01) {double a=x,b=x;esx::valveForceCurve(1,a,b);bounded&=std::abs(a)<0.5;rising&=a>previous;previous=a;}
+    check(bounded && rising,"Full tube gain rounds off peaks and keeps the waveform's order");
+    // Reading: the 3/4 output skips it.
+    auto d=document();d.setPatternPartFlag(0,esx::PatternPartFlag::OutputLR,0,false);
+    check(esx::PatternPlayback::prepare(d,0).parts[0].individual,"Parts on the 3/4 output are marked");
+    // Rendering: a quiet 100 Hz tone gets louder; a 3/4 part doesn't change.
+    auto quiet=tone(480,9600);quiet.parts[0].gain=0.1;
+    const auto dry=render(quiet,false,9600);
+    auto tube=quiet;tube.tubeGain=1;
+    check(rms(render(tube,false,9600),4800,9600)>1.7*rms(dry,4800,9600),"Tube gain must make a quiet sound louder");
+    auto individual=tube;individual.parts[0].individual=true;
+    check(render(individual,false,9600)==dry,"The 3/4 output must skip Valve Force (manual p.42)");
+    // Turning the knob while playing glides without a click.
+    auto mix=renderSwap(quiet,tube,false,3000,9600);
+    check(largestJump(mix,2990,3100)<0.01 && rms(mix,6000,9600)>1.7*rms(dry,6000,9600),"The tube gain must glide to its new value");
+    bool rejected=false;auto bad=quiet;bad.tubeGain=2;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
+    check(rejected,"A tube gain above 1 must be rejected");
+}
 int main(int argc,char** argv) {
     try {
-        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();effects();moreEffects();
+        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();effects();moreEffects();valveForce();
         bool invalid=false;try {auto bad=simple();bad.events[0].part=esx::patternPlaybackParts;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {

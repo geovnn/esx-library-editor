@@ -63,7 +63,8 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 - Modulazione (LFO Saw/Square/Triangle/S&H ed EG verso Pitch/Cutoff/Amp/Pan, BPM Sync) e glide Keyboard calcolati per campione nella voce (`PatternRenderer::modulation`); curve stimate `modulationHz`, `modulationSyncNotes`, `glideSteps`. EG→Amp letto come accento dell'attacco: da verificare.
 - Motion sequence delle parti e dell'Accent: TrigHold e parametri a scatti come varianti della parte per nota (`PatternPlayback::sounds`, `Event::sound`), Smooth come curve per step valutate per campione (`PatternPlayback::curves`, `PatternRenderer::live`). `patternMotionParameter` in `esx.hpp`. Motion degli effetti ignorata finché mancano gli effetti.
 - Effetti: `pattern_effects.*` (`PatternEffect`, buffer allocati alla costruzione del renderer, nessuna allocazione nel callback), bus FX1–FX3 e FX Chain nel renderer, `Part::fxSend` (uscita 3/4 esclusa), motion di Edit 1/2 come curve. Tutti i 16 tipi in `PatternEffect`, approssimati.
-- Non ancora: parti Stretch/Audio In, motion/FX/Valve Force, Song. Bus 3/4 incluso nel mix stereo. Dettagli e limiti in README.
+- Valve Force: cursore «Tube» 0–10 di sessione (`PatternPanel::tubeGain`, `PatternPlayback::tubeGain` 0–1, non salvato nel file). Saturazione asimmetrica stimata `valveForceCurve` con rampa di 20 ms e anti-continua a 10 Hz in `PatternRenderer::valveForce`, solo sul bus L/R dopo gli effetti; `Part::individual` marca le parti 3/4, sommate dopo.
+- Non ancora: parti Stretch/Audio In, Song. Bus 3/4 incluso nel mix stereo. Dettagli e limiti in README.
 
 ### Song
 
@@ -103,7 +104,7 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 
 ## Verifiche
 
-Passati **4816 controlli in 10 suite CTest**, inclusi 3989 Pattern/Song/Globali e 223 playback; **256 controlli nativi UI** (158 Pattern, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
+Passati **4824 controlli in 10 suite CTest**, inclusi 3989 Pattern/Song/Globali e 231 playback; **258 controlli nativi UI** (160 Pattern, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
 
 La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 

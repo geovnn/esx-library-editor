@@ -74,6 +74,7 @@ class PatternPanel final : public wxPanel {
     wxTimer timer_,patternTimer_; // part audition, pattern playhead
     wxButton* patternPlay_{};
     wxCheckBox* patternLoop_{};
+    wxSlider* tubeGain_{};
     wxStaticText* patternPosition_{};
     bool patternPlaying_=false;
     std::function<void(int,bool)> startPattern_;
@@ -906,10 +907,17 @@ public:
         patternPlay_=new wxButton(browser,wxID_ANY,"Play pattern");patternPlay_->SetName("Play del pattern");
         patternLoop_=new wxCheckBox(browser,wxID_ANY,"Loop");patternLoop_->SetValue(true);patternLoop_->SetName("Loop del pattern");
         patternPosition_=label(browser,wxString::FromUTF8("—"));patternPosition_->SetName("Posizione del playback");patternPosition_->SetMinSize(FromDIP(wxSize(140,-1)));
-        auto* previewNote=label(browser,"Anteprima Drum/Keyboard",10,false,true);
-        const auto limits=wxString::FromUTF8("Le modifiche, Annulla e il cambio di pattern si sentono subito, senza fermare l'ascolto.\nSenza le parti Stretch e Audio In e senza Valve Force; la parte Slice segue una lettura delle slice ricavata dai dati di fabbrica.\nLe uscite 3/4 sono incluse nel mix stereo. Pitch, livello, pan, accent, filtri, modulazione, glide, effetti e durata dell'EG Time sono un'approssimazione software.");
+        // Valve Force TUBE GAIN: a knob of the ESX-1, not stored in the file.
+        auto* tubeLabel=label(browser,"Tube");
+        tubeGain_=new wxSlider(browser,wxID_ANY,0,0,10,wxDefaultPosition,FromDIP(wxSize(90,-1)));tubeGain_->SetName("Tube gain (Valve Force)");
+        const auto tubeTip=wxString::FromUTF8("Valve Force: quanto suono passa per le valvole, come la manopola TUBE GAIN della ESX-1 (manuale p.42).\n0, la posizione abituale, lascia il suono intatto; alzandolo i suoni deboli crescono e i picchi si arrotondano.\nRiguarda l'uscita L/R, non le parti sull'uscita 3/4. Non viene salvato nel file: la ESX-1 non lo memorizza.\nÈ una saturazione software che imita le valvole.");
+        tubeLabel->SetToolTip(tubeTip);tubeGain_->SetToolTip(tubeTip);
+        tubeGain_->Bind(wxEVT_SLIDER,[this](wxCommandEvent&){syncPatternPlayback();});
+        auto* previewNote=label(browser,"Anteprima software",10,false,true);
+        const auto limits=wxString::FromUTF8("Le modifiche, Annulla e il cambio di pattern si sentono subito, senza fermare l'ascolto.\nSenza le parti Stretch e Audio In; la parte Slice segue una lettura delle slice ricavata dai dati di fabbrica.\nLe uscite 3/4 sono incluse nel mix stereo. Pitch, livello, pan, accent, filtri, modulazione, glide, effetti, Valve Force e durata dell'EG Time sono un'approssimazione software.");
         previewNote->SetToolTip(limits);patternPlay_->SetToolTip(limits);
         transport->Add(patternPlay_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,8);transport->Add(patternLoop_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
+        transport->Add(tubeLabel,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,4);transport->Add(tubeGain_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
         transport->Add(patternPosition_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);transport->Add(previewNote,0,wxALIGN_CENTER_VERTICAL);
         left->Add(transport,0,wxEXPAND|wxBOTTOM,8);
         patternPlay_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){togglePatternPlayback();});
@@ -1064,6 +1072,8 @@ public:
         catch(const std::exception& e) {halt();report(e.what());}
     }
     bool patternPlaying() const {return patternPlaying_;}
+    // Valve Force tube gain 0..1 for the pattern preview.
+    double tubeGain() const {return tubeGain_?tubeGain_->GetValue()/10.:0.;}
     void togglePatternPlayback() {
         if(patternPlaying_) {halt();return;}
         if(!doc_ || !selected_ || !startPattern_ || !commit()) return;

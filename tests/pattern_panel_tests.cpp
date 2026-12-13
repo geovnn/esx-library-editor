@@ -292,6 +292,12 @@ class TestApp final : public wxApp {
         auto* search=find<wxSearchCtrl>("Ricerca pattern");const auto query=search->GetValue();search->ChangeValue("");panel_->refresh(doc_.get());
         select(list_,first==0?1:0);
         check(panel_->patternPlaying() && updated==*panel_->selectedPattern() && updated!=first && starts==1,"Selecting another pattern while playing must switch to it");
+        // Valve Force: the tube gain is heard at once and is not a document edit.
+        auto* tube=find<wxSlider>("Tube gain (Valve Force)");
+        check(tube->GetValue()==0 && panel_->tubeGain()==0,"Tube gain starts at 0, the ESX-1's usual position");
+        {const int before=updates;tube->SetValue(7);wxCommandEvent e(wxEVT_SLIDER,tube->GetId());e.SetEventObject(tube);e.SetInt(7);tube->GetEventHandler()->ProcessEvent(e);
+         check(updates==before+1 && std::abs(panel_->tubeGain()-0.7)<1e-12 && panel_->patternPlaying(),"Moving the tube gain must update the playing pattern");}
+        tube->SetValue(0);
         check(doc_->serialize()==stored && doc_->isModified()==dirty,"Play, clock, updates and Stop must not create document edits");
         const auto stopCount=stops;button(play);
         check(!panel_->patternPlaying() && loop->IsEnabled() && grid->playbackStep()==-1 && stops>stopCount,"Stop must stop audio, clear the cursor and restore controls");

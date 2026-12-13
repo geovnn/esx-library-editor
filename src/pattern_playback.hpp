@@ -11,6 +11,11 @@ namespace esx {
 constexpr int patternPlaybackParts=14;
 // Amp EG time of TABLE6/7 EG Time 0..127 in seconds (estimate; 127 = none).
 double ampEgSeconds(int raw);
+// Valve Force at tube gain 0..1 on one stereo frame, without the DC blocker:
+// an asymmetric tube-like saturation (estimate; the ESX-1 uses two real
+// vacuum tubes). Above 0 small sounds get up to twice as loud and peaks are
+// rounded off; 0 returns the input.
+void valveForceCurve(double gain,double& l,double& r) noexcept;
 // Filter cutoff 0..127 (fractions allowed) in Hz: 20 Hz to about 20 kHz,
 // ten octaves on an exponential scale (estimate; not documented by Korg).
 double filterCutoffHz(double knob);
@@ -50,6 +55,9 @@ struct PatternPlayback {
         // Effect 0..2 the part is sent to (FX Send and FX Select), -1 for
         // none or the 3/4 output, which skips the effects (manual p.48).
         int fxSend=-1;
+        // On the 3/4 output: no effects and no Valve Force (p.42), mixed
+        // into the stereo preview.
+        bool individual=false;
         bool reverse=false,stereo=false,decay=false;
     };
     // retrigger: a roll repeat, which restarts even when gates overlap.
@@ -72,6 +80,9 @@ struct PatternPlayback {
     // FX Chain 0..3: none, 1>2, 2>3, 1>2>3.
     int chain=0;
     double wholeFrames=96000;
+    // Valve Force TUBE GAIN 0..1 (manual p.42): a knob of the ESX-1, not
+    // stored in the file; 0, its usual position, leaves the sound untouched.
+    double tubeGain=0;
     std::vector<Event> events;
     double stepFrames=0,cycleFrames=0;
     int rate=48000,bars=1,lastStep=16;
@@ -102,6 +113,9 @@ class PatternRenderer {
     std::array<Voice,patternPlaybackParts> voices_{},tails_{};
     std::array<PatternEffect,3> effects_{};
     std::array<int,3> effectTypes_{-1,-1,-1};
+    // Valve Force: tube gain moving toward the data's value, DC blocker state.
+    double tube_=0,tubeIn_[2]{},tubeOut_[2]{};
+    void valveForce(double& l,double& r) noexcept;
     int declickFrames_=96;
     std::uint64_t frame_=0,cycle_=0;
     double origin_=0; // frame where cycle 0 of the current data starts
@@ -111,8 +125,8 @@ class PatternRenderer {
     double cycleStart() const noexcept {return origin_+double(cycle_)*current().cycleFrames;}
     void trigger(const PatternPlayback::Event& e) noexcept;
     void release(std::size_t part) noexcept;
-    // bus: L/R output (0) and the inputs of FX1..FX3 (1..3).
-    void play(Voice& v,double (&bus)[4][2],std::size_t part,double local) noexcept;
+    // bus: L/R output (0), the inputs of FX1..FX3 (1..3) and the 3/4 output (4).
+    void play(Voice& v,double (&bus)[5][2],std::size_t part,double local) noexcept;
     void filter(Voice& v,const PatternPlayback::Part& p,const Live& live,double& l,double& r,double offset) const noexcept;
     double modulation(Voice& v,const PatternPlayback::Part& p,double cycle) noexcept;
     Live live(const PatternPlayback& data,const PatternPlayback::Part& p,std::size_t part,double local) const noexcept;
