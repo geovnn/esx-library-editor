@@ -2,6 +2,7 @@
 #include "audio.hpp"
 #include "pattern_playback.hpp"
 #include "wave_view.hpp"
+#include "slice_panel.hpp"
 #include "pattern_panel.hpp"
 #include "song_panel.hpp"
 #include "global_panel.hpp"
@@ -32,8 +33,8 @@ namespace {
 // Keep source text independent of the process locale: UTF-8 conversions for
 // visible literals and wxS for printf formats. wxGTK startup is tested in C locale.
 enum { idExportWav=wxID_HIGHEST+1, idRenameSample, idImportWav, idReplaceWav, idDeleteSamples, idCopySample, idMoveSample, idRenameLibrary, idMoveLibrary, idSwapSample };
-enum { idContextCut=idSwapSample+1, idContextCopy, idContextPaste, idContextSelectAll };
-enum { idCopyPattern=idContextSelectAll+1, idCutPattern, idPastePattern, idCopyPatternTo, idMovePatternTo, idSwapPattern, idRenamePattern, idResetPattern, idCopyPart, idCutPart, idPastePart, idSwapPart, idResetPart };
+enum { idContextCut=idSwapSample+1, idContextCopy, idContextPaste, idContextSelectAll, idEditSlices };
+enum { idCopyPattern=idEditSlices+1, idCutPattern, idPastePattern, idCopyPatternTo, idMovePatternTo, idSwapPattern, idRenamePattern, idResetPattern, idCopyPart, idCutPart, idPastePart, idSwapPart, idResetPart };
 constexpr const char* sampleFilters[]={"Tutti i campioni","Mono","Stereo","Senza assegnazioni"};
 wxString text(const std::string& s) { return wxString::From8BitData(s.data(),s.size()); }
 wxString number(double value,int decimals=2) {
@@ -148,6 +149,7 @@ public:
         edit->AppendSeparator(); edit->Append(idRenameSample,wxString::FromUTF8("Rinomina campione…\tF2"));
         edit->Append(idCopySample,wxString::FromUTF8("Copia campione…\tCtrl+Shift+C"));
         edit->Append(idMoveSample,wxString::FromUTF8("Sposta campione…\tCtrl+Shift+M"));
+        edit->Append(idEditSlices,wxString::FromUTF8("Modifica slice…"));
         edit->Append(idSwapSample,wxString::FromUTF8("Scambia campione con…"));
         edit->AppendSeparator();
         edit->Append(wxID_CUT,"Taglia\tCtrl+X"); edit->Append(wxID_COPY,"Copia\tCtrl+C");
@@ -189,6 +191,8 @@ public:
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueTransfer(false);},idCopySample);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueTransfer(true);},idMoveSample);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueSwap();},idSwapSample);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){editSlices();},idEditSlices);
+        Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && doc_ && tabs_ && tabs_->GetSelection()==0 && selected_ && doc_->samples()[*selected_].channels==1);},idEditSlices);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){copySamplesToClipboard(true);},idContextCut);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){copySamplesToClipboard(false);},idContextCopy);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){pasteSamplesFromClipboard();},idContextPaste);
@@ -888,6 +892,33 @@ private:
             return false;
         }
     }
+    void editSlices() {
+        if(fileDialogPending_ || closing_ || !doc_ || !selected_ || !commitEdits()) return;
+        const auto number=doc_->samples()[*selected_].number;
+        if(doc_->samples()[*selected_].channels!=1) return;
+        stopPatternPlayback();stop();cleanup();
+        wxDialog dialog(this,wxID_ANY,"Editor slice",wxDefaultPosition,wxSize(850,740),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+        PreviewPlayer preview;
+        auto* box=new wxBoxSizer(wxVERTICAL);
+        auto* panel=new SlicePanel(&dialog,*doc_,number,[this,number]{refreshLibrary(number);updateDocumentState();},
+            [&preview](const auto& bytes,double duration){preview.play(bytes,{},duration);},[&preview]{preview.stop();});
+        box->Add(panel,1,wxEXPAND|wxALL,12);
+        auto* close=new wxButton(&dialog,wxID_CLOSE,"Chiudi");auto* buttons=new wxBoxSizer(wxHORIZONTAL);buttons->AddStretchSpacer();buttons->Add(close,0,wxALL,12);box->Add(buttons,0,wxEXPAND);
+        close->Bind(wxEVT_BUTTON,[&dialog](wxCommandEvent&){dialog.EndModal(wxID_OK);});
+        wxAcceleratorEntry accelerators[2];accelerators[0].Set(wxACCEL_CMD,'Z',wxID_UNDO);
+#ifdef __WXMAC__
+        accelerators[1].Set(wxACCEL_CMD|wxACCEL_SHIFT,'Z',wxID_REDO);
+#else
+        accelerators[1].Set(wxACCEL_CMD,'Y',wxID_REDO);
+#endif
+        dialog.SetAcceleratorTable(wxAcceleratorTable(2,accelerators));
+        dialog.Bind(wxEVT_MENU,[panel](wxCommandEvent&){panel->undo(false);},wxID_UNDO);
+        dialog.Bind(wxEVT_MENU,[panel](wxCommandEvent&){panel->undo(true);},wxID_REDO);
+        dialog.Bind(wxEVT_UPDATE_UI,[panel](wxUpdateUIEvent& e){e.Enable(panel->canUndo());},wxID_UNDO);
+        dialog.Bind(wxEVT_UPDATE_UI,[panel](wxUpdateUIEvent& e){e.Enable(panel->canRedo());},wxID_REDO);
+        dialog.SetSizer(box);dialog.SetMinSize(wxSize(760,520));dialog.CentreOnParent();
+        fileDialogPending_=true;dialog.ShowModal();fileDialogPending_=false;preview.stop();
+    }
     void makeSamples() {
         auto* page=new wxPanel(tabs_); auto* outer=new wxBoxSizer(wxVERTICAL);
         auto* main=new wxBoxSizer(wxHORIZONTAL); auto* browser=new wxPanel(page); auto* bs=new wxBoxSizer(wxVERTICAL); auto* filters=new wxBoxSizer(wxHORIZONTAL);
@@ -1057,6 +1088,7 @@ private:
         add(idReplaceWav,wxString::FromUTF8("Sostituisci WAV…"),single);
         add(idDeleteSamples,wxString::FromUTF8("Elimina campioni…"),!numbers.empty());
         menu.AppendSeparator();
+        add(idEditSlices,wxString::FromUTF8("Modifica slice…"),single && selected_ && doc_->samples()[*selected_].channels==1);
         add(idRenameSample,wxString::FromUTF8("Rinomina campione…"),single);
         add(idCopySample,wxString::FromUTF8(single?"Copia campione…":"Copia campioni…"),!numbers.empty());
         add(idMoveSample,wxString::FromUTF8(single?"Sposta campione…":"Sposta campioni…"),!numbers.empty());
