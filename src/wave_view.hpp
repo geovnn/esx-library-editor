@@ -14,6 +14,10 @@ class WaveView final : public wxPanel {
     double seconds_=0,position_=0,dragOffset_=0;
     std::uint32_t frames_=0,start_=0,end_=0,originalStart_=0,originalEnd_=0;
     std::optional<std::uint32_t> loop_,originalLoop_;
+    std::vector<esx::SampleSlice> regions_;
+    int selectedRegion_=-1;
+    std::uint32_t regionLow_=0,regionHigh_=0;
+    std::function<void(std::uint32_t)> regionClick_;
     bool bodyPressed_=false,bodyMoved_=false,panOnly_=false;
     wxScrollBar* scrollbar_=nullptr;
     wxButton *zoomIn_=nullptr,*zoomOut_=nullptr,*fit_=nullptr;
@@ -66,24 +70,34 @@ public:
         selectionText_->SetMinSize(wxSize(0,-1));selectionText_->SetFont(selectionText_->GetFont().Smaller());
         box->Add(selectionText_,0,wxEXPAND);navigationChanged();return box;
     }
+    void sliceRegions(std::vector<esx::SampleSlice> regions,int selected,std::function<void(std::uint32_t)> clicked) {
+        regions_=std::move(regions);selectedRegion_=selected;regionClick_=std::move(clicked);
+        if(selected>=0 && std::size_t(selected)<regions_.size()) {
+            const auto& region=regions_[selected];start_=region.start;end_=region.start+region.length-1;loop_.reset();
+            regionLow_=selected>0?regions_[selected-1].start+regions_[selected-1].length:0;
+            regionHigh_=std::size_t(selected+1)<regions_.size()?regions_[selected+1].start-1:frames_-1;
+            if(selectedMarker_==3) selectedMarker_=1;
+        }
+        navigationChanged();
+    }
     void set(const esx::Document& doc,const esx::Sample& s,bool markersOnly=false) {
         cancelInteraction();if(HasCapture()) ReleaseMouse();
         const bool same=document_==&doc && sampleNumber_==s.number;
         const bool reuse=markersOnly && same && frames_==s.frames && peaks_.channels()==s.channels;
-        document_=&doc;sampleNumber_=s.number;frames_=s.frames;start_=s.start;end_=s.end;loop_=s.loop;seconds_=s.seconds();position_=0;
+        regions_.clear();regionClick_={};selectedRegion_=-1;document_=&doc;sampleNumber_=s.number;frames_=s.frames;start_=s.start;end_=s.end;loop_=s.loop;seconds_=s.seconds();position_=0;
         view_.reset(frames_,same);if(!same) selectedMarker_=1;
         if(!reuse) peaks_.assign(s.channels,s.frames,[&](std::size_t frame,int ch){return doc.amplitude(s,frame,ch);});
         navigationChanged();
     }
     void set(const esx::WavAudio& audio) {
-        cancelInteraction();document_=nullptr;sampleNumber_=-1;frames_=static_cast<std::uint32_t>(audio.frames());
+        cancelInteraction();regions_.clear();regionClick_={};selectedRegion_=-1;document_=nullptr;sampleNumber_=-1;frames_=static_cast<std::uint32_t>(audio.frames());
         seconds_=double(audio.frames())/audio.rate;position_=0;view_.reset(frames_);
         peaks_.assign(audio.channels,audio.frames(),[&](std::size_t frame,int ch){return audio.pcm[frame*audio.channels+ch];});
         navigationChanged();
     }
     void clear() {
         cancelInteraction();if(HasCapture()) ReleaseMouse();peaks_.clear();document_=nullptr;sampleNumber_=-1;
-        frames_=0;loop_.reset();seconds_=0;position_=0;view_.reset(0);navigationChanged();
+        regions_.clear();regionClick_={};selectedRegion_=-1;frames_=0;loop_.reset();seconds_=0;position_=0;view_.reset(0);navigationChanged();
     }
     void position(double value) {position_=value;Refresh();}
     void playbackHint(bool playing) {
@@ -93,7 +107,8 @@ public:
     }
 private:
     static wxString decimal(double value,int digits=3) {auto s=wxString::Format(wxS("%.*f"),digits,value);s.Replace(".",",");return s;}
-    int markerBand() const {return rangeChanged_?66:0;}
+    bool rangeEditable() const {return rangeChanged_ && (!regionClick_ || selectedRegion_>=0);}
+    int markerBand() const {return rangeEditable()?(regionClick_?44:66):0;}
     int plotWidth() const {return std::max(1,GetClientSize().x-24);}
     double fractionX(int x) const {return double(x-12)/plotWidth();}
     int frameX(double frame) const {return 12+int(std::lround(std::clamp(view_.fraction(frame),0.,1.)*plotWidth()));}
@@ -166,8 +181,8 @@ private:
     }
     void snapshotMarkers() {originalStart_=start_;originalEnd_=end_;originalLoop_=loop_;}
     void applyMarker(int marker,std::uint32_t value) {
-        if(marker==1) start_=std::min(value,end_);
-        else if(marker==2) end_=std::max(value,start_);
+        if(marker==1) start_=std::clamp(value,regionClick_?regionLow_:0,end_);
+        else if(marker==2) end_=std::clamp(value,start_,regionClick_?regionHigh_:frames_-1);
         else loop_=std::clamp(value,start_,end_);
         if(marker!=3 && originalLoop_) loop_=*originalLoop_<originalEnd_?std::clamp(*originalLoop_,start_,end_):end_;
     }
@@ -211,7 +226,10 @@ private:
         }
         bodyMoved_=bodyMoved_ || std::abs(event.GetX()-pressX_)>3 || std::abs(event.GetY()-pressY_)>3;
         const bool play=bodyPressed_ && !bodyMoved_ && !panOnly_ && event.LeftUp() && GetClientRect().Contains(event.GetPosition()) && event.GetY()>=markerBand();
-        bodyPressed_=false;bodyMoved_=false;panOnly_=false;if(HasCapture()) ReleaseMouse();if(play && play_) play_();
+        bodyPressed_=false;bodyMoved_=false;panOnly_=false;if(HasCapture()) ReleaseMouse();
+        // Region selection may replace regionClick_ while refreshing this view.
+        const auto clicked=regionClick_;
+        if(play && clicked) clicked(view_.roundedFrame(fractionX(event.GetX())));else if(play && play_) play_();
     }
     void keyDown(wxKeyEvent& event) {
         const int key=event.GetKeyCode();
@@ -222,13 +240,14 @@ private:
         if(key==WXK_HOME || key=='0' || key==WXK_NUMPAD0) {view_.fit();navigationChanged();return;}
         if(key==WXK_PAGEUP || key==WXK_PAGEDOWN) {view_.pan(view_.span()*(key==WXK_PAGEUP?-.8:.8));navigationChanged();return;}
         if(key==WXK_SPACE) {if(play_) play_();return;}
+        if(!rangeEditable()) {event.Skip();return;}
         if(key==WXK_UP || key==WXK_DOWN) {
             const int count=loop_?3:2;selectedMarker_=(selectedMarker_-1+(key==WXK_UP?count-1:1))%count+1;
             view_.reveal(markerFrame(selectedMarker_));navigationChanged();return;
         }
         if(key==WXK_LEFT || key==WXK_RIGHT) {
             if(selectedMarker_==3 && (!loop_ || !loopChanged_)) return;
-            const auto low=selectedMarker_==1?0:start_,high=selectedMarker_==2?frames_-1:std::min(end_,frames_-1);
+            const auto low=selectedMarker_==1?(regionClick_?regionLow_:0):start_,high=selectedMarker_==2?(regionClick_?regionHigh_:frames_-1):std::min(end_,frames_-1);
             const auto value=esx::shiftedFrame(markerFrame(selectedMarker_),(key==WXK_LEFT?-1:1)*(event.ShiftDown()?10:1),std::min(low,high),high);
             if(value==markerFrame(selectedMarker_)) {view_.reveal(value);navigationChanged();return;}
             if(editBegin_) editBegin_();snapshotMarkers();end_=std::min(end_,frames_-1);start_=std::min(start_,end_);
@@ -243,6 +262,16 @@ private:
         dc.SetPen(wxPen(wxColour(49,57,64)));for(int i=1;i<8;++i) dc.DrawLine(12+width*i/8,top,12+width*i/8,bottom);
         const int lanes=std::max(1,peaks_.channels()),laneHeight=(bottom-top)/lanes;
         dc.SetClippingRegion(12,top,width+1,bottom-top);
+        for(std::size_t i=0;i<regions_.size();++i) {
+            auto region=regions_[i];
+            if(int(i)==selectedRegion_) {region.start=start_;region.length=end_-start_+1;}
+            if(!region.length || region.start>view_.last() || double(region.start)+region.length<view_.first()) continue;
+            const int a=frameX(region.start),z=frameX(double(region.start)+region.length-1);
+            dc.SetPen(wxPen(wxColour(85,109,120)));dc.SetBrush(wxBrush(int(i)==selectedRegion_?wxColour(44,82,85):(i%2?wxColour(35,45,54):wxColour(39,51,60))));
+            dc.DrawRectangle(a,top,std::max(1,z-a+1),bottom-top);
+            dc.SetTextForeground(wxColour(215,225,230));dc.SetFont(GetFont().Smaller());
+            if(z-a>16) dc.DrawText(wxString::Format(wxS("%zu"),i+1),a+3,top+2);
+        }
         for(int ch=0;ch<lanes;++ch) {
             const int mid=top+ch*laneHeight+laneHeight/2;const double height=(laneHeight-12)*.48;
             dc.SetPen(wxPen(wxColour(63,73,81)));dc.DrawLine(12,mid,w-12,mid);
@@ -265,7 +294,7 @@ private:
                 dc.DrawLine(12+x,mid-int(std::max<int>(0,peak.high)/32768.*height),12+x,mid-int(std::min<int>(0,peak.low)/32768.*height)+1);
             }
         }
-        if(rangeChanged_ && frames_) {
+        if(rangeEditable() && frames_ && !regionClick_) {
             const int a=frameX(start_),z=frameX(end_);dc.SetPen(*wxTRANSPARENT_PEN);dc.SetBrush(wxBrush(wxColour(18,23,27),wxBRUSHSTYLE_BDIAGONAL_HATCH));
             dc.DrawRectangle(12,top,a-12,bottom-top);dc.DrawRectangle(z+1,top,std::max(0,w-12-z),bottom-top);
         }
@@ -273,7 +302,8 @@ private:
             const int x=frameX(position_*std::max<std::uint32_t>(1,frames_-1));dc.SetPen(*wxWHITE_PEN);dc.DrawLine(x,top,x,bottom);
         }
         dc.DestroyClippingRegion();
-        if(rangeChanged_ && frames_) for(int marker:{1,2,3}) {
+        if(rangeEditable() && frames_) for(int marker:{1,2,3}) {
+            if(marker==3 && regionClick_) continue;
             const auto color=marker==1?wxColour(109,199,186):marker==2?wxColour(240,185,100):loop_?wxColour(183,160,240):wxColour(120,126,133);
             const int x=frameX(markerFrame(marker));const auto rect=markerRect(marker);
             dc.SetPen(wxPen(color,1,marker==3 && loop_ && *loop_>=end_?wxPENSTYLE_SHORT_DASH:wxPENSTYLE_SOLID));
