@@ -25,6 +25,12 @@ double ampEgSeconds(int raw) {
 }
 double filterCutoffHz(double knob) {return 20.*std::exp2(std::clamp(knob,0.,127.)/127.*10.);}
 double filterDamping(int resonance) {return 2./std::pow(30.,std::clamp(resonance,0,127)/127.);}
+double modulationHz(int speed) {return 0.1*std::pow(300.,std::clamp(speed,0,127)/127.);}
+double modulationSyncNotes(int speed) {
+    static constexpr double notes[]={8,6,4,3,2,1.5,1,0.75,0.5,0.375,1./3,0.25,0.1875,1./6,0.125,1./12,0.0625,1./24,1./32,1./64};
+    return notes[std::clamp(speed,0,127)*20/128];
+}
+double glideSteps(int glide) {return std::clamp(glide,0,127)/127.*4.;}
 PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,int outputRate,const PatternPlayback* reuse) {
     if(index>=doc.patterns().size()) throw std::runtime_error("Pattern non trovato.");
     if(outputRate<8000 || outputRate>192000) throw std::runtime_error("Frequenza di ascolto non valida.");
@@ -106,7 +112,13 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
         const int filterType=parameter(PartParameter::FilterType),cutoff=std::clamp(parameter(PartParameter::Cutoff),0,127);
         part.filterEg=std::clamp(parameter(PartParameter::EgIntensity),1,127)-64;
         part.cutoff=cutoff;part.damping=filterDamping(parameter(PartParameter::Resonance));
-        const bool open=part.filterEg==0 && ((filterType==0 && cutoff==127) || (filterType==1 && cutoff==0));
+        // Modulation; Mod Type 5..7 and Mod Dest 4..7 aren't defined.
+        part.modType=parameter(PartParameter::ModType);part.modDest=parameter(PartParameter::ModDest);
+        part.modDepth=part.modType<=4 && part.modDest<=3?std::clamp(parameter(PartParameter::ModDepth),1,127)-64:0;
+        const int speed=parameter(PartParameter::ModSpeed);
+        part.modFrames=parameter(PartParameter::BpmSync)?modulationSyncNotes(speed)*4*outputRate*60./pattern.tempo:outputRate/modulationHz(speed);
+        if(keyboard) part.glideFrames=glideSteps(parameter(PartParameter::Glide))*out.stepFrames;
+        const bool open=part.filterEg==0 && !(part.modDest==1 && part.modDepth!=0) && ((filterType==0 && cutoff==127) || (filterType==1 && cutoff==0));
         part.filter=filterType>=0 && filterType<=3 && !open?filterType:-1;
         // Roll: Roll Type 2/3/4 notes per step (manual p.42), spread over the
         // step as swing actually lengthens or shortens it.
@@ -166,6 +178,9 @@ void PatternRenderer::validate(const PatternPlayback& data) {
             throw std::runtime_error("Campione del playback non valido.");
         if(p.filter<-1 || p.filter>3 || !(p.cutoff>=0 && p.cutoff<=127) || !(p.damping>0 && p.damping<=2) || !(p.filterEg>=-63 && p.filterEg<=63))
             throw std::runtime_error("Filtro del playback non valido.");
+        if(p.modType<0 || p.modType>4 || p.modDest<0 || p.modDest>3 || !(p.modDepth>=-63 && p.modDepth<=63) || !(p.modFrames>=1) || !std::isfinite(p.modFrames) ||
+            !(p.glideFrames>=0) || !std::isfinite(p.glideFrames))
+            throw std::runtime_error("Modulazione del playback non valida.");
     }
 }
 PatternRenderer::PatternRenderer(PatternPlayback data,bool loop):loop_(loop) {
@@ -224,14 +239,24 @@ void PatternRenderer::trigger(const PatternPlayback::Event& e) noexcept {
     if(e.part==5 || e.part==6) release(std::size_t(e.part==5?6:5));
     if(e.part==7 || e.part==8) release(std::size_t(e.part==7?8:7));
     const bool legato=(e.part==9 || e.part==10) && !e.retrigger && v.active && v.slot==current_ && double(frame_)<=v.gate;
+    const double increment=e.pitch*p.audio->rate/d.rate*(p.reverse?-1.:1.);
+    // Glide (manual p.48): a legato note slides from the sounding pitch
+    // over the glide time; Glide Off changes pitch at once. Rolls always
+    // retrigger, which disables it as on the ESX-1.
+    if(legato && p.glideFrames>0) {
+        v.glide+=12.*std::log2(v.increment/increment);
+        v.glideStep=v.glide/p.glideFrames;
+    } else if(!legato) v.glide=v.glideStep=0;
     if(!legato) {
         release(std::size_t(e.part));
         v.start=e.region?e.start:p.sample.start;v.end=e.region?e.end:p.sample.end;
         v.looping=!e.region && p.sample.loop;v.loop=v.looping?*p.sample.loop:0;
         v.position=p.reverse?v.end:v.start;v.age=0;v.fade=-1;
         for(int c=0;c<2;++c) v.s1[c]=v.s2[c]=0;
+        // Modulation restarts with the note, not with legato ones (p.48).
+        v.phase=0;v.random=0x9e3779b9u*(++triggers_)^std::uint32_t(e.part+1);v.held=-2;
     }
-    v.increment=e.pitch*p.audio->rate/d.rate*(p.reverse?-1.:1.);
+    v.increment=increment;
     v.gate=double(frame_)+e.gate;v.gain=e.gain;v.slot=current_;v.active=true;
 }
 void PatternRenderer::play(Voice& v,double& l,double& r,std::size_t part) noexcept {
@@ -246,6 +271,23 @@ void PatternRenderer::play(Voice& v,double& l,double& r,std::size_t part) noexce
         if(v.fade==0) {v.active=false;return;}
         envelope*=double(v.fade--)/declickFrames_;
     }
+    // Modulation and glide, evaluated per frame.
+    double semitones=0,amp=1,pan=p.pan,cutoff=0;
+    if(p.modDepth!=0) {
+        // Depth ±63 moves pitch by ±12 semitones, cutoff by ±63, pan
+        // across the field and the level by ±100% (0 to twice). The EG is
+        // strongest at the note start (manual p.49): with Amp it accents
+        // the attack, or softens it with negative depth. All estimates.
+        const double m=p.modDepth/63.*modulation(v,p);
+        switch(p.modDest) {
+            case 0: semitones=m*12.;break;
+            case 1: cutoff=m*63.;break;
+            case 2: amp=std::max(0.,1.+m);break;
+            default: pan=std::clamp(pan+m,-1.,1.);break;
+        }
+    }
+    if(v.glide!=0) {semitones+=v.glide;v.glide=std::abs(v.glide)<=std::abs(v.glideStep)?0.:v.glide-v.glideStep;}
+    const double step=semitones!=0?v.increment*std::exp2(semitones/12.):v.increment;
     const auto a=std::size_t(v.position);auto b=std::min<std::size_t>(a+1,v.end);
     if(a==v.end && loop) b=v.loop;
     const double fraction=v.position-a;
@@ -266,21 +308,40 @@ void PatternRenderer::play(Voice& v,double& l,double& r,std::size_t part) noexce
     }
     if(!loop) {
         const double remaining=p.reverse?(v.position-v.start+1):(v.end-v.position+1);
-        envelope*=std::clamp(remaining/std::abs(v.increment)/32.,0.,1.);
+        envelope*=std::clamp(remaining/std::abs(step)/32.,0.,1.);
     }
-    const double gain=p.gain*v.gain*envelope*0.5;
+    const double gain=p.gain*v.gain*envelope*amp*0.5;
     double vl=value(0),vr=p.stereo?value(1):vl;
-    if(p.filter>=0) filter(v,p,vl,vr);
-    l+=vl*gain*(p.pan>0?1.-p.pan:1.);r+=vr*gain*(p.pan<0?1.+p.pan:1.);
-    v.position+=v.increment;++v.age;
+    if(p.filter>=0) filter(v,p,vl,vr,cutoff);
+    l+=vl*gain*(pan>0?1.-pan:1.);r+=vr*gain*(pan<0?1.+pan:1.);
+    v.position+=step;++v.age;
     if(loop && v.position>=double(v.end)+1.) v.position=v.loop+std::fmod(v.position-v.loop,double(v.end-v.loop+1));
 }
-void PatternRenderer::filter(Voice& v,const PatternPlayback::Part& p,double& l,double& r) const noexcept {
+double PatternRenderer::modulation(Voice& v,const PatternPlayback::Part& p) noexcept {
+    // Waveform at the voice's phase, then one frame forward. LFOs are
+    // bipolar (-1..1) and start at the beginning of their cycle; the EG
+    // falls linearly from 1 to 0 over one cycle and stays there.
+    const auto next=[&] {v.random=v.random*1664525u+1013904223u;return double(v.random>>8)/double(1u<<23)-1.;};
+    const double f=v.phase-std::floor(v.phase);
+    double w;
+    switch(p.modType) {
+        case 0: w=2.*f-1.;break;
+        case 1: w=f<0.5?1.:-1.;break;
+        case 2: w=f<0.25?4.*f:f<0.75?2.-4.*f:4.*f-4.;break;
+        case 3:
+            if(v.held<-1 || std::floor(v.phase)!=std::floor(v.phase-1./p.modFrames)) v.held=next();
+            w=v.held;break;
+        default: w=std::max(0.,1.-v.phase);break;
+    }
+    v.phase+=1./p.modFrames;
+    return w;
+}
+void PatternRenderer::filter(Voice& v,const PatternPlayback::Part& p,double& l,double& r,double offset) const noexcept {
     // Filter EG: from the trigger (legato notes don't restart it, manual
     // p.49) the cutoff moves by EG Int and returns over EG Time, decaying
     // exponentially to 1%. EG Int ±63 spans the whole cutoff range; EG Time
     // 127 holds the offset. Curve and range are estimates.
-    double knob=p.cutoff;
+    double knob=p.cutoff+offset;
     if(p.filterEg!=0) knob+=p.filterEg*2.*(std::isfinite(p.egFrames)?std::exp(-4.60517*double(v.age)/p.egFrames):1.);
     const double rate=current().rate,hz=std::min(filterCutoffHz(knob),0.45*rate);
     // Trapezoidal state variable filter: stable while the cutoff moves.

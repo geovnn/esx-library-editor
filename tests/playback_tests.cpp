@@ -379,9 +379,80 @@ void filters() {
     check(rejected,"A filter without damping must be rejected");
 }
 }
+int crossings(const std::vector<float>& mix,std::size_t from,std::size_t to) {
+    int n=0;for(std::size_t i=from+1;i<to;++i) n+=(mix[2*i-2]<0)!=(mix[2*i]<0);
+    return n;
+}
+void modulationAndGlide() {
+    using esx::PartParameter;
+    check(std::abs(esx::modulationHz(0)-0.1)<1e-12 && std::abs(esx::modulationHz(127)-30)<1e-9 && esx::modulationSyncNotes(0)==8 && esx::modulationSyncNotes(127)==1./64 &&
+        esx::modulationSyncNotes(64)==1./3 && esx::glideSteps(0)==0 && esx::glideSteps(127)==4,"Modulation speed, sync and glide curves");
+    auto d=document();
+    d.setPatternPartParameter(0,0,PartParameter::ModDepth,100);d.setPatternPartParameter(0,0,PartParameter::ModDest,1);
+    d.setPatternPartParameter(0,0,PartParameter::BpmSync,1);d.setPatternPartParameter(0,0,PartParameter::ModSpeed,0);
+    auto p=esx::PatternPlayback::prepare(d,0);
+    check(p.parts[0].modDepth==36 && p.parts[0].modDest==1 && p.parts[0].filter==0 && std::abs(p.parts[0].modFrames-8*4*24000)<1e-6,
+        "Depth, cutoff destination (which needs the filter) and an 8/1 cycle at 120 BPM");
+    d.setPatternPartParameter(0,0,PartParameter::BpmSync,0);d.setPatternPartParameter(0,0,PartParameter::ModSpeed,127);
+    check(std::abs(esx::PatternPlayback::prepare(d,0).parts[0].modFrames-1600)<1e-6,"Free speed 127 must be 30 Hz");
+    d.setPatternSample(0,9,0);d.editPatternSteps(0,9,{{0,true,60,127}});d.setPatternPartParameter(0,9,PartParameter::Glide,127);
+    p=esx::PatternPlayback::prepare(d,0);
+    check(p.parts[9].glideFrames==24000 && p.parts[0].glideFrames==0,"Glide 127 must last 4 steps, on Keyboard parts only");
+    // A constant one shot shows the level; tone() the pitch.
+    auto flat=tone(8,4800);flat.parts[0].audio=std::make_shared<esx::WavAudio>(esx::WavAudio{48000,1,std::vector<std::int16_t>(4800,16000)});
+    const float full=render(flat,false,4800)[2*1000];
+    auto amp=flat;amp.parts[0].modDest=2;amp.parts[0].modType=1;amp.parts[0].modDepth=63;amp.parts[0].modFrames=200;
+    auto mix=render(amp,false,4800);
+    check(std::abs(mix[2*1050]/full-2)<1e-6 && mix[2*1150]==0 && std::abs(mix[2*1250]/full-2)<1e-6,"A full square LFO on Amp must move the level between twice and silence");
+    amp.parts[0].modDepth=-63;mix=render(amp,false,4800);
+    check(mix[2*1050]==0 && std::abs(mix[2*1150]/full-2)<1e-6,"Negative depth must invert the LFO");
+    amp.parts[0].modType=4;amp.parts[0].modDepth=63;amp.parts[0].modFrames=1000;mix=render(amp,false,4800);
+    check(std::abs(mix[2*100]/full-1.9)<0.01 && std::abs(mix[2*500]/full-1.5)<0.01 && mix[2*1200]==full,"The EG on Amp must accent the attack and return to the level");
+    amp.parts[0].modDepth=-63;mix=render(amp,false,4800);
+    check(std::abs(mix[2*100]/full-0.1)<0.01 && mix[2*1200]==full,"A negative EG on Amp must soften the attack");
+    auto pan=amp;pan.parts[0].modDest=3;pan.parts[0].modType=1;pan.parts[0].modDepth=63;pan.parts[0].modFrames=200;mix=render(pan,false,4800);
+    check(mix[2*1050]==0 && mix[2*1050+1]>0 && mix[2*1150]>0 && mix[2*1150+1]==0,"A square LFO on Pan must move the sound right, then left");
+    auto pitch=flat;pitch.parts[0].modDest=0;pitch.parts[0].modType=4;pitch.parts[0].modDepth=63;pitch.parts[0].modFrames=1000;
+    check(render(flat,false,4800)[2*4500]>0 && render(pitch,false,4800)[2*4500]==0,"The EG on Pitch must start an octave up, ending the one shot sooner");
+    const double dry=rms(render(tone(8),false,4800),1000,2000);
+    auto cut=tone(8);cut.parts[0].filter=0;cut.parts[0].cutoff=64;cut.parts[0].modDest=1;cut.parts[0].modType=1;cut.parts[0].modDepth=63;cut.parts[0].modFrames=2000;
+    // The 6 kHz content (frame-to-frame changes), ignoring the slow
+    // discharge of the filter state when it closes, as in an analog filter.
+    mix=render(cut,false,4800);std::vector<float> change(mix.size(),0);
+    for(std::size_t i=2;i<mix.size();++i) change[i]=mix[i]-mix[i-2];
+    const double open=rms(change,300,900);
+    check(open>dry*0.6 && rms(change,1300,1900)<open*0.01,"A square LFO on Cutoff must open and close the filter");
+    // S&H holds a value for each cycle; the stream doesn't depend on the block size.
+    auto held=amp;held.parts[0].modType=3;held.parts[0].modDepth=63;held.parts[0].modFrames=200;
+    mix=render(held,false,4800);
+    bool flatCycles=true,changes=false;
+    for(std::size_t c=0;c<20;++c) {for(std::size_t i=c*200+40;i<c*200+190;++i) flatCycles&=mix[2*i]==mix[2*(c*200+40)];changes|=mix[2*(c*200+40)]!=mix[2*40];}
+    check(flatCycles && changes,"S&H must hold a random value for each cycle");
+    check(mix==render(held,false,4800,64),"S&H must not depend on the block size");
+    // Legato notes keep the modulation phase (manual p.48); new notes restart it.
+    auto keys=amp;keys.parts[9]=keys.parts[0];keys.parts[0].audio.reset();keys.parts[9].modType=1;keys.parts[9].modDepth=63;keys.parts[9].modFrames=400;
+    keys.events={{0,9,1,1000,1},{500,9,1,500,1}};
+    check(render(keys,false,4800)[2*650]==0,"A legato note must keep the modulation phase");
+    keys.events={{0,9,1,400,1},{500,9,1,500,1}};
+    check(render(keys,false,4800)[2*650]>0,"A new note must restart the modulation");
+    // Glide: a legato note an octave up slides there over the glide time.
+    auto glide=tone(8,9600);glide.parts[9]=glide.parts[0];glide.parts[0].audio.reset();glide.parts[9].glideFrames=1000;
+    glide.events={{0,9,1,3000,1},{1000,9,2,2000,1}};
+    mix=render(glide,false,3000);
+    const int start=crossings(mix,1000,1100),late=crossings(mix,2200,2300);
+    check(start<=28 && late>=48,"Glide must slide from the old pitch to the new one");
+    glide.parts[9].glideFrames=0;mix=render(glide,false,3000);
+    check(crossings(mix,1000,1100)>=48,"Glide Off must change pitch at once on legato notes");
+    glide.parts[9].glideFrames=1000;glide.events={{0,9,1,800,1},{1000,9,2,2000,1}};mix=render(glide,false,3000);
+    check(crossings(mix,1000,1100)>=48,"A note that isn't legato must not glide");
+    bool rejected=false;auto bad=tone(8);bad.parts[0].modType=5;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
+    check(rejected,"An unknown modulation type must be rejected");
+    rejected=false;bad.parts[0].modType=0;bad.parts[0].modFrames=0;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
+    check(rejected,"A modulation without a cycle length must be rejected");
+}
 int main(int argc,char** argv) {
     try {
-        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();
+        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();
         bool invalid=false;try {auto bad=simple();bad.events[0].part=esx::patternPlaybackParts;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {

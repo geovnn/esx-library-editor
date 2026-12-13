@@ -15,6 +15,13 @@ double ampEgSeconds(int raw);
 double filterCutoffHz(double knob);
 // Damping (1/Q) of Resonance 0..127: Q from 0.5 to 15 (estimate).
 double filterDamping(int resonance);
+// Mod Speed 0..127 without BPM Sync in Hz: 0.1 to 30 Hz, exponential
+// (estimate). With BPM Sync: the cycle in whole notes, from 8/1 (0) to
+// 1/64 (127) in 20 equal ranges (estimate; the manual gives 8/1~1/64).
+double modulationHz(int speed);
+double modulationSyncNotes(int speed);
+// Glide 1..127 in steps of the pattern (estimate: 127 = 4 steps; 0 = Off).
+double glideSteps(int glide);
 // Immutable prepared audio: the render thread never accesses Document or wx.
 struct PatternPlayback {
     struct Part {
@@ -29,6 +36,12 @@ struct PatternPlayback {
         // filterDamping(); filterEg = EG Int -63..63.
         int filter=-1;
         double cutoff=127,damping=2,filterEg=0;
+        // Modulation (TABLE6/7): type 0..4 = Saw/Square/Triangle/S&H/EG,
+        // dest 0..3 = Pitch/Cutoff/Amp/Pan, depth -63..63 (0 = none),
+        // modFrames = one cycle (the EG's length). glideFrames: Keyboard
+        // glide time (0 = none).
+        int modType=0,modDest=0;
+        double modDepth=0,modFrames=48000,glideFrames=0;
         bool reverse=false,stereo=false,decay=false;
     };
     // retrigger: a roll repeat, which restarts even when gates overlap.
@@ -51,8 +64,10 @@ class PatternRenderer {
     // generation whose part the voice plays.
     // start..end: the frames the voice plays (inclusive), looping back to
     // loop when looping.
-    // s1/s2: filter state per channel.
-    struct Voice {double position=0,increment=1,gate=0,gain=0,s1[2]{},s2[2]{};std::uint64_t age=0;std::uint32_t start=0,end=0,loop=0;int fade=-1,slot=0;bool active=false,looping=false;};
+    // s1/s2: filter state per channel. phase: modulation cycles since the
+    // trigger; held: the current S&H value; glide: semitones still to
+    // slide, by glideStep per frame.
+    struct Voice {double position=0,increment=1,gate=0,gain=0,s1[2]{},s2[2]{},phase=0,held=0,glide=0,glideStep=0;std::uint64_t age=0;std::uint32_t start=0,end=0,loop=0,random=1;int fade=-1,slot=0;bool active=false,looping=false;};
     // The current data and the previous one, which tails cut by replace()
     // may still be fading on.
     std::array<PatternPlayback,2> slots_{};
@@ -69,7 +84,9 @@ class PatternRenderer {
     void trigger(const PatternPlayback::Event& e) noexcept;
     void release(std::size_t part) noexcept;
     void play(Voice& v,double& l,double& r,std::size_t part) noexcept;
-    void filter(Voice& v,const PatternPlayback::Part& p,double& l,double& r) const noexcept;
+    void filter(Voice& v,const PatternPlayback::Part& p,double& l,double& r,double offset) const noexcept;
+    double modulation(Voice& v,const PatternPlayback::Part& p) noexcept;
+    std::uint32_t triggers_=0;
 public:
     // Throws when the data can't be rendered safely.
     static void validate(const PatternPlayback& data);
