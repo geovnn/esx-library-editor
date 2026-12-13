@@ -223,10 +223,55 @@ void liveUpdates() {
     bool refused=false;auto bad=simple();bad.events[0].part=12;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {refused=true;}
     check(refused,"validate() must refuse data before it reaches replace()");
 }
+void rollAndEnvelope() {
+    using esx::PartParameter;
+    auto d=document();d.setPatternPartParameter(0,0,PartParameter::EgTime,127);d.setPatternPartParameter(0,0,PartParameter::AmpEg,0);
+    auto p=esx::PatternPlayback::prepare(d,0);
+    check(std::isinf(p.parts[0].egFrames) && !p.parts[0].decay,"Gate with EG Time 127 must let the sample play out");
+    // Roll Type 2/3/4: that many evenly spaced hits per step.
+    d.setPatternPartParameter(0,0,PartParameter::Roll,1);
+    for(int type=0;type<3;++type) {
+        d.setPatternParameter(0,esx::PatternParameter::RollType,type);p=esx::PatternPlayback::prepare(d,0);
+        const int n=type+2;
+        check(int(p.events.size())==2*n && p.events[1].frame==6000./n && p.events[std::size_t(n)].frame==6000 && p.events[1].retrigger,"Roll must play Roll Type hits per step");
+    }
+    // Swing lengthens the even step and shortens the odd one: rolls follow.
+    d.setPatternParameter(0,esx::PatternParameter::RollType,0);d.setPatternParameter(0,esx::PatternParameter::Swing,75);
+    d.setPatternPartFlag(0,esx::PatternPartFlag::Swing,0,true);p=esx::PatternPlayback::prepare(d,0);
+    check(p.events[1].frame==4500 && p.events[2].frame==9000 && p.events[3].frame==10500,"Roll spacing must follow the swung step lengths");
+    d.setPatternPartFlag(0,esx::PatternPartFlag::Swing,0,false);d.setPatternParameter(0,esx::PatternParameter::Swing,50);
+    // Keyboard rolls retrigger even with long gates.
+    d.setPatternSample(0,9,0);d.editPatternSteps(0,9,{{0,true,60,127}});d.setPatternPartParameter(0,9,PartParameter::Roll,1);
+    p=esx::PatternPlayback::prepare(d,0);
+    std::vector<esx::PatternPlayback::Event> keys;for(const auto& e:p.events) if(e.part==9) keys.push_back(e);
+    check(keys.size()==2 && keys[0].gate==3000 && keys[1].retrigger,"Keyboard roll notes must be cut to the roll interval");
+    d.setPatternPartParameter(0,0,PartParameter::Roll,0);
+    // Drum parts ignore the loop point (manual p.41); keyboard parts keep it.
+    auto raw=d.serialize();be32(raw,0x1b0100+24,24000);auto looped=esx::Document::parse(raw);
+    p=esx::PatternPlayback::prepare(looped,0);
+    check(!p.parts[0].sample.loop && p.parts[9].sample.loop && *p.parts[9].sample.loop==24000,"Drum parts must play one shot, keyboard parts loop");
+    // EG Time mapping and types.
+    check(std::abs(esx::ampEgSeconds(0)-0.01)<1e-12 && esx::ampEgSeconds(64)>esx::ampEgSeconds(63) && esx::ampEgSeconds(126)<5.1 && std::isinf(esx::ampEgSeconds(127)),"EG Time curve");
+    d.setPatternPartParameter(0,0,PartParameter::EgTime,40);p=esx::PatternPlayback::prepare(d,0);
+    check(std::abs(p.parts[0].egFrames-esx::ampEgSeconds(40)*48000)<1e-6 && !p.parts[0].decay,"EG Time must set the gate length");
+    d.setPatternPartParameter(0,0,PartParameter::AmpEg,1);check(esx::PatternPlayback::prepare(d,0).parts[0].decay,"Amp EG 1 is the decay type");
+    // Rendering: Gate holds full level, then closes in 2 ms; EG decays to -60 dB.
+    auto gate=simple();gate.parts[0].sample.loop=0;gate.parts[0].egFrames=200;gate.events={{0,0,1,INFINITY,1}};
+    auto mix=render(gate,false,400);
+    check(mix[2*100]==mix[2*190] && mix[2*190]>0.2 && mix[2*250]>0 && mix[2*250]<mix[2*190] && mix[2*300]==0 && largestJump(mix,0,400)<0.02,"Gate must hold, then close without a click");
+    auto decay=gate;decay.parts[0].decay=true;mix=render(decay,false,400);
+    check(mix[2*50]>mix[2*100] && mix[2*100]>mix[2*150] && std::abs(mix[2*100]/mix[2*50]-std::exp(-6.907755*50/200))<1e-3 && mix[2*199]<0.001 && mix[2*201]==0,"EG must decay exponentially to -60 dB at EG Time");
+    // Legato keyboard notes don't restart the EG; a new note does.
+    auto keys2=simple();keys2.parts[9]=keys2.parts[0];keys2.parts[0].audio.reset();keys2.parts[9].sample.loop=0;keys2.parts[9].decay=true;keys2.parts[9].egFrames=300;
+    keys2.events={{0,9,1,200,1},{150,9,1,200,1}};mix=render(keys2,false,400);
+    check(mix[2*299]>0 && mix[2*301]==0,"A legato note must not retrigger the EG");
+    keys2.events={{0,9,1,100,1},{150,9,1,200,1}};mix=render(keys2,false,400);
+    check(mix[2*350]>0,"A separate note restarts the EG");
+}
 }
 int main(int argc,char** argv) {
     try {
-        preparation();mixing();slices();liveUpdates();
+        preparation();mixing();slices();liveUpdates();rollAndEnvelope();
         bool invalid=false;try {auto bad=simple();bad.events[0].part=11;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {

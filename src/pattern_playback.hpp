@@ -1,18 +1,25 @@
 #pragma once
 #include "esx.hpp"
 #include <array>
+#include <limits>
 #include <memory>
 
 namespace esx {
+// Amp EG time of TABLE6/7 EG Time 0..127 in seconds (estimate; 127 = none).
+double ampEgSeconds(int raw);
 // Immutable prepared audio: the render thread never accesses Document or wx.
 struct PatternPlayback {
     struct Part {
         std::shared_ptr<const WavAudio> audio;
         Sample sample;
         double gain=0,pan=0,pitch=1;
-        bool reverse=false,stereo=false;
+        // Amp EG: frames of EG Time (infinite = none); decay = EG type,
+        // otherwise Gate.
+        double egFrames=std::numeric_limits<double>::infinity();
+        bool reverse=false,stereo=false,decay=false;
     };
-    struct Event {double frame=0;int part=0;double pitch=1,gate=0,gain=1;};
+    // retrigger: a roll repeat, which restarts even when gates overlap.
+    struct Event {double frame=0;int part=0;double pitch=1,gate=0,gain=1;bool retrigger=false;};
     std::array<Part,11> parts{};
     std::vector<Event> events;
     double stepFrames=0,cycleFrames=0;

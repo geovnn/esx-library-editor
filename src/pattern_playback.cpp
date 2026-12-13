@@ -16,6 +16,13 @@ double drumPitch(int raw) {
     return std::exp2((value<0?-semitones:semitones)/12.);
 }
 }
+double ampEgSeconds(int raw) {
+    // Not documented by Korg: an exponential curve from 10 ms (0) to about
+    // 5 s (126). 127, the factory default (802 of the 1474 factory parts
+    // with steps, nearly all Gate), lets the sample play out.
+    if(raw>=127) return std::numeric_limits<double>::infinity();
+    return 0.01*std::pow(500.,std::clamp(raw,0,126)/127.);
+}
 PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,int outputRate,const PatternPlayback* reuse) {
     if(index>=doc.patterns().size()) throw std::runtime_error("Pattern non trovato.");
     if(outputRate<8000 || outputRate>192000) throw std::runtime_error("Frequenza di ascolto non valida.");
@@ -70,19 +77,28 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
         part.stereo=found->channels==2 && (row==0 || row==2);
         const double start=std::clamp(parameter(PartParameter::StartPoint),0,127)/127.;
         part.sample.start+=static_cast<std::uint32_t>(start*(part.sample.end-part.sample.start));
+        // Manual p.41: the loop point is ignored for drum parts (one shot).
+        if(row<9) part.sample.loop.reset();
         if(part.sample.loop && (*part.sample.loop<part.sample.start || *part.sample.loop>=part.sample.end)) part.sample.loop.reset();
+        // TABLE6/7 Amp EG 0 = Gate (full level, off after EG Time), 1 = EG (decay over EG Time).
+        part.decay=parameter(PartParameter::AmpEg)!=0;
+        part.egFrames=ampEgSeconds(parameter(PartParameter::EgTime))*outputRate;
+        // Roll: Roll Type 2/3/4 notes per step (manual p.42), spread over the
+        // step as swing actually lengthens or shortens it.
+        const int rolls=parameter(PartParameter::Roll)?std::clamp(pattern.rollType,0,2)+2:1;
+        const double swing=pattern.beat<2 && doc.patternPartFlag(index,PatternPartFlag::Swing,row)?std::clamp(pattern.swing,0,25)/50.*out.stepFrames:0.;
         for(int bar=0;bar<out.bars;++bar) for(int step=0;step<out.lastStep;++step) {
             const int position=bar*16+step;
             const auto s=doc.patternStep(index,row,position);
             if(!s.on) continue;
-            double time=(bar*out.lastStep+step)*out.stepFrames;
-            if(pattern.beat<2 && step%2 && doc.patternPartFlag(index,PatternPartFlag::Swing,row))
-                time+=std::clamp(pattern.swing,0,25)/50.*out.stepFrames;
+            const double time=(bar*out.lastStep+step)*out.stepFrames+(step%2?swing:0.);
+            const double length=out.stepFrames+(step%2?-swing:(step+1<out.lastStep?swing:0.));
             const double pitch=row>=9?std::exp2((s.note-60)/12.):part.pitch;
-            const double gate=row>=9?patternGateSteps(s.gate)*out.stepFrames:std::numeric_limits<double>::infinity();
+            double gate=row>=9?patternGateSteps(s.gate)*out.stepFrames:std::numeric_limits<double>::infinity();
+            if(rolls>1) gate=std::min(gate,length/rolls);
             // Preview accent: reduce soft hits, keep hard hits at part level.
             const double gain=doc.patternPartFlag(index,PatternPartFlag::Accent,row) && !accentSteps[position]?1.-accentLevel*0.5:1.;
-            out.events.push_back({time,row,pitch,gate,gain});
+            for(int k=0;k<rolls;++k) out.events.push_back({time+k*length/rolls,row,pitch,gate,gain,rolls>1});
         }
     }
     std::stable_sort(out.events.begin(),out.events.end(),[](const auto& a,const auto& b){return a.frame<b.frame;});
@@ -106,7 +122,7 @@ void PatternRenderer::validate(const PatternPlayback& data) {
     }
     for(const auto& p:data.parts) if(p.audio) {
         p.audio->validate();
-        if(p.sample.start>p.sample.end || p.sample.end>=p.audio->frames() || !std::isfinite(p.gain) || !std::isfinite(p.pan) || (p.stereo && p.audio->channels!=2) ||
+        if(p.sample.start>p.sample.end || p.sample.end>=p.audio->frames() || !std::isfinite(p.gain) || !std::isfinite(p.pan) || !(p.egFrames>0) || (p.stereo && p.audio->channels!=2) ||
             (p.sample.loop && (*p.sample.loop<p.sample.start || *p.sample.loop>=p.sample.end)))
             throw std::runtime_error("Campione del playback non valido.");
     }
@@ -166,7 +182,7 @@ void PatternRenderer::trigger(const PatternPlayback::Event& e) noexcept {
     // Shared amplifiers for Drum 6A/B and 7A/B.
     if(e.part==5 || e.part==6) release(std::size_t(e.part==5?6:5));
     if(e.part==7 || e.part==8) release(std::size_t(e.part==7?8:7));
-    const bool legato=e.part>=9 && v.active && v.slot==current_ && double(frame_)<=v.gate;
+    const bool legato=e.part>=9 && !e.retrigger && v.active && v.slot==current_ && double(frame_)<=v.gate;
     if(!legato) {release(std::size_t(e.part));v.position=p.reverse?p.sample.end:p.sample.start;v.age=0;v.fade=-1;}
     v.increment=e.pitch*p.audio->rate/d.rate*(p.reverse?-1.:1.);
     v.gate=double(frame_)+e.gate;v.gain=e.gain;v.slot=current_;v.active=true;
@@ -188,6 +204,19 @@ void PatternRenderer::play(Voice& v,double& l,double& r,std::size_t part) noexce
     const double fraction=v.position-a;
     auto value=[&](int ch) {const auto channels=std::size_t(p.audio->channels);return (p.audio->pcm[a*channels+ch]*(1.-fraction)+p.audio->pcm[b*channels+ch]*fraction)/32768.;};
     if(std::isfinite(v.gate)) envelope*=std::clamp((v.gate+64.-double(frame_))/64.,0.,1.);
+    // Amp EG from the trigger (legato notes don't restart it): Gate holds
+    // full level, then closes with the declick fade; EG decays
+    // exponentially to -60 dB at EG Time.
+    if(std::isfinite(p.egFrames)) {
+        const double t=double(v.age);
+        if(p.decay) {
+            if(t>=p.egFrames) {v.active=false;return;}
+            envelope*=std::exp(-6.907755*t/p.egFrames);
+        } else {
+            if(t>=p.egFrames+declickFrames_) {v.active=false;return;}
+            envelope*=std::clamp((p.egFrames+declickFrames_-t)/declickFrames_,0.,1.);
+        }
+    }
     if(!s.loop || p.reverse) {
         const double remaining=p.reverse?(v.position-s.start+1):(s.end-v.position+1);
         envelope*=std::clamp(remaining/std::abs(v.increment)/32.,0.,1.);
