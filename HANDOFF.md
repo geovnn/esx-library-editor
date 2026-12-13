@@ -78,6 +78,16 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 - `GlobalPanel` (`src/global_panel.hpp`, scheda Globali, scorrevole): interruttori e menu per TABLE13.
 - API: `GlobalParameter` con `globalParameter`/`setGlobalParameter` (canali 1–16 memorizzati 0–15, pitch bend −12…+12 memorizzato +12, flag MIDI nei bit 0–3 del byte 5), `globalDrumNote`/`setGlobalDrumNote` (TABLE27), `globalControlNumber`/`setGlobalControlNumber` con `globalControlNumberValid` (TABLE28), `patternSetPattern`/`setPatternSetPattern` (byte 64–191: 8 gruppi × 16 tasti, ordine non verificato sullo strumento). Byte riservati 1 e 56–63 mai scritti.
 
+### Strumento di prova hardware (non fa parte dell'app)
+
+Per i test con una ESX-1 vera, decisi con l'utente il 13 dicembre 2026: il MIDI **non** diventa una funzione dell'app. `esx-hw` è uno strumento da riga di comando solo macOS (CoreMIDI), compilato solo con `-DESX_BUILD_HW_TOOL=ON`. Piano in quattro fasi e stato nell'ultima sezione di ROADMAP.
+
+- `tools/hardware/sysex.*` (libreria `esx_sysex`, compilata sempre ma non collegata all'app): messaggi esclusivi della MIDI Implementation 1.1, impacchettamento 7→8 byte (NOTE2), richieste, dump, risposta di identità, dimensioni attese, estrazione dal file .esx delle stesse aree (globali 0x20, banchi da 0x200, song 0x130000 più gli eventi in uso da 0x138400), confronto byte per byte e ricomposizione dei messaggi da un flusso con byte real-time.
+- `tools/hardware/midi_macos.cpp`: porte CoreMIDI reali o virtuali. Verso un'interfaccia reale invia pacchetti da 256 byte a 2800 byte/s; non usa `MIDISendSysex`, che nella prova con porte virtuali faceva perdere le risposte.
+- `tools/hardware/esx_hw.cpp`: comandi `ports`, `inquiry`, `backup` (cartella sempre nuova, `.syx` come ricevuti, `.bin` decodificati, `manifest.txt` scritto per ultimo), `compare` (file .esx o copia, differenze per pattern e parte), `send-pattern` (solo pattern in modifica, richiede una copia completa di meno di 24 ore, rilegge e confronta), `emulate` (ESX-1 finta su porte virtuali da un file .esx) e `selftest`.
+- Lo strumento non invia mai richieste di scrittura né dump di banchi, song o globali; l'emulatore li rifiuta e li conta. Una risposta mancante o interrotta viene richiesta una seconda volta e segnalata; una risposta tardiva a un altro banco viene scartata.
+- `selftest` collega client ed emulatore in memoria, con messaggi spezzati a caso e byte di clock/active sensing inseriti: è il test CTest `esx_hw_selftest`. `selftest --midi` usa porte virtuali CoreMIDI con l'emulatore in un altro processo: su questo Mac quelle porte a volte perdono messaggi esclusivi lunghi e dopo una perdita la connessione resta muta: con build ottimizzate 18 prove su 20 in una serie e 20 su 20 in un'altra; con l'emulatore compilato con AddressSanitizer, o con pause tra i blocchi inviati, falliscono quasi sempre. Non riguarda la logica del client; per verificare il client con i sanitizer usare `--emulator` con una build ottimizzata.
+
 ## Salvataggio e cronologia
 
 Le modifiche musicali restano in memoria, senza autosalvataggio. Salva copia ESX scrive atomicamente e verifica la rilettura. Il file caricato è protetto dalla sovrascrittura.
@@ -103,12 +113,14 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 - `src/file_save.cpp`: salvataggio atomico e protezione dell’originale.
 - `src/new_library.cpp`: libreria vuota ESX-1/ESX-1SD e riconoscimento del modello.
 - `src/audio_macos.mm` e `src/audio_wx.cpp`: backend audio.
+- `tools/hardware/`: strumento di prova `esx-hw` per la ESX-1 via MIDI (solo test, non nell'app).
+- `tests/sysex_tests.cpp`: test dei messaggi esclusivi (con un file .esx come argomento verifica anche i dump di quella libreria).
 - `tests/pattern_tests.cpp`: test del motore Pattern.
 - `tests/pattern_panel_tests.cpp`: test nativi del pannello.
 
 ## Verifiche
 
-Passati **5320 controlli in 13 suite CTest**, inclusi 3989 Pattern/Song/Globali, 252 playback, 122 blocchi di step, 320 slice e 33 nuova libreria; **393 controlli nativi UI** (160 Pattern, 85 blocchi di step, 50 slice, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
+Passati **5361 controlli in 14 suite CTest**, inclusi 3989 Pattern/Song/Globali, 252 playback, 122 blocchi di step, 320 slice, 33 nuova libreria e 41 messaggi MIDI esclusivi (con `-DESX_BUILD_HW_TOOL=ON` si aggiunge `esx_hw_selftest`, 12 controlli); **393 controlli nativi UI** (160 Pattern, 85 blocchi di step, 50 slice, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
 
 La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 
