@@ -270,13 +270,13 @@ public:
         Bind(wxEVT_MENU,[this](wxCommandEvent&){wxMessageBox(wxString::FromUTF8("Open Electribe 0.7\nC++ e wxWidgets\n\nImportazione, sostituzione, eliminazione, copia e spostamento campioni.\nEditor Pattern: nome, BPM e campioni assegnati.\nAnnulla/ripristina e salvataggio di copie ESX.\nIl collaudo hardware è ancora da effettuare."),"Open Electribe",wxOK|wxICON_INFORMATION,this);},wxID_ABOUT);
         Bind(wxEVT_TIMER,&Editor::tick,this);
         Bind(wxEVT_CLOSE_WINDOW,[this](wxCloseEvent& e){
-            if(!e.CanVeto()) { stop(); cleanup(); Destroy(); return; }
+            if(!e.CanVeto()) { stopPatternPlayback(); stop(); cleanup(); Destroy(); return; }
             e.Veto();
             if(closing_ || fileDialogPending_) return;
             closing_=true;
             CallAfter([this]{confirmAbandon([this](bool proceed){
                 closing_=false;
-                if(proceed) { stop(); cleanup(); Destroy(); }
+                if(proceed) { stopPatternPlayback(); stop(); cleanup(); Destroy(); }
             });});
         });
 
@@ -788,6 +788,9 @@ private:
     }
     void updateDocumentState() {
         if(!doc_) return;
+        // Edits made outside the Pattern tab (markers, loop, Play level...)
+        // reach the playing pattern here; a no-op when nothing plays.
+        if(patternPanel_) patternPanel_->syncPatternPlayback();
         wxFileName file(savedPath_.empty()?source_:savedPath_);
         bool dirty=doc_->isModified();
 #ifdef __WXMAC__
@@ -990,7 +993,7 @@ private:
             stop();cleanup();const auto selection=selectedNumbers();refreshLibrary();selectNumbers(selection);updateDocumentState();
             showActivity("Pattern aggiornato. Salva una copia ESX per conservare la modifica.");
         },[this](int number){
-            if(!doc_) return;stop();cleanup();
+            if(!doc_) return;stopPatternPlayback();stop();cleanup();
             const auto found=std::find_if(doc_->samples().begin(),doc_->samples().end(),[&](const auto& s){return s.number==number;});
             if(found!=doc_->samples().end()) patternPreview_.play(doc_->previewWav(*found),found->previewLoopStart(),found->rangeSeconds());
         },[this]{patternPreview_.stop();},[this]{return patternPreview_.playing();},[this](int number){
@@ -1003,8 +1006,14 @@ private:
             auto playback=esx::PatternPlayback::prepare(*doc_,std::size_t(index));
             std::string error;
             if(!patternAudio_.play(std::move(playback),loop,error)) throw std::runtime_error(error);
-            showActivity("Anteprima Drum/Keyboard del pattern "+text(doc_->patterns()[std::size_t(index)].slot())+". Le modifiche interrompono l'ascolto.");
-        },[this]{patternAudio_.stop();},[this]{return patternAudio_.currentStep();});
+            showActivity("Anteprima Drum/Keyboard del pattern "+text(doc_->patterns()[std::size_t(index)].slot())+". Le modifiche si sentono subito, senza fermare l'ascolto.");
+        },[this]{patternAudio_.stop();},[this]{return patternAudio_.currentStep();},[this](int index){
+            if(!doc_) throw std::runtime_error("Apri una libreria ESX.");
+            if(!patternAudio_.isPlaying()) return; // a finite run just ended: the panel timer stops it
+            auto playback=esx::PatternPlayback::prepare(*doc_,std::size_t(index),48000,patternAudio_.current());
+            std::string error;
+            if(!patternAudio_.update(std::move(playback),error)) throw std::runtime_error(error);
+        });
         tabs_->AddPage(patternPanel_,"Pattern");
     }
     void makeSongs() {
@@ -1203,9 +1212,14 @@ private:
         audio_.stop();
         if(!temp_.empty()) { wxRemoveFile(temp_); temp_.clear(); }
     }
-    void stop() {
-        timer_.Stop(); audio_.stop();patternPreview_.stop();patternAudio_.stop();
+    // Pattern playback survives edits (the panel swaps in each change); it
+    // stops only for other audio, a document change or closing.
+    void stopPatternPlayback() {
+        patternAudio_.stop();
         if(patternPanel_) patternPanel_->resetPatternPlayback();
+    }
+    void stop() {
+        timer_.Stop(); audio_.stop();patternPreview_.stop();
         if(wave_) {
             wave_->position(0);
             wave_->playbackHint(false);
@@ -1219,7 +1233,7 @@ private:
         if(timer_.IsRunning()) { stop(); return; }
         if(!selected_ || !doc_) return;
         try {
-            stop();cleanup(); const auto& sample=doc_->samples()[*selected_]; auto bytes=doc_->previewWav(sample);
+            stopPatternPlayback();stop();cleanup(); const auto& sample=doc_->samples()[*selected_]; auto bytes=doc_->previewWav(sample);
             auto stem=wxFileName::CreateTempFileName("electribe-"); temp_=stem+".wav"; wxRemoveFile(stem);
             wxFFile f(temp_,"wb"); if(!f.IsOpened() || f.Write(bytes.data(),bytes.size())!=bytes.size()) throw std::runtime_error("Impossibile preparare l'audio per l'ascolto."); f.Close();
             std::string error;

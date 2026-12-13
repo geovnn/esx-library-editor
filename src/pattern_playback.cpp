@@ -16,7 +16,7 @@ double drumPitch(int raw) {
     return std::exp2((value<0?-semitones:semitones)/12.);
 }
 }
-PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,int outputRate) {
+PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,int outputRate,const PatternPlayback* reuse) {
     if(index>=doc.patterns().size()) throw std::runtime_error("Pattern non trovato.");
     if(outputRate<8000 || outputRate>192000) throw std::runtime_error("Frequenza di ascolto non valida.");
     const auto& pattern=doc.patterns()[index];
@@ -49,7 +49,13 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
             if(chosen>=slices.size() || slices[chosen].length==0) continue;
             region=slices[chosen];
         }
-        if(!cache.count(number)) cache[number]=std::make_shared<WavAudio>(WavAudio::parse(doc.wav(*found)));
+        if(!cache.count(number)) {
+            auto decoded=std::make_shared<WavAudio>(WavAudio::parse(doc.wav(*found)));
+            std::shared_ptr<const WavAudio> shared=decoded;
+            if(reuse) for(const auto& other:reuse->parts)
+                if(other.audio && other.audio->rate==decoded->rate && other.audio->channels==decoded->channels && other.audio->pcm==decoded->pcm) {shared=other.audio;break;}
+            cache[number]=shared;
+        }
         if(region) {
             if(std::uint64_t(region->start)+region->length>cache.at(number)->frames()) continue;
             part.sample.start=region->start;part.sample.end=region->start+region->length-1;part.sample.loop.reset();
@@ -88,24 +94,64 @@ int PatternPlayback::stepAt(std::uint64_t frame,bool loop) const noexcept {
     const int n=std::min(bars*lastStep-1,int(local/stepFrames));
     return (n/lastStep)*16+n%lastStep;
 }
-PatternRenderer::PatternRenderer(PatternPlayback data,bool loop):data_(std::move(data)),loop_(loop) {
-    declickFrames_=std::max(1,int(std::lround(data_.rate*0.002)));
-    if(data_.rate<8000 || data_.rate>192000 || !std::isfinite(data_.cycleFrames) || data_.cycleFrames<1 || !std::isfinite(data_.stepFrames) || data_.stepFrames<=0)
+void PatternRenderer::validate(const PatternPlayback& data) {
+    if(data.rate<8000 || data.rate>192000 || !std::isfinite(data.cycleFrames) || data.cycleFrames<1 || !std::isfinite(data.stepFrames) || data.stepFrames<=0 ||
+        data.bars<1 || data.bars>8 || data.lastStep<1 || data.lastStep>16)
         throw std::runtime_error("Durata del playback non valida.");
     double previous=-1;
-    for(const auto& e:data_.events) {
-        if(e.part<0 || e.part>=11 || !std::isfinite(e.frame) || e.frame<previous || e.frame<0 || e.frame>=data_.cycleFrames || !std::isfinite(e.pitch) || e.pitch<=0 || !(e.gate>0) || !std::isfinite(e.gain))
+    for(const auto& e:data.events) {
+        if(e.part<0 || e.part>=11 || !std::isfinite(e.frame) || e.frame<previous || e.frame<0 || e.frame>=data.cycleFrames || !std::isfinite(e.pitch) || e.pitch<=0 || !(e.gate>0) || !std::isfinite(e.gain))
             throw std::runtime_error("Evento del playback non valido.");
         previous=e.frame;
     }
-    for(const auto& p:data_.parts) if(p.audio) {
+    for(const auto& p:data.parts) if(p.audio) {
         p.audio->validate();
         if(p.sample.start>p.sample.end || p.sample.end>=p.audio->frames() || !std::isfinite(p.gain) || !std::isfinite(p.pan) || (p.stereo && p.audio->channels!=2) ||
             (p.sample.loop && (*p.sample.loop<p.sample.start || *p.sample.loop>=p.sample.end)))
             throw std::runtime_error("Campione del playback non valido.");
     }
 }
-bool PatternRenderer::finished() const noexcept {return !loop_ && double(frame_)>=data_.cycleFrames;}
+PatternRenderer::PatternRenderer(PatternPlayback data,bool loop):loop_(loop) {
+    validate(data);
+    slots_[0]=std::move(data);
+    declickFrames_=std::max(1,int(std::lround(current().rate*0.002)));
+}
+bool PatternRenderer::finished() const noexcept {return !loop_ && double(frame_)-cycleStart()>=current().cycleFrames;}
+int PatternRenderer::step() const noexcept {
+    if(finished()) return -1;
+    const auto& d=current();
+    const int n=std::clamp(int((double(frame_)-cycleStart())/d.stepFrames),0,d.bars*d.lastStep-1);
+    return (n/d.lastStep)*16+n%d.lastStep;
+}
+namespace {
+// Same PCM region played the same way: a sounding voice can carry on.
+bool sameSound(const PatternPlayback::Part& a,const PatternPlayback::Part& b) noexcept {
+    return a.audio && a.audio==b.audio && a.sample.start==b.sample.start && a.sample.end==b.sample.end && a.sample.loop==b.sample.loop &&
+        a.reverse==b.reverse && a.stereo==b.stereo;
+}
+}
+void PatternRenderer::replace(PatternPlayback& next) noexcept {
+    const auto& old=current();
+    const double local=double(frame_)-cycleStart();
+    const std::size_t previous=std::size_t(current_),incoming=1-previous;
+    // Tails still fading on the generation about to be retired end here.
+    for(auto* bank:{&voices_,&tails_}) for(auto& v:*bank) if(v.active && v.slot==int(incoming)) v.active=false;
+    std::swap(slots_[incoming],next);
+    current_=int(incoming);
+    const auto& now=current();
+    for(std::size_t i=0;i<voices_.size();++i) {
+        auto& v=voices_[i];
+        if(!v.active) continue;
+        if(sameSound(slots_[previous].parts[i],now.parts[i])) v.slot=current_;
+        else release(i);
+    }
+    // Same step position in the new timing (exact when the tempo is unchanged).
+    double position=now.stepFrames==old.stepFrames?local:local/old.stepFrames*now.stepFrames;
+    if(position>=now.cycleFrames) position=loop_?std::fmod(position,now.cycleFrames):now.cycleFrames;
+    origin_=double(frame_)-position;cycle_=0;
+    // Events up to the previous frame have been played.
+    event_=0;while(event_<now.events.size() && now.events[event_].frame<=position-1.) ++event_;
+}
 void PatternRenderer::release(std::size_t part) noexcept {
     // A voice cut while still sounding fades out on the part's tail voice
     // instead of stopping on a non-zero sample.
@@ -114,18 +160,20 @@ void PatternRenderer::release(std::size_t part) noexcept {
     v.active=false;
 }
 void PatternRenderer::trigger(const PatternPlayback::Event& e) noexcept {
-    auto& v=voices_[std::size_t(e.part)];const auto& p=data_.parts[std::size_t(e.part)];
+    const auto& d=current();
+    auto& v=voices_[std::size_t(e.part)];const auto& p=d.parts[std::size_t(e.part)];
     if(!p.audio) return;
     // Shared amplifiers for Drum 6A/B and 7A/B.
     if(e.part==5 || e.part==6) release(std::size_t(e.part==5?6:5));
     if(e.part==7 || e.part==8) release(std::size_t(e.part==7?8:7));
-    const bool legato=e.part>=9 && v.active && double(frame_)<=v.gate;
+    const bool legato=e.part>=9 && v.active && v.slot==current_ && double(frame_)<=v.gate;
     if(!legato) {release(std::size_t(e.part));v.position=p.reverse?p.sample.end:p.sample.start;v.age=0;v.fade=-1;}
-    v.increment=e.pitch*p.audio->rate/data_.rate*(p.reverse?-1.:1.);
-    v.gate=double(frame_)+e.gate;v.gain=e.gain;v.active=true;
+    v.increment=e.pitch*p.audio->rate/d.rate*(p.reverse?-1.:1.);
+    v.gate=double(frame_)+e.gate;v.gain=e.gain;v.slot=current_;v.active=true;
 }
-void PatternRenderer::play(Voice& v,const PatternPlayback::Part& p,double& l,double& r) noexcept {
-    if(double(frame_)>=v.gate+64.) {v.active=false;return;}
+void PatternRenderer::play(Voice& v,double& l,double& r,std::size_t part) noexcept {
+    const auto& p=slots_[std::size_t(v.slot)].parts[part];
+    if(!p.audio || double(frame_)>=v.gate+64.) {v.active=false;return;}
     const auto& s=p.sample;
     // The end marker is inclusive: fractional positions in the
     // last frame interpolate toward the loop head, not past PCM.
@@ -154,18 +202,18 @@ void PatternRenderer::render(float* left,float* right,std::size_t count) noexcep
     for(std::size_t f=0;f<count;++f) {
         double l=0,r=0;
         if(!finished()) {
-            while(event_<data_.events.size() && double(frame_)>=cycle_*data_.cycleFrames+data_.events[event_].frame) trigger(data_.events[event_++]);
+            const auto& d=current();
+            while(event_<d.events.size() && double(frame_)>=cycleStart()+d.events[event_].frame) trigger(d.events[event_++]);
             for(std::size_t i=0;i<voices_.size();++i) {
-                const auto& p=data_.parts[i];if(!p.audio) continue;
-                if(tails_[i].active) play(tails_[i],p,l,r);
-                if(voices_[i].active) play(voices_[i],p,l,r);
+                if(tails_[i].active) play(tails_[i],l,r,i);
+                if(voices_[i].active) play(voices_[i],l,r,i);
             }
             // A short final fade for finite playback, without truncating loops.
-            const double fade=loop_?1.:std::clamp((data_.cycleFrames-double(frame_))/64.,0.,1.);
+            const double fade=loop_?1.:std::clamp((d.cycleFrames-(double(frame_)-cycleStart()))/64.,0.,1.);
             l*=fade;r*=fade;
         }
         left[f]=float(std::clamp(l,-1.,1.));right[f]=float(std::clamp(r,-1.,1.));++frame_;
-        if(loop_ && double(frame_)>=(cycle_+1)*data_.cycleFrames) {++cycle_;event_=0;}
+        if(loop_ && double(frame_)>=cycleStart()+current().cycleFrames) {++cycle_;event_=0;}
     }
 }
 }

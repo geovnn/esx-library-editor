@@ -35,6 +35,20 @@ int main() {
         check(player.play(preview(),true,error),error.c_str());
         check(player.play(preview(),false,error),error.c_str());
         player.stop();
-        std::cout<<"Native audio device: start, clock, 3 loops/stops, completion, restart and replacement passed\n";return 0;
+        // Live updates: swapped in by the callback, retired data freed here;
+        // the clock keeps running, also through a burst of updates.
+        check(!player.update(preview(),error),"Update without playback must be refused");
+        check(player.play(preview(),true,error) && player.current(),error.c_str());
+        for(int i=0;i<30 && player.currentStep()<1;++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        const int before=player.currentStep();
+        for(int i=0;i<200;++i) {check(player.update(preview(),error),error.c_str());if(i%20==0) std::this_thread::sleep_for(std::chrono::milliseconds(5));}
+        check(player.isPlaying() && player.currentStep()>=0,"Playback must survive a burst of updates");
+        bool moved=false;
+        for(int i=0;i<60 && !moved;++i) {std::this_thread::sleep_for(std::chrono::milliseconds(10));moved=player.currentStep()!=before;}
+        check(moved,"The clock must keep advancing after updates");
+        auto bad=preview();bad.events[0].part=12;
+        check(!player.update(std::move(bad),error) && player.isPlaying(),"Invalid data must be refused without stopping playback");
+        player.stop();check(!player.current(),"Stop must release the posted data");
+        std::cout<<"Native audio device: start, clock, 3 loops/stops, completion, restart, replacement and live updates passed\n";return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

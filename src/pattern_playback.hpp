@@ -17,29 +17,48 @@ struct PatternPlayback {
     std::vector<Event> events;
     double stepFrames=0,cycleFrames=0;
     int rate=48000,bars=1,lastStep=16;
-    static PatternPlayback prepare(const Document& doc,std::size_t pattern,int rate=48000);
+    // reuse: data already playing; parts whose audio is unchanged share its
+    // PCM, so the renderer can tell that their voices may keep sounding.
+    static PatternPlayback prepare(const Document& doc,std::size_t pattern,int rate=48000,const PatternPlayback* reuse=nullptr);
     int stepAt(std::uint64_t frame,bool loop) const noexcept;
 };
 // One owner (audio thread). Render output is planar float stereo in [-1,1].
 // Calling with different block sizes produces the same stream.
 class PatternRenderer {
-    // fade: frames left of a declick fade-out (-1 = none).
-    struct Voice {double position=0,increment=1,gate=0,gain=0;std::uint64_t age=0;int fade=-1;bool active=false;};
-    PatternPlayback data_;
+    // fade: frames left of a declick fade-out (-1 = none); slot: the data
+    // generation whose part the voice plays.
+    struct Voice {double position=0,increment=1,gate=0,gain=0;std::uint64_t age=0;int fade=-1,slot=0;bool active=false;};
+    // The current data and the previous one, which tails cut by replace()
+    // may still be fading on.
+    std::array<PatternPlayback,2> slots_{};
+    int current_=0;
     // One sounding voice per part, plus the fading tail of the voice it cut.
     std::array<Voice,11> voices_{},tails_{};
     int declickFrames_=96;
     std::uint64_t frame_=0,cycle_=0;
+    double origin_=0; // frame where cycle 0 of the current data starts
     std::size_t event_=0;
     bool loop_=true;
+    const PatternPlayback& current() const noexcept {return slots_[std::size_t(current_)];}
+    double cycleStart() const noexcept {return origin_+double(cycle_)*current().cycleFrames;}
     void trigger(const PatternPlayback::Event& e) noexcept;
     void release(std::size_t part) noexcept;
-    void play(Voice& v,const PatternPlayback::Part& p,double& l,double& r) noexcept;
+    void play(Voice& v,double& l,double& r,std::size_t part) noexcept;
 public:
+    // Throws when the data can't be rendered safely.
+    static void validate(const PatternPlayback& data);
     explicit PatternRenderer(PatternPlayback data,bool loop=true);
+    // Real-time safe (no allocation or release): next must have passed
+    // validate() and use the same rate. Playback goes on from the same
+    // step; voices whose part still plays the same sound keep going, the
+    // others fade out. next receives the retired data, to be freed by the
+    // caller outside the audio thread.
+    void replace(PatternPlayback& next) noexcept;
     void render(float* left,float* right,std::size_t frames) noexcept;
     bool finished() const noexcept;
+    // Step under the playhead (bar*16+step), -1 once finite playback ends.
+    int step() const noexcept;
     std::uint64_t frame() const noexcept {return frame_;}
-    const PatternPlayback& data() const noexcept {return data_;}
+    const PatternPlayback& data() const noexcept {return current();}
 };
 }

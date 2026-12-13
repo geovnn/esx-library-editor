@@ -160,10 +160,73 @@ void slices() {
     p=esx::PatternPlayback::prepare(d,0);
     check(!p.parts[0].audio || p.parts[0].sample.start==0,"A replaced sample must not play a stale slice region");
 }
+// Renders frames, calling replace(next) once when the stream reaches `at`.
+std::vector<float> renderSwap(esx::PatternPlayback first,esx::PatternPlayback next,bool loop,std::size_t at,std::size_t frames,esx::PatternPlayback* retired=nullptr) {
+    esx::PatternRenderer r(std::move(first),loop);std::vector<float> l(frames),h(frames),out(frames*2);
+    r.render(l.data(),h.data(),at);r.replace(next);r.render(l.data()+at,h.data()+at,frames-at);
+    for(std::size_t i=0;i<frames;++i) {out[i*2]=l[i];out[i*2+1]=h[i];}
+    if(retired) *retired=std::move(next);
+    return out;
+}
+double largestJump(const std::vector<float>& mix,std::size_t from,std::size_t to) {
+    double jump=0;for(std::size_t f=from+1;f<to;++f) jump=std::max(jump,double(std::abs(mix[f*2]-mix[(f-1)*2])));return jump;
+}
+void liveUpdates() {
+    // Same data swapped in anywhere (also exactly on an event or a loop
+    // boundary): the stream must not change at all.
+    auto p=simple();p.parts[0].sample.loop=0;p.events={{0,0,1,INFINITY,1},{100,0,1,INFINITY,1},{250.5,0,1,INFINITY,1}};
+    const auto plain=render(p,true,1300,1300);
+    for(std::size_t at:{1u,50u,100u,101u,250u,251u,399u,400u,401u,777u}) {
+        esx::PatternPlayback retired;
+        check(renderSwap(p,p,true,at,1300,&retired)==plain,"Swapping in identical data must not alter the stream (no lost or repeated hits)");
+        check(retired.events.empty(),"The first replace() hands back the empty spare generation");
+    }
+    esx::PatternRenderer r(p,true);std::vector<float> l(300),h(300);r.render(l.data(),h.data(),260);
+    auto copy=p;r.replace(copy);check(r.step()==2,"The step position must survive replace()");
+    auto second=simple();r.replace(second);
+    check(second.events.size()==3 && r.data().events.size()==1,"The second replace() hands back the data it retires, for freeing outside the audio thread");
+    // Slower tempo: the same step, mapped to the new timing.
+    auto slow=p;slow.stepFrames=200;slow.cycleFrames=800;for(auto& e:slow.events) e.frame*=2;
+    esx::PatternRenderer t(p,true);t.render(l.data(),h.data(),150);t.replace(slow);
+    check(t.step()==1,"Tempo change must keep the step under the playhead");
+    t.render(l.data(),h.data(),99);check(t.step()==1,"Half-way through step 2 at the old tempo is half-way at the new one");
+    t.render(l.data(),h.data(),2);check(t.step()==2,"The next step must arrive at the new tempo");
+    // A hit added on a step already passed waits for the next cycle; one
+    // added ahead plays in this cycle.
+    auto base=simple();base.events={{0,0,1,INFINITY,1}};
+    auto behind=base;behind.events.push_back({100,0,1,INFINITY,1});
+    auto mix=renderSwap(base,behind,true,150,600);
+    check(mix[2*120]==0 && mix[2*350]==0 && mix[2*500]>0 && mix[2*520]>0,"A step added behind the playhead must play from the next cycle");
+    auto ahead=base;ahead.events.push_back({300,0,1,INFINITY,1});
+    mix=renderSwap(base,ahead,true,150,400);
+    check(mix[2*299]==0 && mix[2*320]>0,"A step added ahead of the playhead must play in the current cycle");
+    // Unchanged sound keeps sounding across the swap; a changed one fades.
+    auto held=simple();held.parts[0].sample.loop=0;held.events={{0,0,1,INFINITY,1}};
+    auto louder=held;louder.parts[0].gain=0.5;
+    mix=renderSwap(held,louder,true,50,120);
+    check(mix[2*49]>0.2 && mix[2*60]>0.1 && mix[2*60]<0.15,"A part with the same sound must keep its voice and take the new level");
+    auto other=held;other.parts[0].audio=std::make_shared<esx::WavAudio>(esx::WavAudio{48000,1,std::vector<std::int16_t>(100,-16000)});
+    mix=renderSwap(held,other,true,50,300);
+    check(largestJump(mix,40,300)<0.02 && mix[2*49]>0.2 && mix[2*200]==0,"A part whose sound changed must fade out its old voice, not jump");
+    // Finite playback: a shorter pattern that already ended stops.
+    auto shorter=simple();shorter.cycleFrames=100;shorter.lastStep=1;shorter.events={{0,0,1,INFINITY,1}};
+    esx::PatternRenderer f(simple(),false);f.render(l.data(),h.data(),250);f.replace(shorter);
+    check(f.finished() && f.step()==-1,"Finite playback past the end of the new pattern must finish");
+    // prepare() with the playing data shares unchanged audio, so voices can carry on.
+    auto d=document();const auto first=esx::PatternPlayback::prepare(d,0);
+    auto again=esx::PatternPlayback::prepare(d,0,48000,&first);
+    check(again.parts[0].audio==first.parts[0].audio,"Unchanged audio must be shared with the playing data");
+    check(esx::PatternPlayback::prepare(d,0).parts[0].audio!=first.parts[0].audio,"Without reuse each preparation decodes its own audio");
+    d.replaceWav(0,{48000,1,std::vector<std::int16_t>(4800,-3000)});
+    again=esx::PatternPlayback::prepare(d,0,48000,&first);
+    check(again.parts[0].audio!=first.parts[0].audio && again.parts[0].audio->pcm.size()==4800,"Replaced audio must not be taken from the playing data");
+    bool refused=false;auto bad=simple();bad.events[0].part=12;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {refused=true;}
+    check(refused,"validate() must refuse data before it reaches replace()");
+}
 }
 int main(int argc,char** argv) {
     try {
-        preparation();mixing();slices();
+        preparation();mixing();slices();liveUpdates();
         bool invalid=false;try {auto bad=simple();bad.events[0].part=11;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {

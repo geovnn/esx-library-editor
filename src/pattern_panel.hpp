@@ -71,7 +71,7 @@ class PatternPanel final : public wxPanel {
     wxPanel* partsBox_{};
     int playingPart_=-1;
     bool transparentRows_=false,sashPlaced_=false;
-    wxTimer timer_;
+    wxTimer timer_,patternTimer_; // part audition, pattern playhead
     wxButton* patternPlay_{};
     wxCheckBox* patternLoop_{};
     wxStaticText* patternPosition_{};
@@ -79,6 +79,7 @@ class PatternPanel final : public wxPanel {
     std::function<void(int,bool)> startPattern_;
     std::function<void()> stopPattern_;
     std::function<int()> patternStep_;
+    std::function<void(int)> updatePattern_;
 
     std::vector<int> visible_;
     std::optional<esx::PatternData> patternClipboard_;
@@ -664,7 +665,7 @@ class PatternPanel final : public wxPanel {
         return out;
     }
     void finishMutation(const std::string& message) {
-        halt();
+        stopPartPreview();
         filter();
         if(changed_) changed_();
         notifyActivity(message);
@@ -694,8 +695,14 @@ class PatternPanel final : public wxPanel {
     static wxString playGlyph() {return glyph("\xE2\x96\xB6\xEF\xB8\x8E");}   // U+25B6 + text presentation
     static wxString stopGlyph() {return glyph("\xE2\x96\xA0");}               // U+25A0
     static wxString showGlyph() {return glyph("\xE2\x86\x97\xEF\xB8\x8E");}   // U+2197 + text presentation
+    // Stops everything: pattern playback and part audition.
     void halt() {
         resetPatternPlayback();if(stopPattern_) stopPattern_();
+        stopPartPreview();
+    }
+    // Edits keep the pattern playing (see syncPatternPlayback); only a part
+    // audition stops.
+    void stopPartPreview() {
         timer_.Stop();if(stopPreview_) stopPreview_();playingPart_=-1;
         for(auto& r:rows_) if(r.listen) {r.listen->SetLabel(playGlyph());r.listen->SetToolTip(wxString::FromUTF8("Ascolta il campione con i suoi marker, loop e Play level; senza parametri della parte o effetti del pattern."));}
     }
@@ -717,7 +724,7 @@ class PatternPanel final : public wxPanel {
     }
     void refreshRows() {for(auto& r:rows_) if(r.panel) r.panel->Refresh();}
     void updatePart() {
-        halt();updating_=true;
+        stopPartPreview();updating_=true;
         const bool valid=doc_ && selected_.has_value();
         for(int part=0;part<14;++part) {
             auto& r=rows_[part];wxArrayString labels;std::vector<int> choices;int selection=wxNOT_FOUND;
@@ -755,7 +762,7 @@ class PatternPanel final : public wxPanel {
         auto& r=rows_[part];selectPart(part);
         if(updating_ || !doc_ || !selected_) return;const int index=r.sample->GetSelection();if(index<0 || index>=int(r.choices.size())) return;
         const int number=r.choices[index],target=*selected_;if(number==doc_->patterns()[target].assignments[part] || !commit()) return;
-        try {halt();if(doc_->setPatternSample(target,part,number)) {updateInspector();if(changed_) changed_();}}
+        try {stopPartPreview();if(doc_->setPatternSample(target,part,number)) {updateInspector();if(changed_) changed_();}}
         catch(const std::exception& e){report(e.what());updateInspector();}
     }
     void listenPart(int part) {
@@ -769,7 +776,7 @@ class PatternPanel final : public wxPanel {
     }
     void showPart(int part) {
         selectPart(part);if(!selected_ || !doc_) return;const int n=doc_->patterns()[*selected_].assignments[part];
-        if(commit() && findSample(n) && showSample_) {halt();showSample_(n);}
+        if(commit() && findSample(n) && showSample_) {stopPartPreview();showSample_(n);}
     }
     void rowKey(int part,wxKeyEvent& e) {
         switch(e.GetKeyCode()) {
@@ -779,13 +786,14 @@ class PatternPanel final : public wxPanel {
         }
     }
     void updateInspector() {
-        halt();updating_=true;nameDirty_=tempoDirty_=false;
+        stopPartPreview();updating_=true;nameDirty_=tempoDirty_=false;
         const bool valid=doc_ && selected_.has_value();name_->Enable(valid);tempo_->Enable(valid);
-        patternPlay_->Enable(valid && bool(startPattern_));patternLoop_->Enable(valid);
+        patternPlay_->Enable(valid && bool(startPattern_));patternLoop_->Enable(valid && !patternPlaying_);
         if(valid) {
             const auto& p=doc_->patterns()[*selected_];slot_->SetLabel(text(p.slot()));name_->ChangeValue(text(p.name));tempo_->ChangeValue(bpm(p.tempo));
         } else {slot_->SetLabel("");name_->ChangeValue("Nessun pattern selezionato");tempo_->ChangeValue("");}
         updateParameters();updateStatus();steps_->setPattern(doc_,valid?selected_:std::optional<int>{});updating_=false;updatePart();updateEffects();updatePartParameters();updateMotion();GetSizer()->Layout();
+        syncPatternPlayback();
     }
     void filter() {
         updating_=true;list_->DeleteAllItems();visible_.clear();
@@ -888,7 +896,7 @@ class PatternPanel final : public wxPanel {
         steps_->setRowHeight(height);
     }
 public:
-    explicit PatternPanel(wxWindow* parent):wxPanel(parent),timer_(this) {
+    explicit PatternPanel(wxWindow* parent):wxPanel(parent),timer_(this),patternTimer_(this) {
         auto* main=new wxBoxSizer(wxHORIZONTAL);auto* browser=new wxPanel(this);auto* left=new wxBoxSizer(wxVERTICAL);auto* filters=new wxBoxSizer(wxHORIZONTAL);
         search_=new wxSearchCtrl(browser,wxID_ANY);search_->SetName("Ricerca pattern");search_->SetDescriptiveText("Cerca nome o slot pattern");search_->ShowCancelButton(true);
         wxArrayString banks;for(const char* b:{"Tutti i banchi","Banco A","Banco B","Banco C","Banco D"}) banks.Add(b);
@@ -899,7 +907,7 @@ public:
         patternLoop_=new wxCheckBox(browser,wxID_ANY,"Loop");patternLoop_->SetValue(true);patternLoop_->SetName("Loop del pattern");
         patternPosition_=label(browser,wxString::FromUTF8("—"));patternPosition_->SetName("Posizione del playback");patternPosition_->SetMinSize(FromDIP(wxSize(140,-1)));
         auto* previewNote=label(browser,"Anteprima Drum/Keyboard",10,false,true);
-        const auto limits=wxString::FromUTF8("Riproduce una copia delle impostazioni all'avvio. Modificare o cambiare pattern interrompe l'ascolto.\nSenza le parti Stretch, Slice e Audio In, filtri, inviluppi EG, FX, motion, roll e glide.\nLe uscite 3/4 sono incluse nel mix stereo. Pitch, livello, pan e accent sono un'approssimazione software.");
+        const auto limits=wxString::FromUTF8("Le modifiche, Annulla e il cambio di pattern si sentono subito, senza fermare l'ascolto.\nSenza le parti Stretch, Slice e Audio In, filtri, inviluppi EG, FX, motion, roll e glide.\nLe uscite 3/4 sono incluse nel mix stereo. Pitch, livello, pan e accent sono un'approssimazione software.");
         previewNote->SetToolTip(limits);patternPlay_->SetToolTip(limits);
         transport->Add(patternPlay_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,8);transport->Add(patternLoop_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
         transport->Add(patternPosition_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);transport->Add(previewNote,0,wxALIGN_CENTER_VERTICAL);
@@ -1018,7 +1026,8 @@ public:
                 const int step=patternStep_?patternStep_():-1;
                 if(step<0) {halt();return;}
                 showPatternPosition(step);
-            } else if(!playing_ || !playing_()) halt();
+            }
+            if(playingPart_>=0 && (!playing_ || !playing_())) stopPartPreview();
         });
         updateInspector();
     }
@@ -1026,12 +1035,13 @@ public:
         changed_=std::move(changed);audition_=std::move(audition);stopPreview_=std::move(stop);playing_=std::move(playing);showSample_=std::move(show);
         error_=std::move(error);activity_=std::move(activity);
     }
-    void playbackCallbacks(std::function<void(int,bool)> start,std::function<void()> stop,std::function<int()> position) {
-        startPattern_=std::move(start);stopPattern_=std::move(stop);patternStep_=std::move(position);
+    // update re-prepares the playing pattern (index) and swaps it in; it throws on failure.
+    void playbackCallbacks(std::function<void(int,bool)> start,std::function<void()> stop,std::function<int()> position,std::function<void(int)> update={}) {
+        startPattern_=std::move(start);stopPattern_=std::move(stop);patternStep_=std::move(position);updatePattern_=std::move(update);
         patternPlay_->Enable(doc_ && selected_ && bool(startPattern_));
     }
     void resetPatternPlayback() {
-        patternPlaying_=false;timer_.Stop();
+        patternPlaying_=false;patternTimer_.Stop();
         if(patternPlay_) patternPlay_->SetLabel("Play pattern");
         if(patternLoop_) patternLoop_->Enable(doc_ && selected_.has_value());
         if(patternPosition_) patternPosition_->SetLabel(wxString::FromUTF8("—"));
@@ -1042,6 +1052,17 @@ public:
         steps_->setPlaybackStep(step);
         patternPosition_->SetLabel(wxString::Format(wxS("Battuta %d · step %d"),step/16+1,step%16+1));
     }
+    // Every edit, undo and selection change passes through updateInspector;
+    // the app also calls this after edits made in other tabs:
+    // the playing pattern is prepared again and swapped in from the same
+    // step, so changes are heard without stopping. Another pattern selected
+    // while playing takes over at the same step.
+    void syncPatternPlayback() {
+        if(!patternPlaying_) return;
+        if(!doc_ || !selected_ || !updatePattern_) {halt();return;}
+        try {updatePattern_(*selected_);}
+        catch(const std::exception& e) {halt();report(e.what());}
+    }
     bool patternPlaying() const {return patternPlaying_;}
     void togglePatternPlayback() {
         if(patternPlaying_) {halt();return;}
@@ -1050,11 +1071,11 @@ public:
         try {
             startPattern_(*selected_,patternLoop_->GetValue());
             patternPlaying_=true;patternPlay_->SetLabel("Stop pattern");patternLoop_->Disable();
-            showPatternPosition(0);timer_.Start(30);
+            showPatternPosition(0);patternTimer_.Start(30);
         } catch(const std::exception& e) {halt();report(e.what());}
     }
     void refresh(esx::Document* doc) {
-        if(doc_!=doc) {doc_=doc;selected_.reset();part_=0;nameDirty_=tempoDirty_=false;updating_=true;search_->ChangeValue("");bank_->SetSelection(0);updating_=false;}
+        if(doc_!=doc) {halt();doc_=doc;selected_.reset();part_=0;nameDirty_=tempoDirty_=false;updating_=true;search_->ChangeValue("");bank_->SetSelection(0);updating_=false;}
         filter();
     }
     std::optional<int> selectedPattern() const {return selected_;}

@@ -18,6 +18,13 @@ PatternAudioPlayer::~PatternAudioPlayer() {stop();}
 void PatternAudioPlayer::stop() {impl_->player.stop();if(!impl_->path.empty()) {wxRemoveFile(impl_->path);impl_->path.clear();}}
 bool PatternAudioPlayer::isPlaying() const {return impl_->player.isPlaying() && (impl_->loop || impl_->player.elapsedSeconds()*impl_->data.rate<impl_->data.cycleFrames);}
 int PatternAudioPlayer::currentStep() const {return isPlaying()?impl_->data.stepAt(std::uint64_t(impl_->player.elapsedSeconds()*impl_->data.rate),impl_->loop):-1;}
+const esx::PatternPlayback* PatternAudioPlayer::current() const {return impl_->player.isPlaying()?&impl_->data:nullptr;}
+// The prerendered fallback can't swap data in a running stream: it renders
+// the new cycle and starts again from the top.
+bool PatternAudioPlayer::update(esx::PatternPlayback data,std::string& error) {
+    if(!isPlaying()) {error="Nessun pattern in ascolto.";return false;}
+    return play(std::move(data),impl_->loop,error);
+}
 bool PatternAudioPlayer::play(esx::PatternPlayback data,bool loop,std::string& error) {
     stop();
     try {

@@ -641,8 +641,12 @@ public:
     }
     void setPlaybackStep(int step) {
         if(step==playbackStep_) return;
+        // Follow the playhead only while it is on the page shown: after the
+        // user turns to another page the grid stays there until the
+        // playhead reaches it.
+        const bool following=playbackStep_<0 || playbackStep_/16==page_;
         playbackStep_=step;
-        if(step>=0 && step<128 && step/16!=page_) setPage(step/16);
+        if(following && step>=0 && step<128 && step/16!=page_) setPage(step/16);
         Refresh();
     }
     int playbackStep() const {return playbackStep_;}

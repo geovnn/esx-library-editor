@@ -52,7 +52,8 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 
 ### Playback dei pattern (prima versione)
 
-- Play/Stop/Loop sopra l’elenco, clock audio e cursore con cambio pagina; snapshot, modifiche e navigazione interrompono l’ascolto.
+- Play/Stop/Loop sopra l’elenco, clock audio e cursore che segue la pagina finché è quella in riproduzione.
+- Ascolto continuo: ogni `updateInspector` del pannello rifà `PatternPlayback::prepare` (con riuso del PCM invariato) e `PatternAudioPlayer::update` lo passa al thread audio con una casella atomica; `PatternRenderer::replace` lo scambia senza allocare, dallo stesso step. Lo stop resta per Stop, fine del giro, cambio di libreria, ascolto di campioni/parti. Il fallback wx riparte dall'inizio a ogni modifica.
 - `pattern_playback.*`: renderer C++ indipendente dalla UI, Drum/Keyboard, timing frazionario, swing, note/gate/legato, marker/loop, reverse/start point, stereo, choke, Play level, mixer livello/pan/accent approssimati.
 - `PatternAudioPlayer` in `audio.hpp`, streaming macOS in `pattern_audio_macos.mm` (AVAudioSourceNode); fallback wx prerenderizzato, solo controllo sintattico.
 - Slice singole di Drum/Keyboard dalla tabella delle slice (`Document::sampleSlices`); dissolvenza di 2 ms della voce interrotta da ripartenza o choke.
@@ -96,7 +97,7 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 
 ## Verifiche
 
-Passati **4649 controlli in 10 suite CTest**, inclusi 3989 Pattern/Song/Globali e 56 playback; **247 controlli nativi UI** (149 Pattern, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
+Passati **4683 controlli in 10 suite CTest**, inclusi 3989 Pattern/Song/Globali e 90 playback; **256 controlli nativi UI** (158 Pattern, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
 
 La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 
