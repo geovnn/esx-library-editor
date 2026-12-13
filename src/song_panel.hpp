@@ -1,5 +1,6 @@
 #pragma once
 #include "esx.hpp"
+#include "song_playback.hpp"
 #include <wx/wx.h>
 #include <wx/dataview.h>
 #include <algorithm>
@@ -21,6 +22,14 @@ class SongPanel final : public wxPanel {
     wxCheckBox *tempoLock_{},*muteHold_{};
     wxChoice *next_{},*pattern_{},*offset_{};
     wxButton *insert_{},*remove_{},*up_{},*down_{};
+    wxButton* play_{};
+    wxCheckBox* loop_{};
+    wxStaticText* playhead_{};
+    wxTimer playbackTimer_{this};
+    bool playback_=false;
+    std::function<void(int,bool)> startSong_;
+    std::function<void()> stopSong_;
+    std::function<esx::SongPlayhead()> songCursor_;
     std::vector<int> nextValues_;
     std::vector<wxString> patternLabels_;
     std::function<void()> changed_;
@@ -59,6 +68,7 @@ class SongPanel final : public wxPanel {
     // Runs one document edit; refreshes and notifies when something changed.
     template<class Edit> bool apply(Edit edit,const wxString& message) {
         if(!doc_ || !commit()) return false;
+        halt();
         try {
             if(!edit()) {update();return false;}
             update();if(changed_) changed_();
@@ -93,6 +103,7 @@ class SongPanel final : public wxPanel {
     void update() {
         updating_=true;
         const bool valid=doc_!=nullptr;
+        play_->Enable(valid && bool(startSong_));loop_->Enable(valid && !playback_);
         for(wxWindow* w:{static_cast<wxWindow*>(name_),static_cast<wxWindow*>(tempo_),static_cast<wxWindow*>(tempoLock_),static_cast<wxWindow*>(muteHold_),static_cast<wxWindow*>(next_),
                          static_cast<wxWindow*>(pattern_),static_cast<wxWindow*>(offset_),static_cast<wxWindow*>(positions_)}) w->Enable(valid);
         if(!valid) {
@@ -140,7 +151,7 @@ class SongPanel final : public wxPanel {
         const int row=positions_->GetSelectedRow();
         if(row<0) return;
         if(!commit()) return;
-        position_=row;update();
+        halt();position_=row;update();
     }
     void changePosition() {
         if(updating_ || !doc_ || pattern_->GetSelection()<0 || offset_->GetSelection()<0) return;
@@ -167,11 +178,19 @@ public:
     explicit SongPanel(wxWindow* parent):wxPanel(parent,wxID_ANY) {
         SetName("Song");
         auto* main=new wxBoxSizer(wxHORIZONTAL);
-        list_=new wxDataViewListCtrl(this,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_SINGLE|wxDV_ROW_LINES|wxBORDER_THEME);list_->SetName("Elenco song");
+        auto* browser=new wxPanel(this);auto* left=new wxBoxSizer(wxVERTICAL);auto* transport=new wxBoxSizer(wxHORIZONTAL);
+        play_=new wxButton(browser,wxID_ANY,"Play Song");play_->SetName("Play Song");
+        play_->SetToolTip(wxString::FromUTF8("Riproduce la Song selezionata dalla prima posizione, con gli eventi registrati e le Song successive. Le modifiche interrompono l'ascolto."));
+        loop_=new wxCheckBox(browser,wxID_ANY,"Loop");loop_->SetName("Loop Song");
+        loop_->SetToolTip(wxString::FromUTF8("Ripete la catena quando l'ultima Song ha Song successiva Off. I collegamenti ciclici fra Song si ripetono anche con Loop disattivato."));
+        transport->Add(play_,0,wxRIGHT,8);transport->Add(loop_,0,wxALIGN_CENTER_VERTICAL);left->Add(transport,0,wxEXPAND|wxBOTTOM,5);
+        playhead_=label(browser,wxString::FromUTF8("—"),false,true);playhead_->SetName("Posizione di ascolto Song");
+        left->Add(playhead_,0,wxEXPAND|wxBOTTOM,8);
+        list_=new wxDataViewListCtrl(browser,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_SINGLE|wxDV_ROW_LINES|wxBORDER_THEME);list_->SetName("Elenco song");
         for(const auto& [title,width]:std::vector<std::pair<const char*,int>>{{"Slot",48},{"Nome",100},{"BPM",64},{"Pos.",44},{"Eventi",56}})
             list_->AppendTextColumn(wxString::FromUTF8(title),wxDATAVIEW_CELL_INERT,FromDIP(width));
         list_->SetMinSize(wxSize(FromDIP(200),FromDIP(120)));
-        main->Add(list_,1,wxEXPAND|wxRIGHT,14);
+        left->Add(list_,1,wxEXPAND);browser->SetSizer(left);main->Add(browser,1,wxEXPAND|wxRIGHT,14);
         auto* inspector=new wxPanel(this);inspector->SetMinSize(wxSize(FromDIP(380),-1));
         auto* right=new wxBoxSizer(wxVERTICAL);
         auto* title=new wxBoxSizer(wxHORIZONTAL);
@@ -227,7 +246,7 @@ public:
             const int row=list_->GetSelectedRow();
             if(row<0 || row==selected_) return;
             if(!commit()) {update();return;}
-            selected_=row;position_=0;update();
+            halt();selected_=row;position_=0;update();
         });
         list_->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED,[this](wxDataViewEvent&){name_->SetFocus();name_->SelectAll();});
         positions_->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED,[this](wxDataViewEvent&){choosePosition();});
@@ -237,8 +256,8 @@ public:
             else if(e.AltDown() && e.GetKeyCode()==WXK_DOWN && down_->IsEnabled()) movePosition(1);
             else e.Skip();
         });
-        name_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_) nameDirty_=true;});
-        tempo_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_) tempoDirty_=true;});
+        name_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_) {halt();nameDirty_=true;}});
+        tempo_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_) {halt();tempoDirty_=true;}});
         for(auto* field:{name_,tempo_}) {
             field->Bind(wxEVT_TEXT_ENTER,[this](wxCommandEvent&){commit();});
             field->Bind(wxEVT_KILL_FOCUS,[this](wxFocusEvent& e){commit();e.Skip();});
@@ -257,25 +276,48 @@ public:
         remove_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){removePosition();});
         up_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){movePosition(-1);});
         down_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){movePosition(1);});
+        play_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){togglePlayback();});
+        Bind(wxEVT_TIMER,[this](wxTimerEvent&){pollPlayback();},playbackTimer_.GetId());
         update();
     }
     void callbacks(std::function<void()> changed,std::function<void(const std::string&)> error={},std::function<void(const std::string&)> activity={},std::function<bool(const wxString&)> confirm={}) {
         changed_=std::move(changed);error_=std::move(error);activity_=std::move(activity);confirm_=std::move(confirm);
     }
+    void playbackCallbacks(std::function<void(int,bool)> start,std::function<void()> stop,std::function<esx::SongPlayhead()> cursor) {
+        startSong_=std::move(start);stopSong_=std::move(stop);songCursor_=std::move(cursor);play_->Enable(doc_ && bool(startSong_));
+    }
+    void resetSongPlayback() {
+        playback_=false;playbackTimer_.Stop();play_->SetLabel("Play Song");loop_->Enable(doc_!=nullptr);playhead_->SetLabel(wxString::FromUTF8("—"));
+    }
+    void halt() {if(playback_ && stopSong_) stopSong_();resetSongPlayback();}
+    void togglePlayback() {
+        if(playback_) {halt();return;}
+        if(!doc_ || !startSong_ || !commit()) return;
+        try {
+            startSong_(selected_,loop_->GetValue());playback_=true;loop_->Disable();play_->SetLabel("Stop Song");playbackTimer_.Start(30);pollPlayback();
+        } catch(const std::exception& e) {halt();report(e.what());}
+    }
+    void pollPlayback() {
+        if(!playback_) return;
+        const auto head=songCursor_?songCursor_():esx::SongPlayhead{};
+        if(!doc_ || head.song<0 || head.song>=int(doc_->songs().size()) || head.position<0 || head.position>=doc_->songs()[head.song].length || head.step<0) {halt();return;}
+        if(head.song!=selected_ || head.position!=position_) {selected_=head.song;position_=head.position;nameDirty_=tempoDirty_=false;update();}
+        playhead_->SetLabel(wxString::Format(wxS("Song %02d · pos. %d · batt. %d · step %d"),head.song+1,head.position+1,head.step/16+1,head.step%16+1));
+    }
     // Shows the document (nullptr clears the panel), keeping the selected song.
     void refresh(esx::Document* doc) {
-        if(doc_!=doc) {doc_=doc;selected_=0;position_=0;nameDirty_=tempoDirty_=false;patternLabels_.clear();nextValues_.clear();}
+        if(doc_!=doc) {halt();doc_=doc;selected_=0;position_=0;nameDirty_=tempoDirty_=false;patternLabels_.clear();nextValues_.clear();}
         update();
     }
-    void selectSong(int song) {if(doc_ && song>=0 && song<esx::songCount && commit()) {selected_=song;position_=0;update();}}
-    void selectPosition(int position) {if(doc_ && commit()) {position_=position;update();}}
+    void selectSong(int song) {if(doc_ && song>=0 && song<esx::songCount && commit()) {halt();selected_=song;position_=0;update();}}
+    void selectPosition(int position) {if(doc_ && commit()) {halt();position_=position;update();}}
     int selectedSong() const {return selected_;}
     int selectedPosition() const {return position_;}
     bool listFocused() const {return list_->HasFocus() || positions_->HasFocus();}
     // Writes a pending name or tempo; false when the input is invalid.
     bool commit() {
         if(committing_ || updating_ || !doc_ || (!nameDirty_ && !tempoDirty_)) return true;
-        committing_=true;
+        halt();committing_=true;
         const auto previous=doc_->songs()[std::size_t(selected_)];
         try {
             int tenths=0;

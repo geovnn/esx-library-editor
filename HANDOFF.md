@@ -65,7 +65,7 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 - Effetti: `pattern_effects.*` (`PatternEffect`, buffer allocati alla costruzione del renderer, nessuna allocazione nel callback), bus FX1–FX3 e FX Chain nel renderer, `Part::fxSend` (uscita 3/4 esclusa), motion di Edit 1/2 come curve. Tutti i 16 tipi in `PatternEffect`, approssimati.
 - Valve Force: cursore «Tube» 0–10 di sessione (`PatternPanel::tubeGain`, `PatternPlayback::tubeGain` 0–1, non salvato nel file). Saturazione asimmetrica stimata `valveForceCurve` con rampa di 20 ms e anti-continua a 10 Hz in `PatternRenderer::valveForce`, solo sul bus L/R dopo gli effetti; `Part::individual` marca le parti 3/4, sommate dopo.
 - Parti Stretch (righe 11, 12): `Part::stretch` = frame del campione per frame d'uscita, da Stretch step (`Sample::stretch` + 1 sedicesimi) e tempo; stereo solo su Stretch 1. Time-stretch WSOLA stimato in `PatternRenderer::stretch`/`align`: due grani Hann da 40 ms, ricerca ±10 ms grossolana e fine, buffer `reference_` fisso, nessuna allocazione. Pitch cambia solo l'altezza.
-- Non ancora: parte Audio In, Song. Bus 3/4 incluso nel mix stereo. Dettagli e limiti in README.
+- Non ancora: parte Audio In. Le Song usano lo stesso renderer (vedi sotto). Bus 3/4 incluso nel mix stereo. Dettagli e limiti in README.
 
 ### Song
 
@@ -108,7 +108,7 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 
 ## Verifiche
 
-Passati **5320 controlli in 13 suite CTest**, inclusi 3989 Pattern/Song/Globali, 252 playback, 122 blocchi di step, 320 slice e 33 nuova libreria; **393 controlli nativi UI** (160 Pattern, 85 blocchi di step, 50 slice, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
+Passati **5390 controlli in 14 suite CTest**, inclusi 3989 Pattern/Song/Globali, 255 playback, 122 blocchi di step, 320 slice, 67 playback Song e 33 nuova libreria; **412 controlli nativi UI** (160 Pattern, 85 blocchi di step, 50 slice, 57 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
 
 La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 
@@ -149,7 +149,7 @@ I test nativi facoltativi richiedono `ESX_BUILD_GUI_TESTS=ON`, una sessione desk
 
 ## Backlog da valutare con l’utente
 
-- Completare il DSP dei pattern e implementare il playback Song, usando lo stesso renderer.
+- Validare la fedeltà di DSP e playback Song rispetto alla ESX-1; Audio In ancora escluso.
 - Simulazione dello stretch nell’ascolto.
 
 Il backlog descrive possibilità future: non è un ordine di implementarle tutte. Prosegui sull’attività concordata con l’utente, documenta i cambiamenti e distingui sempre verifiche eseguite e verifiche ancora pendenti.
@@ -161,3 +161,7 @@ Integrato in `main` insieme allo stretch di `06be303`. Sviluppato su `feature/st
 ## Editor slice integrato in main
 
 Prima versione sviluppata su `feature/slice-editor`, base `10aa420`, worktree `/Users/giovanni/orca/workspaces/open-electribe/slice-editor`, commit `afddd02`; integrata in `main`. `src/sample_slices.cpp` gestisce override di tabella/intestazione, confini, split/merge, creazione manuale, durata e rimappatura dei riferimenti Drum/Keyboard nella stessa cronologia. `src/slice_panel.hpp` integra lista, regioni di `WaveView`, ascolto singolo, dialogo riferimenti e undo/redo limitati all’apertura corrente; dopo la chiusura rimane la cronologia comune. Accesso da Modifica → Modifica slice o tasto destro su un campione mono. Build corrente di main in `/Users/giovanni/StudioProjects/open-electribe/build/`; report e build con sanitizzatori dello sviluppo restano nel worktree delle slice (`build/` e `build-sanitize/`). Dettagli e limiti del formato in README e nell’ultima sezione ROADMAP; i word opachi sono preservati sulle regioni esistenti, clonati nella metà destra nuova e azzerati per tabelle nuove, compatibilità fisica ancora da verificare. Test nuovi: `slice_tests.cpp`, `slice_panel_tests.cpp`, `check_slices.py` (quest’ultimo confronta la copia prodotta dal test nativo sulla fixture factory).
+
+## Playback Song integrato in main
+
+Prima versione sviluppata su `feature/song-playback`, base `84e7fb9`, worktree `/Users/giovanni/orca/workspaces/open-electribe/song-playback`, commit `633e85c`; integrata in `main`. `src/song_playback.*` prepara posizioni, catene anche cicliche e istantanee ai confini degli eventi; `PatternPlayback::Options` applica tempo, mute, trasposizione, note e controlli senza modificare il documento. `PatternRenderer::transition` usa dati immutabili condivisi senza allocare nel callback, conserva voci e code FX e ridimensiona i gate al cambio tempo. Streaming in `song_audio_macos.mm`, fallback prerenderizzato in `song_audio_wx.cpp` (max 10 minuti). Play/Stop/Loop e cursore in SongPanel; modifiche e altri ascolti fermano la Song. Test aggiunti: `song_playback_tests.cpp` e `song_audio_tests.cpp`; estesi i test nativi Song e quelli del playback (EQ stabile sotto Nyquist). Dettagli, prove e limiti del formato nell’ultima sezione ROADMAP e in README. Build di main in `/Users/giovanni/StudioProjects/open-electribe/build/`; report e build di sviluppo con sanitizzatori restano nel worktree dedicato.
