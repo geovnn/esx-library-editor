@@ -105,7 +105,7 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 
 ## Verifiche
 
-Passati **4845 controlli in 10 suite CTest**, inclusi 3989 Pattern/Song/Globali e 252 playback; **258 controlli nativi UI** (160 Pattern, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
+Passati **4967 controlli in 11 suite CTest**, inclusi 3989 Pattern/Song/Globali, 252 playback e 122 blocchi di step; **343 controlli nativi UI** (160 Pattern, 85 blocchi di step, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
 
 La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 
@@ -150,3 +150,7 @@ I test nativi facoltativi richiedono `ESX_BUILD_GUI_TESTS=ON`, una sessione desk
 - Simulazione dello stretch nell’ascolto.
 
 Il backlog descrive possibilità future: non è un ordine di implementarle tutte. Prosegui sull’attività concordata con l’utente, documenta i cambiamenti e distingui sempre verifiche eseguite e verifiche ancora pendenti.
+
+## Blocchi di step integrati in main
+
+Integrato in `main` insieme allo stretch di `06be303`. Sviluppato su `feature/step-blocks`, base `3a55954`, worktree `/Users/giovanni/orca/workspaces/open-electribe/step-blocks`. Nuovo motore `src/step_block.cpp` con snapshot rettangolari di stato/nota/gate, compatibilità delle righe, rispetto di Length/Last step e cronologia atomica. `StepGrid` gestisce selezione e clipboard interne persistenti; `PatternPanel` applica le modifiche; `Editor` instrada Modifica secondo il focus. Nuovi test `step_block_tests.cpp` e `step_block_panel_tests.cpp`. I comandi e i vincoli sono descritti nell’ultima sezione di README e ROADMAP. Lo sviluppo ha usato una build separata da quella del timestretch. Non include la motion sequence nei blocchi.
