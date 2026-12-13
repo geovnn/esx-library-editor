@@ -346,8 +346,17 @@ public:
     // not a slice sample (or Off, stereo, missing).
     int patternPartSliceCount(std::size_t patternIndex, int row) const;
     // Slice table of a mono slice sample, as it would be saved (copies carry
-    // their own table; imported audio has none). Empty for other samples.
+    // their own table; imported audio may have a manually created one). Empty for other samples.
     std::vector<SampleSlice> sampleSlices(const Sample& sample) const;
+    // Slice indices are zero-based; endpoints inclusive. Structural edits
+    // remap Drum/Keyboard references in the same undo action.
+    bool setSampleSliceRange(int number,int slice,std::uint32_t start,std::uint32_t end);
+    bool splitSampleSlice(int number,int slice,std::uint32_t frame);
+    bool mergeSampleSlices(int number,int left);
+    bool createSampleSlices(int number,int steps=16);
+    bool setSampleSliceSteps(int number,int steps);
+    struct SliceReference {int pattern,row,before,after;};
+    std::vector<SliceReference> previewSliceRemap(int number,int slice,bool split) const;
     // Steps the whole slice sample spans (mono header byte 39, inferred:
     // e.g. 16 for a one-bar loop); 0 when unknown or not a slice sample.
     int sampleSliceSteps(const Sample& sample) const;
@@ -400,6 +409,7 @@ public:
     bool setGlobalControlNumber(int index, int cc);
     int patternSetPattern(int slot) const;
     bool setPatternSetPattern(int slot, int pattern);
+    std::size_t undoDepth() const {return historyPosition_;}
     bool canUndo() const { return historyPosition_ != 0; }
     bool canRedo() const { return historyPosition_ != history_.size(); }
     bool undo();
@@ -455,6 +465,10 @@ private:
         bool operator==(const SampleParameters& other) const {return stretch==other.stretch && level==other.level;}
         bool operator!=(const SampleParameters& other) const {return !(*this==other);}
     };
+    struct SliceData {
+        std::array<std::uint8_t,3> flags{};
+        std::array<std::uint8_t,2048> table{};
+    };
     struct Edit {
         int number;
         std::optional<NameBytes> before, after;
@@ -465,6 +479,8 @@ private:
         bool changesRange=false;
         std::optional<SampleParameters> beforeParameters={},afterParameters={};
         bool changesParameters=false;
+        std::shared_ptr<const SliceData> beforeSlices={},afterSlices={};
+        bool changesSlices=false;
     };
     struct AssignmentEdit { std::size_t offset; std::uint16_t before, after; };
     struct PatternByteEdit {std::size_t offset;std::uint8_t before,after;};
@@ -490,6 +506,9 @@ private:
     void captureRangeChange(Edit& change, std::optional<SampleRange> after = {});
     bool commitRange(const Sample& sample, SampleRange range);
     void captureParameterChange(Edit& change, std::optional<SampleParameters> after = {});
+    void captureSliceChange(Edit& change,std::shared_ptr<const SliceData> after={});
+    SliceData sliceData(int number) const;
+    bool commitSlices(int number,SliceData data,const std::vector<SliceReference>& remap={});
     bool commitParameters(const Sample& sample, SampleParameters parameters);
     std::shared_ptr<const StoredSample> snapshotSample(int number, const std::vector<std::uint8_t>& bytes) const;
     SampleBatchPreview previewLayout(const std::map<int,std::shared_ptr<const StoredSample>>& placed, const std::set<int>& vacated, const std::map<int,int>& remap) const;
@@ -503,6 +522,7 @@ private:
     std::map<int,std::shared_ptr<const StoredSample>> copies_, savedCopies_;
     std::map<int,SampleRange> ranges_, savedRanges_;
     std::map<int,SampleParameters> parameters_, savedParameters_;
+    std::map<int,std::shared_ptr<const SliceData>> slices_,savedSlices_;
     std::map<std::size_t,std::uint16_t> assignmentOverrides_, savedAssignments_;
     std::map<std::size_t,std::uint8_t> patternOverrides_,savedPatternOverrides_;
     std::shared_ptr<const std::vector<std::uint8_t>> savedBytes_;
