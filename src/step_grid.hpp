@@ -35,6 +35,7 @@ private:
     const esx::Document* doc_=nullptr;
     std::optional<int> pattern_;
     int page_=0,focusRow_=0,focusStep_=0,hoverRow_=-1,hoverStep_=-1,hoverStatus_=-1;
+    int playbackStep_=-1;
     int dragRow_=-1;bool dragValue_=false;esx::PatternSteps dragSteps_;
     int rowHeight_=0;
     EditHandler edit_;StatusHandler status_;RowHandler rowClicked_;NotesHandler notes_;CellHandler cell_;MotionHandler motion_;
@@ -290,6 +291,11 @@ private:
             if(gates) paintGates(dc,row,y,cellPad,shade);
         }
         paintMotion(dc,shade);
+        if(playbackStep_>=0 && playbackStep_/16==page_) {
+            const int x=left+(playbackStep_%16)*cw;
+            dc.SetBrush(*wxTRANSPARENT_BRUSH);dc.SetPen(wxPen(wxColour(232,140,48),FromDIP(2)));
+            dc.DrawRectangle(x+pad,stripHeight(),cw-2*pad,rowTop(15)+rh-stripHeight());
+        }
     }
     template<class Shade> void paintMotion(wxDC& dc,const Shade& shade) {
         const auto fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT),gray=wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT);
@@ -633,6 +639,13 @@ public:
         if(changed) {page_=0;focusStep_=0;}
         hoverRow_=hoverStep_=hoverStatus_=-1;Refresh();focusChanged();
     }
+    void setPlaybackStep(int step) {
+        if(step==playbackStep_) return;
+        playbackStep_=step;
+        if(step>=0 && step<128 && step/16!=page_) setPage(step/16);
+        Refresh();
+    }
+    int playbackStep() const {return playbackStep_;}
     int page() const {return page_;}
     void setPage(int page) {
         if(page<0 || page>7 || page==page_) return;

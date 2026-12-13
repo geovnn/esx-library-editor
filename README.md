@@ -125,7 +125,7 @@ Sono inoltre disponibili **clipboard e gestione di pattern e parti** tramite il 
 - **Pattern**: copia/taglia/incolla dell’intero blocco da 4280 byte (parti, sequenze, effetti, motion sequence, titolo, BPM, lunghezza), ripristino Init, e dialoghi per **Copia pattern in…**, **Sposta pattern in…** e **Scambia pattern con…** con anteprima e aggiornamento opzionale dei riferimenti nelle Song attive.
 - **Parti**: copia/taglia/incolla tra parti della stessa famiglia (Drum, Keyboard, Stretch, Slice, anche fra pattern diversi), scambio tra parti compatibili nello stesso pattern e inizializzazione della singola parte.
 
-Resta da implementare la riproduzione del pattern.
+È disponibile una prima anteprima Drum/Keyboard del pattern (vedi «Prima anteprima audio dei pattern»); playback completo e Song restano da implementare.
 
 ### Song
 
@@ -316,3 +316,21 @@ ctest --test-dir build --output-on-failure
 ## Riferimenti
 
 Il formato è stato studiato attraverso il codice del progetto originale [Open Electribe Editor v1.2.0](https://github.com/skratchdot/open-electribe-editor/tree/v1.2.0), di skratchdot, che riporta intestazioni EPL 1.0. Questa implementazione usa un nuovo motore C++ e una nuova UI. wxWidgets è distribuito con la wxWindows Library Licence; i relativi avvisi sono allegati alla build.
+
+## Prima anteprima audio dei pattern
+
+Nella scheda Pattern, sopra l’elenco, **Play pattern / Stop pattern** avvia e ferma il pattern selezionato. **Loop**, attivo inizialmente, ripete il pattern; disattivandolo si ascolta un solo giro. Il contatore e il bordo arancione nella griglia seguono battuta e step dal clock audio, cambiando pagina automaticamente. La scelta Loop resta fissa durante l’ascolto. Cambiare pattern, scheda o libreria, modificare il documento, Annulla/Ripristina e avviare l’anteprima di un campione interrompono il playback. Il Play non modifica la libreria né la cronologia.
+
+Questa prima versione riproduce Drum e Keyboard con BPM, Beat, Length, Last step, swing delle parti abilitate, note (C4 = velocità originale), gate e legato Keyboard, marker del campione, loop mono in avanti, reverse one-shot, start point, Play level, livello, pan e accent. Drum 6A/B e 7A/B si escludono; i campioni stereo su Drum 1/3 disabilitano la parte abbinata e conservano i due canali, sulle altre parti viene usato L. Le uscite 3/4 vengono incluse nel mix stereo. I campioni mancanti e le slice singole non producono suono.
+
+È un’anteprima software: livello e pan usano curve semplici, l’accent attenua i colpi deboli fino al 50%, il pitch Drum interpola i punti della tabella del manuale Korg (p.47); non è una misura della fedeltà sonora allo strumento. Non sono ancora riprodotti parti Stretch/Slice/Audio In, slice singole, roll, glide, inviluppi EG, filtri, modulazione, motion sequence, effetti, Valve Force o Song.
+
+Il motore C++ `pattern_playback.*` prepara una copia autonoma dei dati e del PCM e produce stereo float senza accessi al documento, allocazioni o I/O nel rendering. Il tempo mantiene le frazioni di frame fra i giri. Su macOS `pattern_audio_macos.mm` alimenta un `AVAudioSourceNode` continuo. Il fallback wx renderizza un giro su file temporaneo: non garantisce continuità delle code fra i giri e non è stato collaudato su Windows/Linux.
+
+Test del motore, senza dispositivo audio: `build/esx-playback-tests`. Con fixture e destinazione WAV si possono preparare tutti i 256 pattern e renderizzare due giri di uno slot (indice 0–255):
+
+```sh
+build/esx-playback-tests file.esx 0 anteprima.wav
+```
+
+Con `ESX_BUILD_GUI_TESTS=ON`, su macOS `build/esx-pattern-audio-tests` verifica anche avvio, clock del dispositivo, loop, stop, fine, riavvio e sostituzione del playback.

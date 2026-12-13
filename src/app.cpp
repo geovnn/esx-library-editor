@@ -1,5 +1,6 @@
 #include "esx.hpp"
 #include "audio.hpp"
+#include "pattern_playback.hpp"
 #include "wave_view.hpp"
 #include "pattern_panel.hpp"
 #include "song_panel.hpp"
@@ -101,6 +102,7 @@ class Editor final : public wxFrame {
     GlobalPanel* globalPanel_{};
     PatternPanel* patternPanel_{};
     PreviewPlayer patternPreview_;
+    PatternAudioPlayer patternAudio_;
     wxSearchCtrl* search_{};
     wxChoice* filter_{};
     wxStaticText *sampleSlot_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryLabel_{},*memoryText_{};
@@ -995,6 +997,14 @@ private:
             if(!commitEdits()) return;
             search_->ChangeValue("");filter_->SetSelection(0);populate(false);selectNumbers({number});tabs_->SetSelection(0);
         },{},[this](const std::string& msg){showActivity(wxString::FromUTF8(msg));});
+        patternPanel_->playbackCallbacks([this](int index,bool loop){
+            if(!doc_) throw std::runtime_error("Apri una libreria ESX.");
+            stop();cleanup();
+            auto playback=esx::PatternPlayback::prepare(*doc_,std::size_t(index));
+            std::string error;
+            if(!patternAudio_.play(std::move(playback),loop,error)) throw std::runtime_error(error);
+            showActivity("Anteprima Drum/Keyboard del pattern "+text(doc_->patterns()[std::size_t(index)].slot())+". Le modifiche interrompono l'ascolto.");
+        },[this]{patternAudio_.stop();},[this]{return patternAudio_.currentStep();});
         tabs_->AddPage(patternPanel_,"Pattern");
     }
     void makeSongs() {
@@ -1194,7 +1204,8 @@ private:
         if(!temp_.empty()) { wxRemoveFile(temp_); temp_.clear(); }
     }
     void stop() {
-        timer_.Stop(); audio_.stop();patternPreview_.stop();
+        timer_.Stop(); audio_.stop();patternPreview_.stop();patternAudio_.stop();
+        if(patternPanel_) patternPanel_->resetPatternPlayback();
         if(wave_) {
             wave_->position(0);
             wave_->playbackHint(false);
@@ -1208,7 +1219,7 @@ private:
         if(timer_.IsRunning()) { stop(); return; }
         if(!selected_ || !doc_) return;
         try {
-            cleanup(); const auto& sample=doc_->samples()[*selected_]; auto bytes=doc_->previewWav(sample);
+            stop();cleanup(); const auto& sample=doc_->samples()[*selected_]; auto bytes=doc_->previewWav(sample);
             auto stem=wxFileName::CreateTempFileName("electribe-"); temp_=stem+".wav"; wxRemoveFile(stem);
             wxFFile f(temp_,"wb"); if(!f.IsOpened() || f.Write(bytes.data(),bytes.size())!=bytes.size()) throw std::runtime_error("Impossibile preparare l'audio per l'ascolto."); f.Close();
             std::string error;

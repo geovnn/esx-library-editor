@@ -1,0 +1,142 @@
+#include "pattern_playback.hpp"
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+namespace {
+int checks=0;
+void check(bool v,const char* why) {++checks;if(!v) throw std::runtime_error(why);}
+void be16(std::vector<std::uint8_t>& b,std::size_t p,unsigned v) {b.at(p)=v>>8;b.at(p+1)=v&255;}
+void be32(std::vector<std::uint8_t>& b,std::size_t p,unsigned v) {for(int i=3;i>=0;--i) {b.at(p+i)=v&255;v>>=8;}}
+esx::Document document() {
+    std::vector<std::uint8_t> b(esx::audioBase+16,0);
+    const std::uint8_t magic[]={'K','O','R','G',0,0,0,0x71,'E','S','X',0};
+    std::copy(magic,magic+12,b.begin());std::copy(magic,magic+8,b.begin()+0x1b0000);
+    std::fill(b.begin()+0x1b0100,b.begin()+0x1b3f00,255);
+    for(int p=0;p<256;++p) {
+        const auto base=0x200+p*4280;be16(b,base+8,120<<7);
+        for(int part=0;part<14;++part) be16(b,base+esx::patternPartOffset(part),65535);
+    }
+    be32(b,esx::audioBase,0x80007fff);be32(b,esx::audioBase+8,0x017ffffe);be32(b,esx::audioBase+12,0x00ffffff);
+    auto d=esx::Document::parse(std::move(b));d.resetPattern(0);
+    d.importWav({48000,1,std::vector<std::int16_t>(48000,16000)},"MONO",0);
+    d.importWav({24000,2,std::vector<std::int16_t>(48000,8000)},"STEREO",256);
+    d.setPatternSample(0,0,0);d.editPatternSteps(0,0,{{0,true},{1,true},{16,true}});
+    return d;
+}
+std::vector<float> render(esx::PatternPlayback data,bool loop,std::size_t frames,std::size_t block=511) {
+    esx::PatternRenderer r(std::move(data),loop);std::vector<float> result(frames*2),l(block),h(block);
+    for(std::size_t pos=0;pos<frames;pos+=block) {
+        const auto n=std::min(block,frames-pos);r.render(l.data(),h.data(),n);
+        for(std::size_t i=0;i<n;++i) {result[(pos+i)*2]=l[i];result[(pos+i)*2+1]=h[i];}
+    }
+    return result;
+}
+esx::PatternPlayback simple(int channels=1) {
+    esx::PatternPlayback p;p.rate=48000;p.stepFrames=100;p.cycleFrames=400;p.lastStep=4;
+    p.parts[0].audio=std::make_shared<esx::WavAudio>(esx::WavAudio{48000,channels,std::vector<std::int16_t>(100*channels,16000)});
+    p.parts[0].sample.frames=100;p.parts[0].sample.end=99;p.parts[0].sample.channels=channels;p.parts[0].gain=1.;
+    p.events.push_back({0,0,1,INFINITY,1});return p;
+}
+void preparation() {
+    auto d=document();const auto before=d.serialize();auto p=esx::PatternPlayback::prepare(d,0);
+    check(p.stepFrames==6000 && p.cycleFrames==96000,"120 BPM sixteenths must be 6000 frames at 48 kHz");
+    check(p.events.size()==2 && p.events[1].frame==6000,"Length must mask the second bar");
+    d.setPatternParameter(0,esx::PatternParameter::Length,2);d.setPatternParameter(0,esx::PatternParameter::LastStep,3);
+    p=esx::PatternPlayback::prepare(d,0);
+    check(p.cycleFrames==36000 && p.events.size()==3 && p.events[2].frame==18000,"LastStep must compact bars without changing stored offsets");
+    check(p.stepAt(18000,true)==16 && p.stepAt(36000,true)==0 && p.stepAt(36000,false)==-1,"Cursor must follow shortened bars and loop boundaries");
+    for(int beat=0;beat<4;++beat) {
+        d.setPatternParameter(0,esx::PatternParameter::Beat,beat);p=esx::PatternPlayback::prepare(d,0);
+        const double durations[]={6000,3000,8000,4000};check(p.stepFrames==durations[beat],"Beat divisions are incorrect");
+    }
+    d.setPatternParameter(0,esx::PatternParameter::Beat,0);d.setPatternParameter(0,esx::PatternParameter::Swing,75);
+    d.setPatternPartFlag(0,esx::PatternPartFlag::Swing,0,true);p=esx::PatternPlayback::prepare(d,0);
+    check(p.events[1].frame==9000,"75% swing must move odd steps to 1.5 step intervals");
+    d.setPatternParameter(0,esx::PatternParameter::Beat,2);p=esx::PatternPlayback::prepare(d,0);
+    check(p.events[1].frame==8000,"Triplets must not receive straight-beat swing");
+    d.setPatternPartFlag(0,esx::PatternPartFlag::Mute,0,true);
+    check(esx::PatternPlayback::prepare(d,0).events.empty(),"Muted part must not trigger");
+    d.setPatternPartFlag(0,esx::PatternPartFlag::Mute,0,false);
+    d.setPatternSample(0,0,256);d.setPatternSample(0,1,0);d.editPatternSteps(0,1,{{0,true}});
+    p=esx::PatternPlayback::prepare(d,0);
+    check(p.parts[0].stereo && !p.parts[1].audio,"Stereo Drum 1 must suppress paired Drum 2");
+    d.setPatternSample(0,4,256);d.editPatternSteps(0,4,{{0,true}});p=esx::PatternPlayback::prepare(d,0);
+    check(p.parts[4].audio && !p.parts[4].stereo,"Unpaired stereo assignments must use the left channel");
+    d.setPatternSample(0,9,0);d.editPatternSteps(0,9,{{0,true,72,3}});p=esx::PatternPlayback::prepare(d,0);
+    const auto e=std::find_if(p.events.begin(),p.events.end(),[](auto& event){return event.part==9;});
+    check(e!=p.events.end() && e->pitch==2 && e->gate==p.stepFrames,"C5 must play at twice the C4 rate with one-step gate");
+    for(const auto anchor:std::vector<std::pair<int,double>>{{64,1},{70,std::exp2(1./12.)},{103,2},{127,4},{25,0.5}}) {
+        d.setPatternPartParameter(0,0,esx::PartParameter::Pitch,anchor.first);
+        check(std::abs(esx::PatternPlayback::prepare(d,0).parts[0].pitch-anchor.second)<1e-10,"Drum pitch must match the semitone anchors in the Korg manual");
+    }
+    const auto old=p.parts[9].audio->pcm;d.replaceWav(0,{48000,1,std::vector<std::int16_t>(480,0)});
+    check(p.parts[9].audio->pcm==old,"Playback snapshot must own its audio across document edits");
+    auto untouched=esx::Document::parse(before);untouched.markSaved();const auto bytes=untouched.serialize();esx::PatternPlayback::prepare(untouched,0);
+    check(untouched.serialize()==bytes && !untouched.isModified(),"Preparing playback must leave document bytes and saved state unchanged");
+    bool rejected=false;try {esx::PatternPlayback::prepare(d,256);}catch(const std::runtime_error&) {rejected=true;}check(rejected,"Invalid pattern must be rejected");
+    rejected=false;try {esx::PatternPlayback::prepare(d,0,0);}catch(const std::runtime_error&) {rejected=true;}check(rejected,"Invalid sample rate must be rejected");
+}
+void mixing() {
+    auto p=simple();auto a=render(p,true,2500,1),b=render(p,true,2500,513);
+    check(a==b,"Rendering must be independent of callback block size");
+    check(a[0]>0 && a[200]==0 && a[800]>0,"One shot must end and retrigger exactly at the loop boundary");
+    auto finite=render(p,false,800);check(finite[798]==0 && finite[800]==0,"Finite playback must become silent at its end");
+    p.parts[0].pan=-1;auto left=render(p,false,100);check(left[80]>0 && left[81]==0,"Hard-left pan leaked into right channel");
+    p.parts[0].pan=1;auto right=render(p,false,100);check(right[80]==0 && right[81]>0,"Hard-right pan leaked into left channel");
+    p=simple(2);auto stereo=std::make_shared<esx::WavAudio>(*p.parts[0].audio);
+    for(std::size_t i=1;i<stereo->pcm.size();i+=2) stereo->pcm[i]=-8000;
+    p.parts[0].audio=stereo;p.parts[0].stereo=true;auto mix=render(p,false,100);
+    check(mix[80]>0 && mix[81]<0,"Stereo channel identity must be preserved");
+    p.parts[0].stereo=false;mix=render(p,false,100);check(mix[80]==mix[81],"Left-only assignments must duplicate left to both outputs");
+    p=simple();p.parts[0].sample.start=20;p.parts[0].sample.end=79;p.parts[0].sample.loop=40;
+    mix=render(p,true,350);check(mix[600]>0,"A mono loop must sustain past the end marker");
+    p.events[0].pitch=0.7;mix=render(p,true,350);check(mix[600]>0,"Fractional sample positions must interpolate across the inclusive loop end");
+    p.events[0].pitch=1;
+    p.parts[0].reverse=true;mix=render(p,true,350);check(mix[200]==0,"Reverse preview must finish instead of looping indefinitely");
+    p=simple();p.events[0].pitch=2;mix=render(p,false,100);check(mix[100]==0,"Double pitch must halve one-shot duration");
+    p=simple();p.parts[0].audio=std::make_shared<esx::WavAudio>(esx::WavAudio{24000,1,std::vector<std::int16_t>(100,16000)});
+    mix=render(p,false,220);check(mix[250]>0 && mix[400]==0,"Source sample rate must be converted to output clock");
+    p=simple();p.parts[0].gain=100;mix=render(p,true,1000);
+    check(std::all_of(mix.begin(),mix.end(),[](float v){return std::isfinite(v) && std::abs(v)<=1;}),"Mixer must produce bounded finite samples");
+    p=simple();p.events[0].frame=100.25;mix=render(p,false,200);
+    check(mix[200]==0 && mix[202]>0,"Fractional event offsets must round to the next sample");
+    p=simple();p.stepFrames=100.1;p.cycleFrames=400.4;
+    esx::PatternRenderer longRun(p,true);std::vector<float> l(400401),r(400401);longRun.render(l.data(),r.data(),l.size());
+    check(l[399999]==0 && l[400000]>0 && l[400400]>0,"Loop duration must preserve fractions rather than accumulating rounded cycles");
+    // Gate and legato: a second Keyboard note extends the original sample
+    // without restarting its phase when gates overlap.
+    p=simple();p.parts[9]=p.parts[0];p.parts[0].audio.reset();p.parts[9].sample.loop=0;
+    p.events={{0,9,1,160,1},{100,9,2,100,1}};mix=render(p,false,300);
+    check(mix[250]>0 && mix[528]==0,"Keyboard note-off must finish its short release after the gate");
+    p=simple();p.parts[9]=p.parts[0];p.parts[0].audio.reset();
+    auto ramp=std::make_shared<esx::WavAudio>(*p.parts[9].audio);for(int i=0;i<100;++i) ramp->pcm[i]=std::int16_t(i*100);
+    p.parts[9].audio=ramp;p.parts[9].sample.loop=0;p.events={{0,9,1,200,1},{50,9,1,150,1}};
+    mix=render(p,false,150);
+    check(mix[120]>0.08 && mix[120]<0.10,"Overlapping Keyboard gates must preserve sample phase (legato)");
+    p.events={{0,9,1,50,1},{50,9,1,150,1}};mix=render(p,false,150);
+    check(mix[120]>0.08 && mix[120]<0.10,"Gates that exactly touch must also play legato");
+    p=simple();p.parts[5]=p.parts[0];p.parts[6]=p.parts[0];p.parts[0].audio.reset();p.parts[5].sample.loop=0;
+    p.parts[6].gain=0;p.events={{0,5,1,INFINITY,1},{50,6,1,INFINITY,1}};mix=render(p,false,100);
+    check(mix[80]>0 && mix[100]==0,"Drum 6B must choke Drum 6A");
+}
+}
+int main(int argc,char** argv) {
+    try {
+        preparation();mixing();
+        bool invalid=false;try {auto bad=simple();bad.events[0].part=11;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
+        check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
+        if(argc==4) {
+            auto d=esx::Document::load(std::filesystem::u8path(argv[1]));
+            for(std::size_t i=0;i<d.patterns().size();++i) esx::PatternPlayback::prepare(d,i);
+            auto p=esx::PatternPlayback::prepare(d,std::stoul(argv[2]));
+            auto audio=render(p,true,std::size_t(std::ceil(p.cycleFrames*2)));
+            esx::WavAudio wav;wav.rate=p.rate;wav.channels=2;for(float v:audio) wav.pcm.push_back(std::int16_t(std::lround(v*32767)));
+            const auto bytes=wav.encode();std::ofstream out(std::filesystem::u8path(argv[3]),std::ios::binary);out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+            if(!out) throw std::runtime_error("Failed to save rendered fixture preview");
+            std::cout<<"Prepared all 256 factory patterns; rendered two cycles to "<<argv[3]<<'\n';
+        }
+        std::cout<<checks<<" playback checks passed\n";return 0;
+    } catch(const std::exception& e) {std::cerr<<"After "<<checks<<" checks: "<<e.what()<<'\n';return 1;}
+}

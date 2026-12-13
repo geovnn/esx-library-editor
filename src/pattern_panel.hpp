@@ -72,6 +72,14 @@ class PatternPanel final : public wxPanel {
     int playingPart_=-1;
     bool transparentRows_=false,sashPlaced_=false;
     wxTimer timer_;
+    wxButton* patternPlay_{};
+    wxCheckBox* patternLoop_{};
+    wxStaticText* patternPosition_{};
+    bool patternPlaying_=false;
+    std::function<void(int,bool)> startPattern_;
+    std::function<void()> stopPattern_;
+    std::function<int()> patternStep_;
+
     std::vector<int> visible_;
     std::optional<esx::PatternData> patternClipboard_;
     std::optional<esx::PartData> partClipboard_;
@@ -687,6 +695,7 @@ class PatternPanel final : public wxPanel {
     static wxString stopGlyph() {return glyph("\xE2\x96\xA0");}               // U+25A0
     static wxString showGlyph() {return glyph("\xE2\x86\x97\xEF\xB8\x8E");}   // U+2197 + text presentation
     void halt() {
+        resetPatternPlayback();if(stopPattern_) stopPattern_();
         timer_.Stop();if(stopPreview_) stopPreview_();playingPart_=-1;
         for(auto& r:rows_) if(r.listen) {r.listen->SetLabel(playGlyph());r.listen->SetToolTip(wxString::FromUTF8("Ascolta il campione con i suoi marker, loop e Play level; senza parametri della parte o effetti del pattern."));}
     }
@@ -772,6 +781,7 @@ class PatternPanel final : public wxPanel {
     void updateInspector() {
         halt();updating_=true;nameDirty_=tempoDirty_=false;
         const bool valid=doc_ && selected_.has_value();name_->Enable(valid);tempo_->Enable(valid);
+        patternPlay_->Enable(valid && bool(startPattern_));patternLoop_->Enable(valid);
         if(valid) {
             const auto& p=doc_->patterns()[*selected_];slot_->SetLabel(text(p.slot()));name_->ChangeValue(text(p.name));tempo_->ChangeValue(bpm(p.tempo));
         } else {slot_->SetLabel("");name_->ChangeValue("Nessun pattern selezionato");tempo_->ChangeValue("");}
@@ -884,6 +894,17 @@ public:
         wxArrayString banks;for(const char* b:{"Tutti i banchi","Banco A","Banco B","Banco C","Banco D"}) banks.Add(b);
         bank_=new wxChoice(browser,wxID_ANY,wxDefaultPosition,wxDefaultSize,banks);bank_->SetSelection(0);bank_->SetName("Filtro banco pattern");
         filters->Add(search_,1,wxRIGHT,8);filters->Add(bank_);left->Add(filters,0,wxEXPAND|wxBOTTOM,10);
+        auto* transport=new wxWrapSizer(wxHORIZONTAL);
+        patternPlay_=new wxButton(browser,wxID_ANY,"Play pattern");patternPlay_->SetName("Play del pattern");
+        patternLoop_=new wxCheckBox(browser,wxID_ANY,"Loop");patternLoop_->SetValue(true);patternLoop_->SetName("Loop del pattern");
+        patternPosition_=label(browser,wxString::FromUTF8("—"));patternPosition_->SetName("Posizione del playback");patternPosition_->SetMinSize(FromDIP(wxSize(140,-1)));
+        auto* previewNote=label(browser,"Anteprima Drum/Keyboard",10,false,true);
+        const auto limits=wxString::FromUTF8("Riproduce una copia delle impostazioni all'avvio. Modificare o cambiare pattern interrompe l'ascolto.\nSenza Stretch, Slice, Audio In, filtri, inviluppi EG, FX, motion, roll e glide; le slice singole non suonano.\nLe uscite 3/4 sono incluse nel mix stereo. Pitch, livello, pan e accent sono un'approssimazione software.");
+        previewNote->SetToolTip(limits);patternPlay_->SetToolTip(limits);
+        transport->Add(patternPlay_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,8);transport->Add(patternLoop_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
+        transport->Add(patternPosition_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);transport->Add(previewNote,0,wxALIGN_CENTER_VERTICAL);
+        left->Add(transport,0,wxEXPAND|wxBOTTOM,8);
+        patternPlay_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){togglePatternPlayback();});
         // Pattern list above, step grid below; the sash lets small windows favour either.
         auto* split=new wxSplitterWindow(browser,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxSP_LIVE_UPDATE|wxSP_NOBORDER|wxSP_3DSASH);split->SetName("Divisore elenco e step");
         split->SetMinimumPaneSize(FromDIP(80));split->SetSashGravity(1.0);
@@ -992,12 +1013,45 @@ public:
             field->Bind(wxEVT_KILL_FOCUS,[this](wxFocusEvent& e){commit();e.Skip();});
             field->Bind(wxEVT_KEY_DOWN,[this,field](wxKeyEvent& e){if(e.GetKeyCode()==WXK_ESCAPE && doc_ && selected_) {if(field==name_) {nameDirty_=false;field->ChangeValue(text(doc_->patterns()[*selected_].name));}else {tempoDirty_=false;field->ChangeValue(bpm(doc_->patterns()[*selected_].tempo));}}else e.Skip();});
         }
-        Bind(wxEVT_TIMER,[this](wxTimerEvent&){if(!playing_ || !playing_()) halt();});
+        Bind(wxEVT_TIMER,[this](wxTimerEvent&){
+            if(patternPlaying_) {
+                const int step=patternStep_?patternStep_():-1;
+                if(step<0) {halt();return;}
+                showPatternPosition(step);
+            } else if(!playing_ || !playing_()) halt();
+        });
         updateInspector();
     }
     void callbacks(std::function<void()> changed,std::function<void(int)> audition,std::function<void()> stop,std::function<bool()> playing,std::function<void(int)> show,std::function<void(const std::string&)> error={},std::function<void(const std::string&)> activity={}) {
         changed_=std::move(changed);audition_=std::move(audition);stopPreview_=std::move(stop);playing_=std::move(playing);showSample_=std::move(show);
         error_=std::move(error);activity_=std::move(activity);
+    }
+    void playbackCallbacks(std::function<void(int,bool)> start,std::function<void()> stop,std::function<int()> position) {
+        startPattern_=std::move(start);stopPattern_=std::move(stop);patternStep_=std::move(position);
+        patternPlay_->Enable(doc_ && selected_ && bool(startPattern_));
+    }
+    void resetPatternPlayback() {
+        patternPlaying_=false;timer_.Stop();
+        if(patternPlay_) patternPlay_->SetLabel("Play pattern");
+        if(patternLoop_) patternLoop_->Enable(doc_ && selected_.has_value());
+        if(patternPosition_) patternPosition_->SetLabel(wxString::FromUTF8("—"));
+        if(steps_) steps_->setPlaybackStep(-1);
+    }
+    void showPatternPosition(int step) {
+        if(step<0 || step>=128) return;
+        steps_->setPlaybackStep(step);
+        patternPosition_->SetLabel(wxString::Format(wxS("Battuta %d · step %d"),step/16+1,step%16+1));
+    }
+    bool patternPlaying() const {return patternPlaying_;}
+    void togglePatternPlayback() {
+        if(patternPlaying_) {halt();return;}
+        if(!doc_ || !selected_ || !startPattern_ || !commit()) return;
+        halt();
+        try {
+            startPattern_(*selected_,patternLoop_->GetValue());
+            patternPlaying_=true;patternPlay_->SetLabel("Stop pattern");patternLoop_->Disable();
+            showPatternPosition(0);timer_.Start(30);
+        } catch(const std::exception& e) {halt();report(e.what());}
     }
     void refresh(esx::Document* doc) {
         if(doc_!=doc) {doc_=doc;selected_.reset();part_=0;nameDirty_=tempoDirty_=false;updating_=true;search_->ChangeValue("");bank_->SetSelection(0);updating_=false;}

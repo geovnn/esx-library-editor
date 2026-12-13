@@ -8,8 +8,8 @@ Repository originale sul Mac:
 
 `/Users/giovanni/Desktop/open-electribe`
 
-- Branch: `main`.
-- Commit di riferimento del codice: `3c1dc1d23a34c373f1bbc61e0135dbc2118d8062`.
+- Branch di sviluppo playback: `feature/pattern-playback` (base `main` a `0ce4f11`).
+- Base del playback: `0ce4f113bfcc2f4e4f6cf9c225b2a54be5aa4c07`.
 - Versione attuale: **0.7.0 Preview**.
 
 È una ricreazione funzionale dell’editor:
@@ -51,6 +51,13 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 - Clipboard Parti (copia/taglia/incolla tra parti della stessa famiglia: Drum, Keyboard, Stretch, Slice), scambio tra parti compatibili e inizializzazione parte.
 - Comandi disponibili nel menu `Pattern`, nel menu `Modifica` (in base al focus) e nei menu contestuali di elenco pattern e righe delle parti.
 
+### Playback dei pattern (prima versione)
+
+- Play/Stop/Loop sopra l’elenco, clock audio e cursore con cambio pagina; snapshot, modifiche e navigazione interrompono l’ascolto.
+- `pattern_playback.*`: renderer C++ indipendente dalla UI, Drum/Keyboard, timing frazionario, swing, note/gate/legato, marker/loop, reverse/start point, stereo, choke, Play level, mixer livello/pan/accent approssimati.
+- `PatternAudioPlayer` in `audio.hpp`, streaming macOS in `pattern_audio_macos.mm` (AVAudioSourceNode); fallback wx prerenderizzato, solo controllo sintattico.
+- Non ancora: Stretch/Slice/Audio In e slice singole, roll/glide, EG, filtri/modulazione, motion/FX/Valve Force, Song. Bus 3/4 incluso nel mix stereo. Dettagli e limiti in README.
+
 ### Song
 
 - `SongPanel` (`src/song_panel.hpp`): elenco delle 64 song e ispettore con nome, BPM, Tempo lock, Mute hold, song successiva e posizioni (pattern, trasposizione, eventi per posizione; Inserisci, Elimina, ↑/↓).
@@ -89,7 +96,7 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 
 ## Verifiche
 
-Passati **889 controlli in 9 suite CTest**, inclusi 285 sui Pattern (`esx_pattern`) e 64 su operazioni multiple, scambio e appunti dei campioni (`esx_sample_batch`). Passati **67 controlli del pannello Pattern** e **40 controlli della forma d’onda** con eventi wx sintetici su macOS (`ESX_BUILD_GUI_TESTS=ON`). Questi ultimi verificano anche le richieste di ascolto/stop, ma non costituiscono una misura della qualità sonora.
+Passati **4636 controlli in 10 suite CTest**, inclusi 3989 Pattern/Song/Globali e 43 playback; **247 controlli nativi UI** (149 Pattern, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
 
 La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 
@@ -130,7 +137,7 @@ I test nativi facoltativi richiedono `ESX_BUILD_GUI_TESTS=ON`, una sessione desk
 
 ## Backlog da valutare con l’utente
 
-- Sequencer e mixer per la riproduzione completa dei pattern.
+- Completare il DSP dei pattern e implementare il playback Song, usando lo stesso renderer.
 - Simulazione dello stretch nell’ascolto.
 
 Il backlog descrive possibilità future: non è un ordine di implementarle tutte. Prosegui sull’attività concordata con l’utente, documenta i cambiamenti e distingui sempre verifiche eseguite e verifiche ancora pendenti.

@@ -265,6 +265,31 @@ class TestApp final : public wxApp {
         check(reopened.patterns()[65].name=="PATUI07" && reopened.patterns()[65].tempo==128.7 && reopened.patterns()[65].assignments[0]==1,"Saved UI copy must reopen with all pattern fields intact");
         check(!doc_->isModified() && doc_->canUndo(),"Saving must retain unified undo history");
         check(doc_->undo() && doc_->isModified() && doc_->redo() && !doc_->isModified(),"Undo and redo across UI save point must restore dirty state");panel_->refresh(doc_.get());
+        {
+        // Transport uses a fake audio clock so widget tests don't depend on a device.
+        int starts=0,stops=0,clock=0,played=-1;bool repeat=false;
+        panel_->playbackCallbacks([&](int n,bool loop){++starts;played=n;repeat=loop;},[&]{++stops;},[&]{return clock;});
+        auto* play=find<wxButton>("Play del pattern");auto* loop=find<wxCheckBox>("Loop del pattern");
+        const auto stored=doc_->serialize();const auto dirty=doc_->isModified();
+        button(play);check(starts==1 && played==*panel_->selectedPattern() && repeat && panel_->patternPlaying() && !loop->IsEnabled(),"Play must start the selected pattern with a frozen loop choice");
+        clock=18;wxTimer source;wxTimerEvent tick(source);panel_->GetEventHandler()->ProcessEvent(tick);
+        auto* grid=find<StepGrid>("Griglia step del pattern");
+        check(grid->playbackStep()==18 && grid->page()==1,"Audio clock must drive the cursor and follow the current bar");
+        auto* position=find<wxStaticText>("Posizione del playback");
+        check(position->GetSize().x>=position->GetTextExtent("Battuta 8 · step 16").x,"Transport must reserve enough width for the moving position label");
+        const auto stopCount=stops;button(play);
+        check(!panel_->patternPlaying() && loop->IsEnabled() && grid->playbackStep()==-1 && stops>stopCount,"Stop must stop audio, clear the cursor and restore controls");
+        loop->SetValue(false);clock=0;button(play);check(starts==2 && !repeat,"Loop off must request finite playback");
+        clock=-1;wxTimerEvent end(source);panel_->GetEventHandler()->ProcessEvent(end);
+        check(!panel_->patternPlaying() && play->GetLabel()=="Play pattern","Playback completion must restore the transport");
+        clock=0;button(play);panel_->refresh(doc_.get());
+        check(!panel_->patternPlaying() && grid->playbackStep()==-1,"Document refresh and edits must stop the playback snapshot");
+        check(doc_->serialize()==stored && doc_->isModified()==dirty,"Play, clock and Stop must not create document edits");
+        panel_->playbackCallbacks([](int,bool){throw std::runtime_error("test device unavailable");},[]{},[]{return -1;});
+        const int oldErrors=errors_;button(play);
+        check(!panel_->patternPlaying() && loop->IsEnabled() && errors_==oldErrors+1,"Audio startup failure must reset controls and report an error");
+        panel_->playbackCallbacks({}, {}, {});
+        }
         panel_->refresh(nullptr);check(list_->GetItemCount()==0 && !name_->IsEnabled() && !sample_->IsEnabled(),"Unloading document must clear pointers and disable inspector");
         std::cout<<checks<<" native pattern panel checks passed; saved "<<destination_.string()<<'\n';
     }

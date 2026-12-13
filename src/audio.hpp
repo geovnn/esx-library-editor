@@ -17,3 +17,18 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+namespace esx { struct PatternPlayback; }
+// UI-thread facade; each playback owns its prepared snapshot and render state.
+class PatternAudioPlayer {
+public:
+    PatternAudioPlayer();
+    ~PatternAudioPlayer();
+    bool play(esx::PatternPlayback data,bool loop,std::string& error);
+    void stop();
+    bool isPlaying() const;
+    int currentStep() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
