@@ -42,13 +42,24 @@ struct PatternPlayback {
         // glide time (0 = none).
         int modType=0,modDest=0;
         double modDepth=0,modFrames=48000,glideFrames=0;
+        // For motion curves: Play level factor, frames of a whole note at
+        // the pattern tempo, BPM Sync, and whether Mod Type/Dest are valid.
+        double levelScale=1,wholeFrames=96000;
+        bool bpmSync=false,modEnabled=true;
         bool reverse=false,stereo=false,decay=false;
     };
     // retrigger: a roll repeat, which restarts even when gates overlap.
     // region: play frames start..end (inclusive) one shot instead of the
     // part's markers (the Slice part's slice under the step).
-    struct Event {double frame=0;int part=0;double pitch=1,gate=0,gain=1;bool retrigger=false,region=false;std::uint32_t start=0,end=0;};
+    // sound: index in sounds of the part as the note's step sets it
+    // (TrigHold motion), -1 for the part itself.
+    struct Event {double frame=0;int part=0;double pitch=1,gate=0,gain=1;bool retrigger=false,region=false;std::uint32_t start=0,end=0;int sound=-1;};
+    // Smooth motion sequence: stored values of a parameter per step
+    // (bar*16+step), followed between steps while notes sound.
+    struct Curve {int part=0;PartParameter parameter=PartParameter::Level;std::array<float,patternStepCount> values{};};
     std::array<Part,patternPlaybackParts> parts{};
+    std::vector<Part> sounds;
+    std::vector<Curve> curves;
     std::vector<Event> events;
     double stepFrames=0,cycleFrames=0;
     int rate=48000,bars=1,lastStep=16;
@@ -67,7 +78,10 @@ class PatternRenderer {
     // s1/s2: filter state per channel. phase: modulation cycles since the
     // trigger; held: the current S&H value; glide: semitones still to
     // slide, by glideStep per frame.
-    struct Voice {double position=0,increment=1,gate=0,gain=0,s1[2]{},s2[2]{},phase=0,held=0,glide=0,glideStep=0;std::uint64_t age=0;std::uint32_t start=0,end=0,loop=0,random=1;int fade=-1,slot=0;bool active=false,looping=false;};
+    // sound: the Event's sound.
+    struct Voice {double position=0,increment=1,gate=0,gain=0,s1[2]{},s2[2]{},phase=0,held=0,glide=0,glideStep=0;std::uint64_t age=0;std::uint32_t start=0,end=0,loop=0,random=1;int fade=-1,slot=0,sound=-1;bool active=false,looping=false;};
+    // Parameters of a sounding voice after the Smooth motion curves.
+    struct Live {double gain,pan,pitch,cutoff,damping,filterEg,egFrames,modDepth,modFrames;};
     // The current data and the previous one, which tails cut by replace()
     // may still be fading on.
     std::array<PatternPlayback,2> slots_{};
@@ -83,9 +97,10 @@ class PatternRenderer {
     double cycleStart() const noexcept {return origin_+double(cycle_)*current().cycleFrames;}
     void trigger(const PatternPlayback::Event& e) noexcept;
     void release(std::size_t part) noexcept;
-    void play(Voice& v,double& l,double& r,std::size_t part) noexcept;
-    void filter(Voice& v,const PatternPlayback::Part& p,double& l,double& r,double offset) const noexcept;
-    double modulation(Voice& v,const PatternPlayback::Part& p) noexcept;
+    void play(Voice& v,double& l,double& r,std::size_t part,double local) noexcept;
+    void filter(Voice& v,const PatternPlayback::Part& p,const Live& live,double& l,double& r,double offset) const noexcept;
+    double modulation(Voice& v,const PatternPlayback::Part& p,double cycle) noexcept;
+    Live live(const PatternPlayback& data,const PatternPlayback::Part& p,std::size_t part,double local) const noexcept;
     std::uint32_t triggers_=0;
 public:
     // Throws when the data can't be rendered safely.

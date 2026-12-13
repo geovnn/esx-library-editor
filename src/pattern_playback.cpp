@@ -8,9 +8,9 @@ namespace esx {
 namespace {
 // Semitone anchors from ESX-1 manual p.47. Intermediate knob values use
 // linear interpolation in semitones; the exact hardware curve is unmeasured.
-double drumPitch(int raw) {
+double drumPitch(double raw) {
     static constexpr int anchors[]={0,6,9,12,15,18,21,24,27,30,33,36,39,41,43,45,47,49,51,53,55,57,59,61,63};
-    const int value=std::clamp(raw-64,-63,63),x=std::abs(value);
+    const double value=std::clamp(raw-64,-63.,63.),x=std::abs(value);
     int n=0;while(n<24 && x>anchors[n+1]) ++n;
     const double semitones=n==24?24:n+double(x-anchors[n])/(anchors[n+1]-anchors[n]);
     return std::exp2((value<0?-semitones:semitones)/12.);
@@ -31,6 +31,80 @@ double modulationSyncNotes(int speed) {
     return notes[std::clamp(speed,0,127)*20/128];
 }
 double glideSteps(int glide) {return std::clamp(glide,0,127)/127.*4.;}
+namespace {
+using Raw=std::array<int,partParameterCount>;
+// Parameters a Smooth motion sequence changes continuously; the others
+// (switches, start point, glide) take effect when a note starts (p.69).
+bool smoothParameter(PartParameter p) {
+    using P=PartParameter;
+    return p==P::Pitch || p==P::Cutoff || p==P::Resonance || p==P::EgIntensity || p==P::Level || p==P::Pan || p==P::EgTime || p==P::ModSpeed || p==P::ModDepth;
+}
+// A recorded value (0..127 control scale) as the stored parameter value.
+int motionRaw(PartParameter p,int value) {
+    using P=PartParameter;
+    switch(p) {
+        case P::AmpEg: case P::Roll: case P::Reverse: case P::BpmSync: case P::FxSend: return value>=64;
+        case P::FilterType: return value/32;
+        case P::ModType: return value>=64?4:value/16;
+        case P::ModDest: return value/32;
+        case P::FxSelect: return value*3/128;
+        default: return value;
+    }
+}
+// Values of the playing steps, as stored values; a step without a value
+// keeps the last recorded one, wrapping around the pattern. None when no
+// playing step has a value.
+std::optional<std::array<int,patternStepCount>> motionValues(PartParameter p,const std::array<int,patternStepCount>& recorded,int bars,int lastStep) {
+    std::array<int,patternStepCount> result{};result.fill(-1);
+    const int count=bars*lastStep;
+    const auto at=[&](int n){return (n/lastStep)*16+n%lastStep;};
+    int last=-1;
+    for(int n=0;n<count;++n) if(recorded[std::size_t(at(n))]>=0) last=n;
+    if(last<0) return std::nullopt;
+    int value=recorded[std::size_t(at(last))];
+    for(int n=0;n<count;++n) {
+        if(recorded[std::size_t(at(n))]>=0) value=recorded[std::size_t(at(n))];
+        result[std::size_t(at(n))]=motionRaw(p,value);
+    }
+    return result;
+}
+// The part as the stored values describe it; shell holds audio, sample
+// region, stereo, level scale and note length.
+PatternPlayback::Part makePart(const PatternPlayback::Part& shell,const Raw& raw,bool keyboard,bool smoothFilter,int rate,double stepFrames) {
+    using P=PartParameter;
+    const auto value=[&](P p){return raw[std::size_t(p)];};
+    auto part=shell;
+    part.gain=std::clamp(value(P::Level),0,127)/127.*part.levelScale;
+    const int pan=std::clamp(value(P::Pan),0,127);
+    part.pan=pan<64?(pan-64)/64.:(pan-64)/63.;
+    part.pitch=keyboard?1.:drumPitch(value(P::Pitch));
+    part.reverse=value(P::Reverse)>0;
+    const double start=std::clamp(value(P::StartPoint),0,127)/127.;
+    part.sample.start+=static_cast<std::uint32_t>(start*(part.sample.end-part.sample.start));
+    if(part.sample.loop && (*part.sample.loop<part.sample.start || *part.sample.loop>=part.sample.end)) part.sample.loop.reset();
+    // TABLE6/7 Amp EG 0 = Gate (full level, off after EG Time), 1 = EG (decay over EG Time).
+    part.decay=value(P::AmpEg)>0;
+    part.egFrames=ampEgSeconds(value(P::EgTime))*rate;
+    const int filterType=value(P::FilterType),cutoff=std::clamp(value(P::Cutoff),0,127);
+    part.filterEg=std::clamp(value(P::EgIntensity),1,127)-64;
+    part.cutoff=cutoff;part.damping=filterDamping(value(P::Resonance));
+    // Modulation; Mod Type 5..7 and Mod Dest 4..7 aren't defined.
+    part.modType=value(P::ModType);part.modDest=value(P::ModDest);
+    part.modEnabled=part.modType>=0 && part.modType<=4 && part.modDest>=0 && part.modDest<=3;
+    if(!part.modEnabled) part.modType=part.modDest=0;
+    part.modDepth=part.modEnabled?std::clamp(value(P::ModDepth),1,127)-64:0;
+    part.bpmSync=value(P::BpmSync)>0;
+    const int speed=value(P::ModSpeed);
+    part.modFrames=part.bpmSync?modulationSyncNotes(speed)*part.wholeFrames:rate/modulationHz(speed);
+    part.glideFrames=keyboard?glideSteps(value(P::Glide))*stepFrames:0.;
+    // Filter: a fully open LPF (127) or HPF (0) without EG, cutoff
+    // modulation or a Smooth filter motion leaves the sound unchanged and
+    // is skipped.
+    const bool open=!smoothFilter && part.filterEg==0 && !(part.modDest==1 && part.modDepth!=0) && ((filterType==0 && cutoff==127) || (filterType==1 && cutoff==0));
+    part.filter=filterType>=0 && filterType<=3 && !open?filterType:-1;
+    return part;
+}
+}
 PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,int outputRate,const PatternPlayback* reuse) {
     if(index>=doc.patterns().size()) throw std::runtime_error("Pattern non trovato.");
     if(outputRate<8000 || outputRate>192000) throw std::runtime_error("Frequenza di ascolto non valida.");
@@ -91,59 +165,77 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
             part.sample.start=region->start;part.sample.end=region->start+region->length-1;part.sample.loop.reset();
         } else if(found->start>found->end || found->end>=cache.at(number)->frames()) throw std::runtime_error("Marker del campione non validi.");
         part.audio=cache.at(number);
-        const auto parameter=[&](PartParameter p){return doc.patternPartParameter(index,row,p);};
-        part.gain=std::clamp(parameter(PartParameter::Level),0,127)/127.*(found->level==1?1.:std::pow(10.,-12./20.));
-        const int pan=std::clamp(parameter(PartParameter::Pan),0,127);
-        part.pan=pan<64?(pan-64)/64.:(pan-64)/63.;
-        part.pitch=keyboard?1.:drumPitch(parameter(PartParameter::Pitch));
-        part.reverse=parameter(PartParameter::Reverse)!=0;
         part.stereo=found->channels==2 && (row==0 || row==2);
-        const double start=std::clamp(parameter(PartParameter::StartPoint),0,127)/127.;
-        part.sample.start+=static_cast<std::uint32_t>(start*(part.sample.end-part.sample.start));
         // Manual p.41: the loop point is ignored for drum parts (one shot);
         // slices play one shot too.
         if(!keyboard) part.sample.loop.reset();
-        if(part.sample.loop && (*part.sample.loop<part.sample.start || *part.sample.loop>=part.sample.end)) part.sample.loop.reset();
-        // TABLE6/7 Amp EG 0 = Gate (full level, off after EG Time), 1 = EG (decay over EG Time).
-        part.decay=parameter(PartParameter::AmpEg)!=0;
-        part.egFrames=ampEgSeconds(parameter(PartParameter::EgTime))*outputRate;
-        // Filter: a fully open LPF (127) or HPF (0) without EG leaves the
-        // sound unchanged and is skipped.
-        const int filterType=parameter(PartParameter::FilterType),cutoff=std::clamp(parameter(PartParameter::Cutoff),0,127);
-        part.filterEg=std::clamp(parameter(PartParameter::EgIntensity),1,127)-64;
-        part.cutoff=cutoff;part.damping=filterDamping(parameter(PartParameter::Resonance));
-        // Modulation; Mod Type 5..7 and Mod Dest 4..7 aren't defined.
-        part.modType=parameter(PartParameter::ModType);part.modDest=parameter(PartParameter::ModDest);
-        part.modDepth=part.modType<=4 && part.modDest<=3?std::clamp(parameter(PartParameter::ModDepth),1,127)-64:0;
-        const int speed=parameter(PartParameter::ModSpeed);
-        part.modFrames=parameter(PartParameter::BpmSync)?modulationSyncNotes(speed)*4*outputRate*60./pattern.tempo:outputRate/modulationHz(speed);
-        if(keyboard) part.glideFrames=glideSteps(parameter(PartParameter::Glide))*out.stepFrames;
-        const bool open=part.filterEg==0 && !(part.modDest==1 && part.modDepth!=0) && ((filterType==0 && cutoff==127) || (filterType==1 && cutoff==0));
-        part.filter=filterType>=0 && filterType<=3 && !open?filterType:-1;
-        // Roll: Roll Type 2/3/4 notes per step (manual p.42), spread over the
-        // step as swing actually lengthens or shortens it.
-        const int rolls=parameter(PartParameter::Roll)?std::clamp(pattern.rollType,0,2)+2:1;
+        part.levelScale=found->level==1?1.:std::pow(10.,-12./20.);
+        part.wholeFrames=4*outputRate*60./pattern.tempo;
+        // The knob values, then the motion sequence (manual p.68-69): with
+        // Smooth, continuous parameters follow a curve even while a note
+        // sounds; with TrigHold, and for switches, start point and glide
+        // in any mode, each note takes the value of its step.
+        Raw knobs{};
+        for(int i=0;i<partParameterCount;++i) knobs[std::size_t(i)]=patternPartHasParameter(row,PartParameter(i))?doc.patternPartParameter(index,row,PartParameter(i)):-1;
+        const int status=knobs[std::size_t(PartParameter::MotionStatus)];
+        std::vector<std::pair<PartParameter,std::array<int,patternStepCount>>> held;
+        bool smoothFilter=false;
+        if(status==1 || status==2) for(const auto& motion:doc.patternMotions(index)) {
+            const auto parameter=patternMotionParameter(motion.operation);
+            if(patternMotionRow(motion.operation)!=row || !parameter) continue;
+            const auto values=motionValues(*parameter,motion.values,out.bars,out.lastStep);
+            if(!values) continue;
+            if(status==1 && smoothParameter(*parameter)) {
+                PatternPlayback::Curve curve{row,*parameter,{}};
+                for(int i=0;i<patternStepCount;++i) curve.values[std::size_t(i)]=float(std::clamp((*values)[std::size_t(i)],0,127));
+                out.curves.push_back(curve);
+                smoothFilter|=*parameter==PartParameter::Cutoff || *parameter==PartParameter::EgIntensity || *parameter==PartParameter::Resonance;
+            } else held.push_back({*parameter,*values});
+        }
+        const auto shell=part;
+        part=makePart(shell,knobs,keyboard,smoothFilter,outputRate,out.stepFrames);
+        std::map<Raw,int> variants;
+        const int accentStatus=doc.patternPartParameter(index,15,PartParameter::MotionStatus);
+        std::optional<std::array<int,patternStepCount>> accentMotion;
+        if(accentStatus!=0) for(const auto& motion:doc.patternMotions(index))
+            if(motion.operation==0x1e0) {accentMotion=motionValues(PartParameter::Level,motion.values,out.bars,out.lastStep);break;}
         const double swing=pattern.beat<2 && doc.patternPartFlag(index,PatternPartFlag::Swing,row)?std::clamp(pattern.swing,0,25)/50.*out.stepFrames:0.;
         for(int bar=0;bar<out.bars;++bar) for(int step=0;step<out.lastStep;++step) {
             const int position=bar*16+step;
             const auto s=doc.patternStep(index,row,position);
             if(!s.on) continue;
+            Raw raw=knobs;
+            for(const auto& [parameter,values]:held) raw[std::size_t(parameter)]=values[std::size_t(position)];
             PatternPlayback::Event event{0,row};
+            if(raw!=knobs) {
+                auto found=variants.find(raw);
+                if(found==variants.end()) {
+                    found=variants.emplace(raw,int(out.sounds.size())).first;
+                    out.sounds.push_back(makePart(shell,raw,keyboard,smoothFilter,outputRate,out.stepFrames));
+                }
+                event.sound=found->second;
+            }
             if(slicePart) {
                 const int chosen=sliceAt[std::size_t((bar*out.lastStep+step)%int(sliceAt.size()))];
                 if(chosen<0) continue;
                 const auto& slice=slices[std::size_t(chosen)];
                 if(std::uint64_t(slice.start)+slice.length>part.audio->frames()) continue;
+                const double start=std::clamp(raw[std::size_t(PartParameter::StartPoint)],0,127)/127.;
                 event.region=true;event.end=slice.start+slice.length-1;
                 event.start=slice.start+static_cast<std::uint32_t>(start*(event.end-slice.start));
             }
+            // Roll: Roll Type 2/3/4 notes per step (manual p.42), spread over
+            // the step as swing actually lengthens or shortens it.
+            const int rolls=raw[std::size_t(PartParameter::Roll)]>0?std::clamp(pattern.rollType,0,2)+2:1;
             const double time=(bar*out.lastStep+step)*out.stepFrames+(step%2?swing:0.);
             const double length=out.stepFrames+(step%2?-swing:(step+1<out.lastStep?swing:0.));
-            event.pitch=keyboard?std::exp2((s.note-60)/12.):part.pitch;
+            event.pitch=keyboard?std::exp2((s.note-60)/12.):1.;
             event.gate=keyboard?patternGateSteps(s.gate)*out.stepFrames:std::numeric_limits<double>::infinity();
             if(rolls>1) event.gate=std::min(event.gate,length/rolls);
             // Preview accent: reduce soft hits, keep hard hits at part level.
-            event.gain=doc.patternPartFlag(index,PatternPartFlag::Accent,row) && !accentSteps[position]?1.-accentLevel*0.5:1.;
+            // The Accent motion sequence (always TrigHold) sets the level per step.
+            const double level=accentMotion?std::clamp((*accentMotion)[std::size_t(position)],0,127)/127.:accentLevel;
+            event.gain=doc.patternPartFlag(index,PatternPartFlag::Accent,row) && !accentSteps[position]?1.-level*0.5:1.;
             event.retrigger=rolls>1;
             for(int k=0;k<rolls;++k) {event.frame=time+k*length/rolls;out.events.push_back(event);}
         }
@@ -157,6 +249,12 @@ int PatternPlayback::stepAt(std::uint64_t frame,bool loop) const noexcept {
     const int n=std::min(bars*lastStep-1,int(local/stepFrames));
     return (n/lastStep)*16+n%lastStep;
 }
+namespace {
+// The part a voice or event plays: a TrigHold variant or the part itself.
+const PatternPlayback::Part& soundOf(const PatternPlayback& d,std::size_t part,int sound) noexcept {
+    return sound>=0 && std::size_t(sound)<d.sounds.size()?d.sounds[std::size_t(sound)]:d.parts[part];
+}
+}
 void PatternRenderer::validate(const PatternPlayback& data) {
     if(data.rate<8000 || data.rate>192000 || !std::isfinite(data.cycleFrames) || data.cycleFrames<1 || !std::isfinite(data.stepFrames) || data.stepFrames<=0 ||
         data.bars<1 || data.bars>8 || data.lastStep<1 || data.lastStep>16)
@@ -165,13 +263,16 @@ void PatternRenderer::validate(const PatternPlayback& data) {
     for(const auto& e:data.events) {
         if(e.part<0 || e.part>=patternPlaybackParts || !std::isfinite(e.frame) || e.frame<previous || e.frame<0 || e.frame>=data.cycleFrames || !std::isfinite(e.pitch) || e.pitch<=0 || !(e.gate>0) || !std::isfinite(e.gain))
             throw std::runtime_error("Evento del playback non valido.");
+        if(e.sound<-1 || (e.sound>=0 && (std::size_t(e.sound)>=data.sounds.size() || !data.sounds[std::size_t(e.sound)].audio)))
+            throw std::runtime_error("Evento del playback non valido.");
         if(e.region) {
-            const auto& p=data.parts[std::size_t(e.part)];
+            const auto& p=soundOf(data,std::size_t(e.part),e.sound);
             if(!p.audio || e.start>e.end || e.end>=p.audio->frames()) throw std::runtime_error("Slice del playback non valida.");
         }
         previous=e.frame;
     }
-    for(const auto& p:data.parts) if(p.audio) {
+    const auto check=[](const PatternPlayback::Part& p) {
+        if(!p.audio) return;
         p.audio->validate();
         if(p.sample.start>p.sample.end || p.sample.end>=p.audio->frames() || !std::isfinite(p.gain) || !std::isfinite(p.pan) || !(p.egFrames>0) || (p.stereo && p.audio->channels!=2) ||
             (p.sample.loop && (*p.sample.loop<p.sample.start || *p.sample.loop>=p.sample.end)))
@@ -181,7 +282,14 @@ void PatternRenderer::validate(const PatternPlayback& data) {
         if(p.modType<0 || p.modType>4 || p.modDest<0 || p.modDest>3 || !(p.modDepth>=-63 && p.modDepth<=63) || !(p.modFrames>=1) || !std::isfinite(p.modFrames) ||
             !(p.glideFrames>=0) || !std::isfinite(p.glideFrames))
             throw std::runtime_error("Modulazione del playback non valida.");
-    }
+        if(!(p.levelScale>=0) || !std::isfinite(p.levelScale) || !(p.wholeFrames>0) || !std::isfinite(p.wholeFrames))
+            throw std::runtime_error("Campione del playback non valido.");
+    };
+    for(const auto& p:data.parts) check(p);
+    for(const auto& p:data.sounds) check(p);
+    for(const auto& c:data.curves)
+        if(c.part<0 || c.part>=patternPlaybackParts || !smoothParameter(c.parameter) || std::any_of(c.values.begin(),c.values.end(),[](float v){return !(v>=0 && v<=127);}))
+            throw std::runtime_error("Motion sequence del playback non valida.");
 }
 PatternRenderer::PatternRenderer(PatternPlayback data,bool loop):loop_(loop) {
     validate(data);
@@ -214,7 +322,7 @@ void PatternRenderer::replace(PatternPlayback& next) noexcept {
     for(std::size_t i=0;i<voices_.size();++i) {
         auto& v=voices_[i];
         if(!v.active) continue;
-        if(sameSound(slots_[previous].parts[i],now.parts[i])) v.slot=current_;
+        if(sameSound(soundOf(slots_[previous],i,v.sound),soundOf(now,i,v.sound))) v.slot=current_;
         else release(i);
     }
     // Same step position in the new timing (exact when the tempo is unchanged).
@@ -233,7 +341,7 @@ void PatternRenderer::release(std::size_t part) noexcept {
 }
 void PatternRenderer::trigger(const PatternPlayback::Event& e) noexcept {
     const auto& d=current();
-    auto& v=voices_[std::size_t(e.part)];const auto& p=d.parts[std::size_t(e.part)];
+    auto& v=voices_[std::size_t(e.part)];const auto& p=soundOf(d,std::size_t(e.part),e.sound);
     if(!p.audio) return;
     // Shared amplifiers for Drum 6A/B and 7A/B.
     if(e.part==5 || e.part==6) release(std::size_t(e.part==5?6:5));
@@ -243,7 +351,7 @@ void PatternRenderer::trigger(const PatternPlayback::Event& e) noexcept {
     // Glide (manual p.48): a legato note slides from the sounding pitch
     // over the glide time; Glide Off changes pitch at once. Rolls always
     // retrigger, which disables it as on the ESX-1.
-    if(legato && p.glideFrames>0) {
+    if(legato && p.glideFrames>0 && (v.increment<0)==(increment<0)) {
         v.glide+=12.*std::log2(v.increment/increment);
         v.glideStep=v.glide/p.glideFrames;
     } else if(!legato) v.glide=v.glideStep=0;
@@ -257,10 +365,44 @@ void PatternRenderer::trigger(const PatternPlayback::Event& e) noexcept {
         v.phase=0;v.random=0x9e3779b9u*(++triggers_)^std::uint32_t(e.part+1);v.held=-2;
     }
     v.increment=increment;
-    v.gate=double(frame_)+e.gate;v.gain=e.gain;v.slot=current_;v.active=true;
+    v.gate=double(frame_)+e.gate;v.gain=e.gain;v.slot=current_;v.sound=e.sound;v.active=true;
 }
-void PatternRenderer::play(Voice& v,double& l,double& r,std::size_t part) noexcept {
-    const auto& p=slots_[std::size_t(v.slot)].parts[part];
+PatternRenderer::Live PatternRenderer::live(const PatternPlayback& data,const PatternPlayback::Part& p,std::size_t part,double local) const noexcept {
+    Live live{p.gain,p.pan,p.pitch,p.cutoff,p.damping,p.filterEg,p.egFrames,p.modDepth,p.modFrames};
+    if(data.curves.empty()) return live;
+    // Position in the pattern: each step moves linearly toward the next
+    // step's value, the last one toward the first.
+    const int count=data.bars*data.lastStep;
+    const double at=std::clamp(std::fmod(std::max(0.,local),data.cycleFrames)/data.stepFrames,0.,double(count));
+    const int n=std::min(count-1,int(at));
+    const double fraction=at-n;
+    const auto index=[&](int k){k%=count;return std::size_t((k/data.lastStep)*16+k%data.lastStep);};
+    using P=PartParameter;
+    for(const auto& c:data.curves) {
+        if(std::size_t(c.part)!=part) continue;
+        const double value=c.values[index(n)]+(c.values[index(n+1)]-c.values[index(n)])*fraction;
+        switch(c.parameter) {
+            case P::Level: live.gain=value/127.*p.levelScale;break;
+            case P::Pan: live.pan=value<64?(value-64)/64.:(value-64)/63.;break;
+            case P::Pitch: if(part!=9 && part!=10) live.pitch=drumPitch(value);break;
+            case P::Cutoff: live.cutoff=value;break;
+            case P::Resonance: live.damping=2./std::pow(30.,value/127.);break;
+            case P::EgIntensity: live.filterEg=std::max(1.,value)-64.;break;
+            case P::EgTime: live.egFrames=ampEgSeconds(int(std::lround(value)))*data.rate;break;
+            case P::ModSpeed: {
+                const int speed=int(std::lround(value));
+                live.modFrames=p.bpmSync?modulationSyncNotes(speed)*p.wholeFrames:data.rate/modulationHz(speed);
+                break;
+            }
+            case P::ModDepth: if(p.modEnabled) live.modDepth=std::max(1.,value)-64.;break;
+            default: break;
+        }
+    }
+    return live;
+}
+void PatternRenderer::play(Voice& v,double& l,double& r,std::size_t part,double local) noexcept {
+    const auto& data=slots_[std::size_t(v.slot)];
+    const auto& p=soundOf(data,part,v.sound);
     if(!p.audio || double(frame_)>=v.gate+64.) {v.active=false;return;}
     // The end marker is inclusive: fractional positions in the
     // last frame interpolate toward the loop head, not past PCM.
@@ -271,14 +413,15 @@ void PatternRenderer::play(Voice& v,double& l,double& r,std::size_t part) noexce
         if(v.fade==0) {v.active=false;return;}
         envelope*=double(v.fade--)/declickFrames_;
     }
-    // Modulation and glide, evaluated per frame.
-    double semitones=0,amp=1,pan=p.pan,cutoff=0;
-    if(p.modDepth!=0) {
+    // Smooth motion, modulation and glide, evaluated per frame.
+    const Live L=live(data,p,part,local);
+    double semitones=0,amp=1,pan=L.pan,cutoff=0;
+    if(L.modDepth!=0) {
         // Depth ±63 moves pitch by ±12 semitones, cutoff by ±63, pan
         // across the field and the level by ±100% (0 to twice). The EG is
         // strongest at the note start (manual p.49): with Amp it accents
         // the attack, or softens it with negative depth. All estimates.
-        const double m=p.modDepth/63.*modulation(v,p);
+        const double m=L.modDepth/63.*modulation(v,p,L.modFrames);
         switch(p.modDest) {
             case 0: semitones=m*12.;break;
             case 1: cutoff=m*63.;break;
@@ -287,7 +430,7 @@ void PatternRenderer::play(Voice& v,double& l,double& r,std::size_t part) noexce
         }
     }
     if(v.glide!=0) {semitones+=v.glide;v.glide=std::abs(v.glide)<=std::abs(v.glideStep)?0.:v.glide-v.glideStep;}
-    const double step=semitones!=0?v.increment*std::exp2(semitones/12.):v.increment;
+    const double step=(semitones!=0?v.increment*std::exp2(semitones/12.):v.increment)*L.pitch;
     const auto a=std::size_t(v.position);auto b=std::min<std::size_t>(a+1,v.end);
     if(a==v.end && loop) b=v.loop;
     const double fraction=v.position-a;
@@ -296,28 +439,28 @@ void PatternRenderer::play(Voice& v,double& l,double& r,std::size_t part) noexce
     // Amp EG from the trigger (legato notes don't restart it): Gate holds
     // full level, then closes with the declick fade; EG decays
     // exponentially to -60 dB at EG Time.
-    if(std::isfinite(p.egFrames)) {
+    if(std::isfinite(L.egFrames)) {
         const double t=double(v.age);
         if(p.decay) {
-            if(t>=p.egFrames) {v.active=false;return;}
-            envelope*=std::exp(-6.907755*t/p.egFrames);
+            if(t>=L.egFrames) {v.active=false;return;}
+            envelope*=std::exp(-6.907755*t/L.egFrames);
         } else {
-            if(t>=p.egFrames+declickFrames_) {v.active=false;return;}
-            envelope*=std::clamp((p.egFrames+declickFrames_-t)/declickFrames_,0.,1.);
+            if(t>=L.egFrames+declickFrames_) {v.active=false;return;}
+            envelope*=std::clamp((L.egFrames+declickFrames_-t)/declickFrames_,0.,1.);
         }
     }
     if(!loop) {
         const double remaining=p.reverse?(v.position-v.start+1):(v.end-v.position+1);
         envelope*=std::clamp(remaining/std::abs(step)/32.,0.,1.);
     }
-    const double gain=p.gain*v.gain*envelope*amp*0.5;
+    const double gain=L.gain*v.gain*envelope*amp*0.5;
     double vl=value(0),vr=p.stereo?value(1):vl;
-    if(p.filter>=0) filter(v,p,vl,vr,cutoff);
+    if(p.filter>=0) filter(v,p,L,vl,vr,cutoff);
     l+=vl*gain*(pan>0?1.-pan:1.);r+=vr*gain*(pan<0?1.+pan:1.);
     v.position+=step;++v.age;
     if(loop && v.position>=double(v.end)+1.) v.position=v.loop+std::fmod(v.position-v.loop,double(v.end-v.loop+1));
 }
-double PatternRenderer::modulation(Voice& v,const PatternPlayback::Part& p) noexcept {
+double PatternRenderer::modulation(Voice& v,const PatternPlayback::Part& p,double cycle) noexcept {
     // Waveform at the voice's phase, then one frame forward. LFOs are
     // bipolar (-1..1) and start at the beginning of their cycle; the EG
     // falls linearly from 1 to 0 over one cycle and stays there.
@@ -329,23 +472,23 @@ double PatternRenderer::modulation(Voice& v,const PatternPlayback::Part& p) noex
         case 1: w=f<0.5?1.:-1.;break;
         case 2: w=f<0.25?4.*f:f<0.75?2.-4.*f:4.*f-4.;break;
         case 3:
-            if(v.held<-1 || std::floor(v.phase)!=std::floor(v.phase-1./p.modFrames)) v.held=next();
+            if(v.held<-1 || std::floor(v.phase)!=std::floor(v.phase-1./cycle)) v.held=next();
             w=v.held;break;
         default: w=std::max(0.,1.-v.phase);break;
     }
-    v.phase+=1./p.modFrames;
+    v.phase+=1./cycle;
     return w;
 }
-void PatternRenderer::filter(Voice& v,const PatternPlayback::Part& p,double& l,double& r,double offset) const noexcept {
+void PatternRenderer::filter(Voice& v,const PatternPlayback::Part& p,const Live& L,double& l,double& r,double offset) const noexcept {
     // Filter EG: from the trigger (legato notes don't restart it, manual
     // p.49) the cutoff moves by EG Int and returns over EG Time, decaying
     // exponentially to 1%. EG Int ±63 spans the whole cutoff range; EG Time
     // 127 holds the offset. Curve and range are estimates.
-    double knob=p.cutoff+offset;
-    if(p.filterEg!=0) knob+=p.filterEg*2.*(std::isfinite(p.egFrames)?std::exp(-4.60517*double(v.age)/p.egFrames):1.);
+    double knob=L.cutoff+offset;
+    if(L.filterEg!=0) knob+=L.filterEg*2.*(std::isfinite(L.egFrames)?std::exp(-4.60517*double(v.age)/L.egFrames):1.);
     const double rate=current().rate,hz=std::min(filterCutoffHz(knob),0.45*rate);
     // Trapezoidal state variable filter: stable while the cutoff moves.
-    const double g=std::tan(3.14159265358979323846*hz/rate),k=p.damping;
+    const double g=std::tan(3.14159265358979323846*hz/rate),k=L.damping;
     const double a1=1./(1.+g*(g+k)),a2=g*a1,a3=g*a2;
     auto run=[&](double x,int c) {
         const double v3=x-v.s2[c],band=a1*v.s1[c]+a2*v3,low=v.s2[c]+a2*v.s1[c]+a3*v3;
@@ -365,9 +508,10 @@ void PatternRenderer::render(float* left,float* right,std::size_t count) noexcep
         if(!finished()) {
             const auto& d=current();
             while(event_<d.events.size() && double(frame_)>=cycleStart()+d.events[event_].frame) trigger(d.events[event_++]);
+            const double local=double(frame_)-cycleStart();
             for(std::size_t i=0;i<voices_.size();++i) {
-                if(tails_[i].active) play(tails_[i],l,r,i);
-                if(voices_[i].active) play(voices_[i],l,r,i);
+                if(tails_[i].active) play(tails_[i],l,r,i,local);
+                if(voices_[i].active) play(voices_[i],l,r,i,local);
             }
             // A short final fade for finite playback, without truncating loops.
             const double fade=loop_?1.:std::clamp((d.cycleFrames-(double(frame_)-cycleStart()))/64.,0.,1.);

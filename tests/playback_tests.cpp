@@ -450,9 +450,74 @@ void modulationAndGlide() {
     rejected=false;bad.parts[0].modType=0;bad.parts[0].modFrames=0;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
     check(rejected,"A modulation without a cycle length must be rejected");
 }
+void motionSequences() {
+    using esx::PartParameter;
+    const auto op=[](int row,int low){return row*0x20+low;};
+    const auto record=[](esx::Document& d,int operation,const std::vector<esx::PatternMotionEdit>& edits) {
+        const int slot=d.addPatternMotion(0,operation);check(slot>=0 && d.editPatternMotion(0,slot,edits),"Record a motion sequence");
+    };
+    const auto partEvents=[](const esx::PatternPlayback& p,int part) {std::vector<esx::PatternPlayback::Event> r;for(const auto& e:p.events) if(e.part==part) r.push_back(e);return r;};
+    const auto soundOf=[](const esx::PatternPlayback& p,const esx::PatternPlayback::Event& e)->const esx::PatternPlayback::Part& {return e.sound>=0?p.sounds[std::size_t(e.sound)]:p.parts[std::size_t(e.part)];};
+    // TrigHold: each note takes its step's value; steps without a value keep
+    // the last recorded one, wrapping around the pattern.
+    auto d=document();d.editPatternSteps(0,0,{{2,true},{5,true}});
+    record(d,op(0,0x0a),{{1,32},{5,127}});
+    d.setPatternPartParameter(0,0,PartParameter::MotionStatus,2);
+    auto p=esx::PatternPlayback::prepare(d,0);auto hits=partEvents(p,0);
+    const double scale=p.parts[0].levelScale;
+    check(hits.size()==4 && std::abs(soundOf(p,hits[0]).gain-scale)<1e-12 && std::abs(soundOf(p,hits[1]).gain-32/127.*scale)<1e-12 &&
+        std::abs(soundOf(p,hits[2]).gain-32/127.*scale)<1e-12 && std::abs(soundOf(p,hits[3]).gain-scale)<1e-12,
+        "TrigHold must give each note its step's level, holding the last value and wrapping");
+    check(p.sounds.size()<=2 && hits[1].sound==hits[2].sound && p.curves.empty(),"Notes with the same values must share one variant");
+    d.setPatternPartParameter(0,0,PartParameter::MotionStatus,0);
+    check(esx::PatternPlayback::prepare(d,0).sounds.empty(),"Motion Off must play the knob values");
+    // Smooth: continuous parameters become a curve, switches stay per note.
+    d.setPatternPartParameter(0,0,PartParameter::MotionStatus,1);p=esx::PatternPlayback::prepare(d,0);
+    check(p.curves.size()==1 && p.curves[0].part==0 && p.curves[0].parameter==PartParameter::Level && p.curves[0].values[0]==127 && p.curves[0].values[1]==32 && p.sounds.empty(),
+        "Smooth must turn a level motion into a curve");
+    record(d,op(0,0x0f),{{0,0},{1,127}});p=esx::PatternPlayback::prepare(d,0);hits=partEvents(p,0);
+    check(!soundOf(p,hits[0]).reverse && soundOf(p,hits[1]).reverse,"Switches like Reverse must stay per note even with Smooth (manual p.69)");
+    // Smooth level heard inside a note: from 127 at step 0 down to 32 at step 1.
+    auto smooth=document();smooth.editPatternSteps(0,0,{{1,false},{16,false}});smooth.setPatternPartParameter(0,0,PartParameter::Level,127);
+    const auto plain=render(esx::PatternPlayback::prepare(smooth,0),false,12000);
+    record(smooth,op(0,0x0a),{{0,127},{1,32},{2,32}});
+    auto moving=render(esx::PatternPlayback::prepare(smooth,0),false,12000);
+    check(std::abs(moving[2*3000]/plain[2*3000]-(127+32)/2./127)<0.01 && std::abs(moving[2*8000]/plain[2*8000]-32./127)<0.01,
+        "Smooth must move the level while the note sounds");
+    // Cutoff curves need the filter even when the knob leaves it open.
+    record(smooth,op(0,0x06),{{0,0}});
+    check(esx::PatternPlayback::prepare(smooth,0).parts[0].filter==0,"A Smooth cutoff motion must keep the filter running");
+    // Roll and start point per note.
+    auto rolls=document();record(rolls,op(0,0x0e),{{0,127},{1,0}});record(rolls,op(0,0x09),{{0,0},{1,127}});
+    rolls.setPatternPartParameter(0,0,PartParameter::MotionStatus,2);
+    p=esx::PatternPlayback::prepare(rolls,0);hits=partEvents(p,0);
+    check(hits.size()==3 && hits[0].retrigger && hits[1].retrigger && !hits[2].retrigger,"Roll must follow the motion per step");
+    check(soundOf(p,hits[2]).sample.start==47999 && soundOf(p,hits[0]).sample.start==0,"Start point must follow the motion per step");
+    // Pitch curve on a drum: two octaves up ends the one shot sooner.
+    auto pitch=document();pitch.editPatternSteps(0,0,{{1,false},{16,false}});
+    check(render(esx::PatternPlayback::prepare(pitch,0),false,30000)[2*20000]>0,"Without motion the one shot lasts a second");
+    record(pitch,op(0,0x04),{{0,127}});
+    p=esx::PatternPlayback::prepare(pitch,0);
+    check(p.curves.size()==1 && render(p,false,30000)[2*20000]==0,"A Smooth pitch motion must change the playback rate");
+    // Accent level motion (always TrigHold).
+    auto accent=document();accent.setPatternPartFlag(0,esx::PatternPartFlag::Accent,0,true);accent.setPatternPartParameter(0,15,PartParameter::Level,0);accent.editPatternSteps(0,15,{{0,false},{1,false}});
+    record(accent,0x1e0,{{0,0},{1,127}});accent.setPatternPartParameter(0,15,PartParameter::MotionStatus,2);
+    hits=partEvents(esx::PatternPlayback::prepare(accent,0),0);
+    check(hits[0].gain==1 && hits[1].gain==0.5,"The Accent level motion must set the accent per step");
+    // Effect motions wait for the effects.
+    auto fx=document();record(fx,0x1e5,{{0,10}});p=esx::PatternPlayback::prepare(fx,0);
+    check(p.sounds.empty() && p.curves.empty(),"Effect motions must not change the parts");
+    // Live replacement with variants and curves keeps the stream identical.
+    p=esx::PatternPlayback::prepare(d,0);const auto still=render(p,true,30000);
+    check(renderSwap(p,p,true,9000,30000)==still,"Replacing motion data with the same data must not alter the stream");
+    bool rejected=false;auto bad=p;bad.curves[0].values[3]=200;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
+    check(rejected,"A curve value out of range must be rejected");
+    rejected=false;bad=p;bad.events[0].sound=int(bad.sounds.size());try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
+    check(rejected,"An event naming a missing variant must be rejected");
+}
 int main(int argc,char** argv) {
     try {
-        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();
+        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();
         bool invalid=false;try {auto bad=simple();bad.events[0].part=esx::patternPlaybackParts;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {

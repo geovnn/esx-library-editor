@@ -163,6 +163,9 @@ struct PatternMotion {
 int patternMotionRow(int operation);
 // Effect 0..2 of a recorded effect edit, or -1.
 int patternMotionEffect(int operation);
+// Part parameter a part or Accent operation records (Accent: Level); none for
+// effects or operations that cannot be recorded.
+std::optional<PartParameter> patternMotionParameter(int operation);
 // "Drum 2 · Level", "FX1 · Edit 1"; throws for operations that cannot be recorded.
 std::string patternMotionName(int operation);
 // A value as the ESX-1 shows it: signed, L/C/R, On/Off, filter or LFO names.

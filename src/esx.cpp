@@ -692,6 +692,7 @@ int patternMotionRow(int operation) {
     if(operation>=0x1e0) return 15;
     return operation>>5;
 }
+std::optional<PartParameter> patternMotionParameter(int operation) {return motionParameter(operation);}
 int patternMotionEffect(int operation) {
     if(operation<0x1e4 || operation>=0x1f0) return -1;
     const int edit=(operation-0x1e4)%4;

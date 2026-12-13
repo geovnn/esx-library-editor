@@ -61,6 +61,7 @@ Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e 
 - Parte Slice (riga 13): `Document::sampleSliceSteps` (byte 39 dell'intestazione mono, dedotto) e `SampleSlice::step` (step più vicino all'inizio); gli eventi portano la regione della slice (`Event::region/start/end`), le voci la propria regione. Modello dedotto dai dati factory (89,6% degli step su una slice); niente rimappaggio per Beat diverso.
 - Filtri LPF/HPF/BPF/BPF+ ed EG del filtro: SVF trapezoidale per voce (`PatternRenderer::filter`), curve stimate `filterCutoffHz`/`filterDamping`, EG esponenziale sull'EG Time condiviso.
 - Modulazione (LFO Saw/Square/Triangle/S&H ed EG verso Pitch/Cutoff/Amp/Pan, BPM Sync) e glide Keyboard calcolati per campione nella voce (`PatternRenderer::modulation`); curve stimate `modulationHz`, `modulationSyncNotes`, `glideSteps`. EG→Amp letto come accento dell'attacco: da verificare.
+- Motion sequence delle parti e dell'Accent: TrigHold e parametri a scatti come varianti della parte per nota (`PatternPlayback::sounds`, `Event::sound`), Smooth come curve per step valutate per campione (`PatternPlayback::curves`, `PatternRenderer::live`). `patternMotionParameter` in `esx.hpp`. Motion degli effetti ignorata finché mancano gli effetti.
 - Non ancora: parti Stretch/Audio In, motion/FX/Valve Force, Song. Bus 3/4 incluso nel mix stereo. Dettagli e limiti in README.
 
 ### Song
@@ -101,7 +102,7 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 
 ## Verifiche
 
-Passati **4749 controlli in 10 suite CTest**, inclusi 3989 Pattern/Song/Globali e 156 playback; **256 controlli nativi UI** (158 Pattern, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
+Passati **4774 controlli in 10 suite CTest**, inclusi 3989 Pattern/Song/Globali e 181 playback; **256 controlli nativi UI** (158 Pattern, 38 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
 
 La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 
