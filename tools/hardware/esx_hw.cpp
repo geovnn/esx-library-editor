@@ -5,8 +5,13 @@
 #include "esx.hpp"
 #include "midi.hpp"
 #include "sysex.hpp"
+#include "test_patterns.hpp"
+#include "wav.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <cstdio>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -626,6 +631,7 @@ void usage() {
         "  esx-hw compare RIFERIMENTO ALTRO          (file .esx o cartella di copia)\n"
         "  esx-hw current-pattern USCITA --port NOME [--library FILE.esx]\n"
         "  esx-hw send-pattern FILE.esx A.01 --backup CARTELLA --port NOME [--channel 1-16]\n"
+        "  esx-hw make-tests LIBRERIA.esx CARTELLA     (pattern di prova e audio atteso)\n"
         "  esx-hw emulate FILE.esx [--name NOME] [--channel 1-16] [--verbose]\n"
         "  esx-hw selftest [FILE.esx] [--midi [--emulator PROGRAMMA]]\n\n"
         "Il canale, se omesso, è quello che la ESX-1 dichiara nella risposta di identità.\n"
@@ -652,6 +658,41 @@ int main(int argc, char** argv) {
             return compareMemories(memory(o.words[1]), memory(o.words[2])) ? 1 : 0;
         }
         if (command == "selftest") return selftest(o);
+        if (command == "make-tests") {
+            // Test patterns for the audio comparison, without the instrument:
+            // a copy of the library with them in D.53..D.64 (a source for
+            // send-pattern, never to load on the ESX-1), the audio the
+            // application expects for each, and a description.
+            if (o.words.size() != 3) { usage(); return 2; }
+            const fs::path dir = o.words[2];
+            if (fs::exists(dir)) throw std::runtime_error("La cartella esiste già: " + dir.string() + ".");
+            auto bytes = esxFile(o.words[1]);
+            const auto tests = makeTestPatterns(esx::Document::parse(bytes));
+            if (tests.size() > 12) throw std::runtime_error("Troppi pattern di prova per D.53-D.64.");
+            fs::create_directories(dir);
+            std::ostringstream text;
+            text << "Pattern di prova per il confronto audio (esx-hw make-tests)\nLibreria: " << o.words[1]
+                 << "\nAudio atteso: playback dell'app, 48 kHz stereo, due giri del pattern, senza Valve Force.\n\n";
+            for (std::size_t i = 0; i < tests.size(); ++i) {
+                const auto& t = tests[i];
+                const int number = 244 + int(i);
+                std::copy(t.pattern.begin(), t.pattern.end(), bytes.begin() + std::ptrdiff_t(filePatterns + std::size_t(number) * patternBytes));
+                esx::WavAudio wav{std::uint32_t(t.rate), 2, {}};
+                wav.pcm.reserve(t.expected.size());
+                for (float v : t.expected) wav.pcm.push_back(std::int16_t(std::lround(std::clamp(v, -1.f, 1.f) * 32767)));
+                char base[64];
+                std::snprintf(base, sizeof base, "%02d-%s", int(i + 1), t.code.c_str());
+                writeNewFile(dir / (std::string(base) + "-atteso.wav"), wav.encode());
+                text << patternName(number) << "  " << t.code << "  (" << std::fixed << std::setprecision(3) << t.cycleSeconds << " s per giro)\n  Suona: " << t.what
+                     << "\n  Misura: " << t.measure << "\n  Atteso: " << base << "-atteso.wav\n\n";
+                std::cout << patternName(number) << ' ' << t.code << '\n';
+            }
+            writeNewFile(dir / "pattern-di-prova.esx", bytes);
+            const auto t = text.str();
+            writeNewFile(dir / "prove.txt", Bytes(t.begin(), t.end()));
+            std::cout << tests.size() << " pattern di prova in " << dir.string() << '\n';
+            return 0;
+        }
         if (command == "emulate") {
             if (o.words.size() != 2) { usage(); return 2; }
             const int channel = std::max(0, channelOption(o));

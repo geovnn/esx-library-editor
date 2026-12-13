@@ -1,0 +1,177 @@
+#include "test_patterns.hpp"
+
+#include "pattern_playback.hpp"
+
+#include <cmath>
+#include <functional>
+#include <stdexcept>
+
+namespace esx::hw {
+namespace {
+
+constexpr std::size_t slot = 255;   // working pattern on the copy
+constexpr int drum1 = 0, keyboard1 = 9, keyboard2 = 10, accent = 15;
+// Gate bytes (*T7-1): (gate + 1) / 4 steps up to 32 steps.
+constexpr int gate4Steps = 15, gate7Steps = 27;
+
+void require(bool ok, const std::string& what) {
+    if (!ok) throw std::runtime_error("Pattern di prova: impostazione rifiutata (" + what + ").");
+}
+
+std::vector<float> render(const Document& d, int rate, int cycles, double& cycleSeconds) {
+    auto p = PatternPlayback::prepare(d, slot, rate);
+    cycleSeconds = p.cycleFrames / rate;
+    const auto frames = std::size_t(std::ceil(p.cycleFrames * cycles));
+    PatternRenderer r(std::move(p), true);
+    std::vector<float> out(frames * 2), left(512), right(512);
+    for (std::size_t at = 0; at < frames; at += 512) {
+        const auto n = std::min<std::size_t>(512, frames - at);
+        r.render(left.data(), right.data(), n);
+        for (std::size_t i = 0; i < n; ++i) {
+            out[(at + i) * 2] = left[i];
+            out[(at + i) * 2 + 1] = right[i];
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TestSamples findTestSamples(const Document& library) {
+    TestSamples found;
+    for (const auto& s : library.samples()) {
+        if (s.channels != 1) continue;
+        if (s.name == "Rim-3") found.click = s.number;
+        else if (s.name == "SynSin") found.sine = s.number;
+        else if (s.name == "Saw") found.saw = s.number;
+    }
+    std::string missing;
+    if (found.click < 0) missing += " Rim-3";
+    if (found.sine < 0) missing += " SynSin";
+    if (found.saw < 0) missing += " Saw";
+    if (!missing.empty()) throw std::runtime_error("Mancano nella libreria i campioni mono:" + missing + ".");
+    return found;
+}
+
+std::vector<TestPattern> makeTestPatterns(const Document& library, int rate, int cycles) {
+    const auto samples = findTestSamples(library);
+    auto d = Document::parse(library.serialize());
+    std::vector<TestPattern> out;
+
+    auto build = [&](const std::string& code, int tenthsBpm, const std::string& what, const std::string& measure,
+                     const std::function<void()>& setup) {
+        // Always reset: a pattern recognised as Init may still hold steps
+        // past its length (factory D.64 has 32 in Drum 1). false = no change.
+        d.resetPattern(slot);
+        if (d.patterns()[slot].name != code) require(d.renamePattern(slot, code), "nome");
+        if (std::lround(d.patterns()[slot].tempo * 10) != tenthsBpm) require(d.setPatternTempo(slot, tenthsBpm), "tempo");
+        setup();
+        TestPattern t{code, what, measure, {}, {}, rate, 0};
+        const auto bytes = d.serialize();
+        const auto start = bytes.begin() + 0x200 + std::ptrdiff_t(slot * 4280);
+        t.pattern.assign(start, start + 4280);
+        t.expected = render(d, rate, cycles, t.cycleSeconds);
+        out.push_back(std::move(t));
+    };
+    // Setters report whether something changed: a value already there is fine.
+    auto param = [&](int part, PartParameter parameter, int value, const char* what) {
+        if (d.patternPartParameter(slot, part, parameter) != value) require(d.setPatternPartParameter(slot, part, parameter, value), what);
+    };
+    auto drum = [&](int part, int sample, std::vector<int> steps, int level, int pan = 64) {
+        require(d.setPatternSample(slot, part, sample), "campione");
+        param(part, PartParameter::Level, level, "livello");
+        param(part, PartParameter::Pan, pan, "pan");
+        PatternSteps on;
+        for (int s : steps) on[std::size_t(s)] = true;
+        if (d.patternSteps(slot, part) != on) require(d.setPatternSteps(slot, part, on), "step");
+    };
+    // A held Keyboard note: Amp EG Gate unless `eg` gives an EG Time.
+    auto note = [&](int part, int sample, int step, int key, int gate, int eg = -1) {
+        require(d.setPatternSample(slot, part, sample), "campione");
+        param(part, PartParameter::Level, 127, "livello");
+        if (eg >= 0) {
+            param(part, PartParameter::AmpEg, 1, "Amp EG");
+            param(part, PartParameter::EgTime, eg, "EG Time");
+        }
+        require(d.editPatternSteps(slot, part, {PatternStepEdit{step, true, key, gate}}), "nota");
+    };
+    const std::vector<int> quarters{0, 4, 8, 12}, all{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, five{0, 3, 6, 9, 12};
+
+    build("CLICK", 1200, "Drum 1 Rim-3 livello 127 sugli step 1, 5, 9, 13; 120 BPM.",
+          "Ritardo fra start MIDI e primo click; distanza fra i click (atteso 0,5 s).",
+          [&] { drum(drum1, samples.click, quarters, 127); });
+    build("TEMPO", 1234, "Drum 1 Rim-3 livello 127 su tutti i 16 step; 123,4 BPM.",
+          "Distanza fra gli step (attesa 60 / 123,4 / 4 = 0,1216 s) e deriva su più giri.",
+          [&] { drum(drum1, samples.click, all, 127); });
+    build("SWING62", 1200, "Come TEMPO a 120 BPM con Swing 62%.",
+          "Ritardo degli step pari rispetto alla griglia diritta.",
+          [&] {
+              drum(drum1, samples.click, all, 127);
+              require(d.setPatternParameter(slot, PatternParameter::Swing, 62), "swing");
+          });
+    build("SWING75", 1200, "Come TEMPO a 120 BPM con Swing 75%.",
+          "Ritardo degli step pari rispetto alla griglia diritta.",
+          [&] {
+              drum(drum1, samples.click, all, 127);
+              require(d.setPatternParameter(slot, PatternParameter::Swing, 75), "swing");
+          });
+    build("LIVELLI", 1200, "Drum 1-5 Rim-3 con livello 127, 100, 75, 50, 25 sugli step 1, 4, 7, 10, 13.",
+          "Picco di ogni click rispetto al primo: curva del livello.",
+          [&] {
+              const int levels[5] = {127, 100, 75, 50, 25};
+              for (int p = 0; p < 5; ++p) drum(drum1 + p, samples.click, {five[std::size_t(p)]}, levels[p]);
+          });
+    build("ACCENTO", 1200, "Drum 1 Rim-3 livello 100 sugli step 1, 5, 9, 13; Accent livello 127 attivo solo sugli step 5 e 13 (nel pattern Init è attivo su tutti).",
+          "Picco dei click accentati rispetto agli altri.",
+          [&] {
+              drum(drum1, samples.click, quarters, 100);
+              param(accent, PartParameter::Level, 127, "livello accento");
+              // Init has every Accent step on (all hits strong): keep only 5 and 13.
+              PatternSteps strong;
+              strong[4] = strong[12] = true;
+              if (d.patternSteps(slot, accent) != strong) require(d.setPatternSteps(slot, accent, strong), "accento");
+          });
+    build("PAN", 1200, "Drum 1-5 Rim-3 livello 127 con Pan 0, 32, 64, 96, 127 sugli step 1, 4, 7, 10, 13.",
+          "Livello di ogni click a sinistra e a destra: legge del panorama.",
+          [&] {
+              const int pans[5] = {0, 32, 64, 96, 127};
+              for (int p = 0; p < 5; ++p) drum(drum1 + p, samples.click, {five[std::size_t(p)]}, 127, pans[p]);
+          });
+    build("PITCH", 1200, "Keyboard 1 SynSin, note C3, C4, C5 sugli step 1, 6, 11, gate 4 step.",
+          "Frequenza di ogni nota: intonazione del campione e passo delle note.",
+          [&] {
+              note(keyboard1, samples.sine, 0, 48, gate4Steps);
+              require(d.editPatternSteps(slot, keyboard1, {PatternStepEdit{5, true, 60, gate4Steps}, PatternStepEdit{10, true, 72, gate4Steps}}), "note");
+          });
+    build("AMPEG1", 600, "Keyboard 1 SynSin Amp EG EG Time 32 sullo step 1, Keyboard 2 EG Time 96 sullo step 9; C4, gate 7 step; 60 BPM.",
+          "Inviluppo di ampiezza: tempo per scendere di 20 e 40 dB.",
+          [&] {
+              note(keyboard1, samples.sine, 0, 60, gate7Steps, 32);
+              note(keyboard2, samples.sine, 8, 60, gate7Steps, 96);
+          });
+    build("AMPEG2", 600, "Come AMPEG1 con EG Time 64 e 127.",
+          "Inviluppo di ampiezza: tempo per scendere di 20 e 40 dB.",
+          [&] {
+              note(keyboard1, samples.sine, 0, 60, gate7Steps, 64);
+              note(keyboard2, samples.sine, 8, 60, gate7Steps, 127);
+          });
+    build("FILTRO", 1200, "Keyboard 1 Saw LPF Cutoff 40 sullo step 1, Keyboard 2 Saw LPF Cutoff 90 sullo step 9; C3, gate 7 step.",
+          "Spettro della parte sostenuta: frequenza di taglio per i due valori.",
+          [&] {
+              note(keyboard1, samples.saw, 0, 48, gate7Steps);
+              note(keyboard2, samples.saw, 8, 48, gate7Steps);
+              param(keyboard1, PartParameter::Cutoff, 40, "cutoff");
+              param(keyboard2, PartParameter::Cutoff, 90, "cutoff");
+          });
+    build("RISONAN", 1200, "Keyboard 1 Saw LPF Cutoff 64 Resonance 0 sullo step 1, Keyboard 2 Cutoff 64 Resonance 110 sullo step 9; C3, gate 7 step.",
+          "Spettro: altezza del picco di risonanza.",
+          [&] {
+              note(keyboard1, samples.saw, 0, 48, gate7Steps);
+              note(keyboard2, samples.saw, 8, 48, gate7Steps);
+              for (int p : {keyboard1, keyboard2}) param(p, PartParameter::Cutoff, 64, "cutoff");
+              param(keyboard2, PartParameter::Resonance, 110, "risonanza");
+          });
+    return out;
+}
+
+}  // namespace esx::hw
