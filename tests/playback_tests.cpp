@@ -649,9 +649,71 @@ void valveForce() {
     bool rejected=false;auto bad=quiet;bad.tubeGain=2;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
     check(rejected,"A tube gain above 1 must be rejected");
 }
+void stretchParts() {
+    // Preparation: Stretch Step sixteenths at the pattern tempo cover the
+    // sample, whatever its own rate (1 s of audio over 4 sixteenths of 0.125 s).
+    auto d=document();
+    std::size_t mono=0,stereo=0;
+    for(std::size_t i=0;i<d.samples().size();++i) (d.samples()[i].number==0?mono:stereo)=i;
+    check(d.setSampleStretch(mono,4) && d.setPatternSample(0,11,0),"Assign a stretch sample to Stretch 1");
+    d.editPatternSteps(0,11,{{0,true},{8,true}});
+    auto p=esx::PatternPlayback::prepare(d,0);
+    check(p.parts[11].audio && p.parts[11].stretch==2 && !p.parts[11].sample.loop && p.parts[0].stretch==0,"Stretch 1 must play its sample over 4 sixteenths at 120 BPM");
+    check(std::count_if(p.events.begin(),p.events.end(),[](const auto& e){return e.part==11 && e.pitch==1 && std::isinf(e.gate);})==2,"Stretch steps play like drum steps");
+    d.setPatternTempo(0,600);
+    check(esx::PatternPlayback::prepare(d,0).parts[11].stretch==1,"At the sample's own tempo the stretch speed is 1");
+    check(d.setSampleStretch(mono,0),"Turn the sample's Stretch Step off");
+    check(!esx::PatternPlayback::prepare(d,0).parts[11].audio,"A sample without Stretch Step must not play on a Stretch part");
+    // A stereo stretch sample plays on Stretch 1 and silences Stretch 2 (manual p.31).
+    check(d.setSampleStretch(mono,4) && d.setSampleStretch(stereo,8) && d.setPatternSample(0,12,0) && d.setPatternSample(0,11,256),"Stereo stretch sample on Stretch 1");
+    d.editPatternSteps(0,12,{{0,true}});
+    p=esx::PatternPlayback::prepare(d,0);
+    check(p.parts[11].stereo && !p.parts[12].audio && std::abs(p.parts[11].stretch-24000./(8*12000.))<1e-12,"A stereo stretch sample uses Stretch 1 and 2");
+    // Rendering. Equal speeds: exactly the unstretched sound.
+    auto plain=tone(100,48000);
+    const auto dry=render(plain,false,48000);
+    auto same=plain;same.parts[0].stretch=1;
+    const auto unchanged=render(same,false,48000);
+    double difference=0;for(std::size_t i=0;i<dry.size();++i) difference=std::max(difference,double(std::abs(dry[i]-unchanged[i])));
+    check(difference<1e-6,"Stretch speed 1 at the original pitch must play the sample unchanged");
+    const double level=rms(dry,2000,40000);
+    // Faster tempo: half the length, same pitch, steady level.
+    auto fast=plain;fast.parts[0].stretch=2;
+    auto mix=render(fast,false,48000);
+    check(rms(mix,22000,23000)>0.9*level && rms(mix,24100,26000)==0,"Stretch speed 2 must last half as long");
+    check(std::abs(crossings(mix,2000,22000)-400)<=4,"Stretch speed 2 must keep the pitch");
+    // Slower tempo: twice the length, same pitch, no beating between grains.
+    auto slow=tone(100,48000);slow.stepFrames=slow.cycleFrames=100000;slow.parts[0].stretch=0.5;
+    mix=render(slow,false,100000);
+    check(rms(mix,94000,95000)>0.9*level && rms(mix,96100,98000)==0,"Stretch speed 0.5 must last twice as long");
+    check(std::abs(crossings(mix,2000,92000)-1800)<=6,"Stretch speed 0.5 must keep the pitch");
+    bool steady=true;for(std::size_t from=2000;from<92000;from+=1000) steady&=std::abs(rms(mix,from,from+1000)/level-1)<0.05;
+    check(steady,"Aligned grains must keep a stretched tone at a steady level");
+    auto odd=slow;odd.parts[0].stretch=0.7;mix=render(odd,false,100000);
+    steady=true;for(std::size_t from=2000;from<66000;from+=1000) steady&=std::abs(rms(mix,from,from+1000)/level-1)<0.05;
+    check(steady && std::abs(crossings(mix,2000,66000)-1280)<=6,"Any stretch speed keeps level and pitch");
+    // Pitch changes the pitch, not the length.
+    auto high=plain;high.parts[0].stretch=1;high.parts[0].pitch=2;
+    mix=render(high,false,48000);
+    check(rms(mix,46000,47000)>0.9*level && std::abs(crossings(mix,2000,46000)-1760)<=8,"Pitch on a Stretch part must not change its length");
+    check(rms(render(high,false,48000),2000,46000)>0.95*level,"A pitched stretch keeps its level");
+    // Reverse plays from the end for the same stretched length.
+    auto back=fast;back.parts[0].reverse=true;
+    mix=render(back,false,48000);
+    check(rms(mix,22000,23000)>0.9*level && rms(mix,24100,26000)==0,"Reverse stretch must last the same time");
+    // A stereo stretch keeps its channels apart.
+    auto wide=tone(100,48000,2);wide.parts[0].stretch=0.8;wide.stepFrames=wide.cycleFrames=60000;
+    mix=render(wide,false,60000);
+    check(std::abs(rms(mix,2000,58000,1)-16000/32768.*0.5)<0.01 && std::abs(rms(mix,2000,58000)/level-1)<0.05,"A stereo stretch must keep both channels");
+    for(double bad:{-1.,std::nan("")}) {
+        bool rejected=false;auto wrong=plain;wrong.parts[0].stretch=bad;
+        try {esx::PatternRenderer::validate(wrong);}catch(const std::runtime_error&) {rejected=true;}
+        check(rejected,"An invalid stretch speed must be rejected");
+    }
+}
 int main(int argc,char** argv) {
     try {
-        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();effects();moreEffects();valveForce();
+        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();effects();moreEffects();valveForce();stretchParts();
         bool invalid=false;try {auto bad=simple();bad.events[0].part=esx::patternPlaybackParts;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {

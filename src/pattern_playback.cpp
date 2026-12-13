@@ -136,9 +136,8 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
     const auto accentSteps=doc.patternSteps(index,15);
     const double accentLevel=std::clamp(doc.patternPartParameter(index,15,PartParameter::Level),0,127)/127.;
     for(int row=0;row<patternPlaybackParts;++row) {
-        // The Stretch parts need time stretching, which isn't implemented.
-        if(row==11 || row==12 || patternStereoMaster(pattern,row)>=0) continue;
-        const bool keyboard=row==9 || row==10,slicePart=row==13;
+        if(patternStereoMaster(pattern,row)>=0) continue;
+        const bool keyboard=row==9 || row==10,slicePart=row==13,stretchPart=row==11 || row==12;
         const bool audible=doc.patternSoloMode(index)?doc.patternPartSoloed(index,row):!doc.patternPartFlag(index,PatternPartFlag::Mute,row);
         if(!audible) continue;
         const auto number=pattern.assignments[std::size_t(row)];
@@ -163,7 +162,7 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
         // slice the sample doesn't have stays silent rather than playing
         // the whole waveform in its place.
         std::optional<SampleSlice> region;
-        if(!slicePart && found->channels==1 && found->slice && doc.patternPartSlice(index,row)>=0) {
+        if(patternPartHasSlice(row) && found->channels==1 && found->slice && doc.patternPartSlice(index,row)>=0) {
             const auto slices=doc.sampleSlices(*found);
             const auto chosen=std::size_t(doc.patternPartSlice(index,row));
             if(chosen>=slices.size() || slices[chosen].length==0) continue;
@@ -181,7 +180,10 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
             part.sample.start=region->start;part.sample.end=region->start+region->length-1;part.sample.loop.reset();
         } else if(found->start>found->end || found->end>=cache.at(number)->frames()) throw std::runtime_error("Marker del campione non validi.");
         part.audio=cache.at(number);
-        part.stereo=found->channels==2 && (row==0 || row==2);
+        part.stereo=found->channels==2 && (row==0 || row==2 || row==11);
+        // Stretch Step (stored as steps - 1) sixteenths at the pattern tempo
+        // cover the sample from its start to its end marker.
+        if(stretchPart) part.stretch=double(part.sample.end-part.sample.start+1)/((found->stretch+1)*outputRate*15./pattern.tempo);
         // Manual p.41: the loop point is ignored for drum parts (one shot);
         // slices play one shot too.
         if(!keyboard) part.sample.loop.reset();
@@ -320,7 +322,7 @@ void PatternRenderer::validate(const PatternPlayback& data) {
         if(p.modType<0 || p.modType>4 || p.modDest<0 || p.modDest>3 || !(p.modDepth>=-63 && p.modDepth<=63) || !(p.modFrames>=1) || !std::isfinite(p.modFrames) ||
             !(p.glideFrames>=0) || !std::isfinite(p.glideFrames))
             throw std::runtime_error("Modulazione del playback non valida.");
-        if(!(p.levelScale>=0) || !std::isfinite(p.levelScale) || !(p.wholeFrames>0) || !std::isfinite(p.wholeFrames) || p.fxSend<-1 || p.fxSend>2)
+        if(!(p.levelScale>=0) || !std::isfinite(p.levelScale) || !(p.wholeFrames>0) || !std::isfinite(p.wholeFrames) || p.fxSend<-1 || p.fxSend>2 || !(p.stretch>=0) || !std::isfinite(p.stretch))
             throw std::runtime_error("Campione del playback non valido.");
     };
     for(const auto& p:data.parts) check(p);
@@ -340,6 +342,7 @@ PatternRenderer::PatternRenderer(PatternPlayback data,bool loop):loop_(loop) {
     validate(data);
     slots_[0]=std::move(data);
     declickFrames_=std::max(1,int(std::lround(current().rate*0.002)));
+    grainFrames_=std::round(current().rate*0.04);
     for(auto& e:effects_) e.prepare(current().rate);
 }
 bool PatternRenderer::finished() const noexcept {return !loop_ && double(frame_)-cycleStart()>=current().cycleFrames;}
@@ -406,6 +409,7 @@ void PatternRenderer::trigger(const PatternPlayback::Event& e) noexcept {
         v.start=e.region?e.start:p.sample.start;v.end=e.region?e.end:p.sample.end;
         v.looping=!e.region && p.sample.loop;v.loop=v.looping?*p.sample.loop:0;
         v.position=p.reverse?v.end:v.start;v.age=0;v.fade=-1;
+        v.anchor=v.grains[0]=v.grains[1]=v.position;v.grain=0.5;
         for(int c=0;c<2;++c) v.s1[c]=v.s2[c]=0;
         // Modulation restarts with the note, not with legato ones (p.48).
         v.phase=0;v.random=0x9e3779b9u*(++triggers_)^std::uint32_t(e.part+1);v.held=-2;
@@ -455,7 +459,8 @@ void PatternRenderer::play(Voice& v,double (&bus)[5][2],std::size_t part,double 
     if(!p.audio || double(frame_)>=v.gate+64.) {v.active=false;return;}
     // The end marker is inclusive: fractional positions in the
     // last frame interpolate toward the loop head, not past PCM.
-    if(v.position<v.start || v.position>=double(v.end)+1.) {v.active=false;return;}
+    const double head=p.stretch>0?v.anchor:v.position;
+    if(head<v.start || head>=double(v.end)+1.) {v.active=false;return;}
     const bool loop=v.looping && !p.reverse;
     double envelope=std::min(1.,double(v.age+1)/32.);
     if(v.fade>=0) {
@@ -499,16 +504,88 @@ void PatternRenderer::play(Voice& v,double (&bus)[5][2],std::size_t part,double 
         }
     }
     if(!loop) {
-        const double remaining=p.reverse?(v.position-v.start+1):(v.end-v.position+1);
-        envelope*=std::clamp(remaining/std::abs(step)/32.,0.,1.);
+        const double remaining=p.reverse?(head-v.start+1):(v.end-head+1);
+        envelope*=std::clamp(remaining/(p.stretch>0?p.stretch:std::abs(step))/32.,0.,1.);
     }
     const double gain=L.gain*v.gain*envelope*amp*0.5;
-    double vl=value(0),vr=p.stereo?value(1):vl;
+    double vl,vr;
+    if(p.stretch>0) stretch(v,p,step,vl,vr);
+    else {vl=value(0);vr=p.stereo?value(1):vl;}
     if(p.filter>=0) filter(v,p,L,vl,vr,cutoff);
     auto& out=bus[p.individual?4:std::size_t(p.fxSend+1)];
     out[0]+=vl*gain*(pan>0?1.-pan:1.);out[1]+=vr*gain*(pan<0?1.+pan:1.);
-    v.position+=step;++v.age;
+    if(p.stretch<=0) v.position+=step;
+    ++v.age;
     if(loop && v.position>=double(v.end)+1.) v.position=v.loop+std::fmod(v.position-v.loop,double(v.end-v.loop+1));
+}
+namespace {
+// A frame of the voice's sample, linearly interpolated; silent outside its
+// markers.
+double frameAt(const PatternPlayback::Part& p,std::uint32_t start,std::uint32_t end,double position,int ch) noexcept {
+    if(!(position>=start && position<=double(end))) return 0.;
+    const auto channels=std::size_t(p.audio->channels);
+    const auto a=std::size_t(position);const auto b=std::min<std::size_t>(a+1,end);
+    const double fraction=position-double(a);
+    return (p.audio->pcm[a*channels+std::size_t(ch)]*(1.-fraction)+p.audio->pcm[b*channels+std::size_t(ch)]*fraction)/32768.;
+}
+}
+double PatternRenderer::align(const Voice& v,const PatternPlayback::Part& p,double nominal,double other,double step) noexcept {
+    // WSOLA: within 10 ms of the nominal start, the grain starts where the
+    // half grain it fades in over matches best (normalised correlation,
+    // every 4th frame) what the other grain plays while fading out, so the
+    // two don't cancel or beat. A coarse search, then a fine one; on equal
+    // matches the nearest start wins, so equal speeds keep the nominal one.
+    const auto mono=[&](double at){return p.stereo?frameAt(p,v.start,v.end,at,0)+frameAt(p,v.start,v.end,at,1):frameAt(p,v.start,v.end,at,0);};
+    const int points=std::clamp(int(grainFrames_/8.),1,int(reference_.size()));
+    const double stride=4.*step;
+    double energy=0;
+    for(int n=0;n<points;++n) {reference_[std::size_t(n)]=mono(other+n*stride);energy+=reference_[std::size_t(n)]*reference_[std::size_t(n)];}
+    if(energy<1e-12) return nominal;
+    const auto score=[&](double at) {
+        double dot=0,power=0;
+        for(int n=0;n<points;++n) {const double x=mono(at+n*stride);dot+=reference_[std::size_t(n)]*x;power+=x*x;}
+        return power>0?dot/std::sqrt(power):0.;
+    };
+    double best=nominal,bestScore=score(nominal);
+    const double margin=1e-9*std::sqrt(energy);
+    const auto consider=[&](double at) {
+        if(at<v.start || at>double(v.end)) return;
+        const double s=score(at);
+        if(s>bestScore+margin) {bestScore=s;best=at;}
+    };
+    const int reach=std::max(1,int(0.01*p.audio->rate)),coarse=std::max(1,int(p.audio->rate/6000));
+    for(int d=coarse;d<=reach;d+=coarse) {consider(nominal+d);consider(nominal-d);}
+    const double centre=best;
+    for(int d=1;d<coarse;++d) {consider(centre+d);consider(centre-d);}
+    return best;
+}
+void PatternRenderer::stretch(Voice& v,const PatternPlayback::Part& p,double step,double& l,double& r) noexcept {
+    // Time stretching by overlap-add (estimate; Korg doesn't document its
+    // method): two grains of 40 ms with Hann windows half a grain apart,
+    // which add up to a constant level. Each grain reads at the pitch speed
+    // (step); the anchor moves at the stretch speed. A grain whose window
+    // ends starts again near where its centre lands on the anchor, aligned
+    // by align(): at equal speeds both read the same frames and the sample
+    // plays unchanged. At the trigger the first grain plays the attack at
+    // full level while the second one starts.
+    const double move=p.stretch*(p.reverse?-1.:1.);
+    const auto restart=[&](int k) {
+        const double nominal=std::clamp(v.anchor+grainFrames_*0.5*(move-step),double(v.start),double(v.end));
+        v.grains[k]=align(v,p,nominal,v.grains[1-k],step);
+    };
+    if(v.age==0) restart(1);
+    const double s=std::sin(3.14159265358979323846*v.grain),w[2]={s*s,1.-s*s};
+    l=r=0;
+    for(int k=0;k<2;++k) {
+        const double x=frameAt(p,v.start,v.end,v.grains[k],0);
+        l+=w[k]*x;r+=w[k]*(p.stereo?frameAt(p,v.start,v.end,v.grains[k],1):x);
+        v.grains[k]+=step;
+    }
+    v.anchor+=move;
+    const double before=v.grain;
+    v.grain+=1./grainFrames_;
+    if(before<0.5 && v.grain>=0.5) restart(1);
+    if(v.grain>=1.) {v.grain-=1.;restart(0);}
 }
 double PatternRenderer::modulation(Voice& v,const PatternPlayback::Part& p,double cycle) noexcept {
     // Waveform at the voice's phase, then one frame forward. LFOs are

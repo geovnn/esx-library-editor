@@ -914,7 +914,7 @@ public:
         tubeLabel->SetToolTip(tubeTip);tubeGain_->SetToolTip(tubeTip);
         tubeGain_->Bind(wxEVT_SLIDER,[this](wxCommandEvent&){syncPatternPlayback();});
         auto* previewNote=label(browser,"Anteprima software",10,false,true);
-        const auto limits=wxString::FromUTF8("Le modifiche, Annulla e il cambio di pattern si sentono subito, senza fermare l'ascolto.\nSenza le parti Stretch e Audio In; la parte Slice segue una lettura delle slice ricavata dai dati di fabbrica.\nLe uscite 3/4 sono incluse nel mix stereo. Pitch, livello, pan, accent, filtri, modulazione, glide, effetti, Valve Force e durata dell'EG Time sono un'approssimazione software.");
+        const auto limits=wxString::FromUTF8("Le modifiche, Annulla e il cambio di pattern si sentono subito, senza fermare l'ascolto.\nSenza la parte Audio In; la parte Slice segue una lettura delle slice ricavata dai dati di fabbrica.\nLe uscite 3/4 sono incluse nel mix stereo. Pitch, livello, pan, accent, filtri, modulazione, glide, effetti, Valve Force, time-stretch delle parti Stretch e durata dell'EG Time sono un'approssimazione software.");
         previewNote->SetToolTip(limits);patternPlay_->SetToolTip(limits);
         transport->Add(patternPlay_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,8);transport->Add(patternLoop_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
         transport->Add(tubeLabel,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,4);transport->Add(tubeGain_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);

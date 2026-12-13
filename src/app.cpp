@@ -979,7 +979,7 @@ private:
         stretch_=field("Stretch step",stretchValues); level_=field("Play level",levelValues);
         stretch_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){changeSampleParameter(true);});
         level_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){changeSampleParameter(false);});
-        stretch_->SetToolTip(wxString::FromUTF8("Lunghezza per lo stretch ESX: Off oppure 1–128 sedicesimi. I valori grezzi 128–254 equivalgono a Off e restano invariati finché non scegli un altro valore. L'anteprima non simula lo stretch."));
+        stretch_->SetToolTip(wxString::FromUTF8("Lunghezza per lo stretch ESX: Off oppure 1–128 sedicesimi. I valori grezzi 128–254 equivalgono a Off e restano invariati finché non scegli un altro valore. L'ascolto del campione non applica lo stretch; il playback del pattern sì, con un'approssimazione software."));
         level_->SetToolTip("Livello di ascolto e del campione ESX: 0 dB oppure +12 dB. Il PCM originale resta invariato.");
         properties->Add(grid,1,wxEXPAND|wxALL,12); ins->Add(properties,0,wxEXPAND|wxBOTTOM,14);
         usage_=label(inspector,"Assegnazioni nei pattern",11,true); ins->Add(usage_,0,wxBOTTOM,5);

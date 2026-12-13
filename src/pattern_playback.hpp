@@ -6,8 +6,8 @@
 #include <memory>
 
 namespace esx {
-// Rows the renderer knows: Drum 1..9A/B (0..8), Keyboard 1/2 (9, 10), the
-// Stretch rows (11, 12, never prepared) and the Slice part (13).
+// Rows the renderer knows: Drum 1..9A/B (0..8), Keyboard 1/2 (9, 10),
+// Stretch 1/2 (11, 12) and the Slice part (13).
 constexpr int patternPlaybackParts=14;
 // Amp EG time of TABLE6/7 EG Time 0..127 in seconds (estimate; 127 = none).
 double ampEgSeconds(int raw);
@@ -58,6 +58,10 @@ struct PatternPlayback {
         // On the 3/4 output: no effects and no Valve Force (p.42), mixed
         // into the stereo preview.
         bool individual=false;
+        // Stretch parts (manual p.31): source frames the note moves through
+        // per output frame, so the sample lasts its Stretch Step sixteenths
+        // at the pattern tempo whatever its pitch; 0 for the other parts.
+        double stretch=0;
         bool reverse=false,stereo=false,decay=false;
     };
     // retrigger: a roll repeat, which restarts even when gates overlap.
@@ -102,7 +106,10 @@ class PatternRenderer {
     // trigger; held: the current S&H value; glide: semitones still to
     // slide, by glideStep per frame.
     // sound: the Event's sound.
-    struct Voice {double position=0,increment=1,gate=0,gain=0,s1[2]{},s2[2]{},phase=0,held=0,glide=0,glideStep=0;std::uint64_t age=0;std::uint32_t start=0,end=0,loop=0,random=1;int fade=-1,slot=0,sound=-1;bool active=false,looping=false;};
+    // Stretch voices: anchor is where the note is in the sample, moving at
+    // the part's stretch speed; two grains read around it at the pitch
+    // speed, half a grain apart (grain is the first one's window phase).
+    struct Voice {double position=0,increment=1,gate=0,gain=0,s1[2]{},s2[2]{},phase=0,held=0,glide=0,glideStep=0,anchor=0,grains[2]{},grain=0;std::uint64_t age=0;std::uint32_t start=0,end=0,loop=0,random=1;int fade=-1,slot=0,sound=-1;bool active=false,looping=false;};
     // Parameters of a sounding voice after the Smooth motion curves.
     struct Live {double gain,pan,pitch,cutoff,damping,filterEg,egFrames,modDepth,modFrames;};
     // The current data and the previous one, which tails cut by replace()
@@ -127,6 +134,13 @@ class PatternRenderer {
     void release(std::size_t part) noexcept;
     // bus: L/R output (0), the inputs of FX1..FX3 (1..3) and the 3/4 output (4).
     void play(Voice& v,double (&bus)[5][2],std::size_t part,double local) noexcept;
+    // One frame of a Stretch voice at grain speed step; moves it on.
+    void stretch(Voice& v,const PatternPlayback::Part& p,double step,double& l,double& r) noexcept;
+    // Start of a restarted grain near nominal that best continues the other
+    // grain (at other); reference_ holds what that one is about to play.
+    double align(const Voice& v,const PatternPlayback::Part& p,double nominal,double other,double step) noexcept;
+    double grainFrames_=1920;
+    std::array<double,1024> reference_{};
     void filter(Voice& v,const PatternPlayback::Part& p,const Live& live,double& l,double& r,double offset) const noexcept;
     double modulation(Voice& v,const PatternPlayback::Part& p,double cycle) noexcept;
     Live live(const PatternPlayback& data,const PatternPlayback::Part& p,std::size_t part,double local) const noexcept;
