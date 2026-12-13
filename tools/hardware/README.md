@@ -16,7 +16,8 @@ cmake --build build-hw --target esx-hw
 3. `esx-hw ports` elenca le porte; `esx-hw inquiry --port NOME` chiede alla ESX chi è e su che canale risponde.
 4. `esx-hw backup CARTELLA --port NOME` scarica impostazioni globali, song e i quattro banchi in una cartella nuova. A velocità MIDI servono circa sette minuti.
 5. `esx-hw compare LIBRERIA.esx CARTELLA` confronta la copia con il file salvato su scheda.
-6. Solo dopo, se concordato: `esx-hw send-pattern LIBRERIA.esx A.01 --backup CARTELLA --port NOME` sostituisce il pattern in modifica e lo rilegge.
+6. `esx-hw current-pattern FILE --port NOME --library LIBRERIA.esx` salva il pattern in modifica e dice a quale pattern della libreria è identico (sola lettura).
+7. Solo dopo, se concordato: `esx-hw send-pattern LIBRERIA.esx A.01 --backup CARTELLA --port NOME` sostituisce il pattern in modifica e lo rilegge.
 
 ## Senza strumento
 

@@ -624,6 +624,7 @@ void usage() {
         "  esx-hw inquiry --port NOME\n"
         "  esx-hw backup CARTELLA --port NOME [--channel 1-16]\n"
         "  esx-hw compare RIFERIMENTO ALTRO          (file .esx o cartella di copia)\n"
+        "  esx-hw current-pattern USCITA --port NOME [--library FILE.esx]\n"
         "  esx-hw send-pattern FILE.esx A.01 --backup CARTELLA --port NOME [--channel 1-16]\n"
         "  esx-hw emulate FILE.esx [--name NOME] [--channel 1-16] [--verbose]\n"
         "  esx-hw selftest [FILE.esx] [--midi [--emulator PROGRAMMA]]\n\n"
@@ -676,6 +677,39 @@ int main(int argc, char** argv) {
             if (o.words.size() != 2) { usage(); return 2; }
             const auto id = identify(client, channelOption(o));
             backup(client, o.words[1], id);
+            return 0;
+        }
+        if (command == "current-pattern") {
+            // Read only: the pattern in edit, saved to new files and looked
+            // up among the patterns of a library.
+            if (o.words.size() != 2) { usage(); return 2; }
+            identify(client, channelOption(o));
+            const auto m = client.dumpOf(Function::CurrentPatternRequest, Function::CurrentPattern, {}, "pattern in modifica");
+            const fs::path out = o.words[1];
+            writeNewFile(out.string() + ".syx", client.lastRaw);
+            writeNewFile(out.string() + ".bin", m.data);
+            std::cout << "Pattern in modifica salvato in " << out.string() << ".syx/.bin\n";
+            if (o.has("--library")) {
+                const auto file = esxFile(o.get("--library"));
+                std::vector<std::string> same;
+                for (int p = 0; p < 256; ++p)
+                    if (patternFromFile(file, p) == m.data) same.push_back(patternName(p));
+                if (same.empty()) {
+                    std::size_t best = patternBytes;
+                    int closest = 0;
+                    for (int p = 0; p < 256; ++p) {
+                        const auto stored = patternFromFile(file, p);
+                        std::size_t d = 0;
+                        for (std::size_t i = 0; i < patternBytes; ++i) d += stored[i] != m.data[i];
+                        if (d < best) { best = d; closest = p; }
+                    }
+                    std::cout << "Nessun pattern della libreria è identico; il più vicino è " << patternName(closest) << " (" << best << " byte diversi).\n";
+                    return 1;
+                }
+                std::cout << "Identico a:";
+                for (const auto& n : same) std::cout << ' ' << n;
+                std::cout << '\n';
+            }
             return 0;
         }
         if (command == "send-pattern") {
