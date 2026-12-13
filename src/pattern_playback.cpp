@@ -556,7 +556,7 @@ void PatternRenderer::render(float* left,float* right,std::size_t count) noexcep
                 if(effectTypes_[fx]!=e.type) {effects_[fx].reset();effectTypes_[fx]=e.type;}
                 const double edit1=e.motion[0]?curveAt(e.curves[0],d,local):e.edit1,edit2=e.motion[1]?curveAt(e.curves[1],d,local):e.edit2;
                 double el=bus[fx+1][0],er=bus[fx+1][1];
-                effects_[fx].process(e.type,edit1,edit2,d.wholeFrames,el,er);
+                effects_[fx].process(e.type,edit1,edit2,d.wholeFrames,d.stepFrames,el,er);
                 const bool next=(fx==0 && (d.chain==1 || d.chain==3)) || (fx==1 && (d.chain==2 || d.chain==3));
                 auto& out=bus[next?fx+2:0];
                 out[0]+=el;out[1]+=er;

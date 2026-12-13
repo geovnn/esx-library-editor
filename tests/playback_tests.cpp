@@ -560,8 +560,6 @@ void effects() {
     const auto plain=render([&]{auto x=phase;x.parts[0].fxSend=-1;return x;}(),false,4800);
     check(render(phase,false,4800)==plain,"Phaser Depth 0 leaves the sound unchanged");
     phase.effects[0].edit2=127;check(std::abs(rms(render(phase,false,4800),1000,2000)-rms(plain,1000,2000))>rms(plain,1000,2000)*0.05,"Phaser Depth 127 changes the sound");
-    // Types not implemented yet pass the sound through.
-    auto eq=phase;eq.effects[0].type=13;check(render(eq,false,4800)==plain,"Effects not implemented yet must pass the sound through");
     // Chain: FX1 (a neutral Reverb) feeds the FX2 delay only with 1>2.
     auto chain=base;chain.effects[0]={esx::EffectReverb,0,0,{},{},true};chain.effects[1]={esx::EffectBpmDelay,28,127,{},{},true};
     check(render(chain,false,1000)[2*250+1]==0,"Without the chain FX2 gets nothing");
@@ -577,9 +575,60 @@ void effects() {
     rejected=false;bad=base;bad.chain=4;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
     check(rejected,"An unknown chain must be rejected");
 }
+void moreEffects() {
+    // A part sent to FX1 with the given effect; the second hit shows the dry sound.
+    const auto with=[](esx::PatternPlayback p,int type,double edit1,double edit2) {p.parts[0].fxSend=0;p.effects[0]={type,edit1,edit2,{},{},true};return p;};
+    const auto dryOf=[](esx::PatternPlayback p) {p.parts[0].fxSend=-1;return p;};
+    auto hit=simple();hit.lastStep=16;hit.stepFrames=250;hit.cycleFrames=4000;hit.wholeFrames=3200;hit.parts[0].pan=-1;
+    auto mix=render(with(hit,esx::EffectShortDelay,29,127),false,1000);
+    check(mix[2*150+1]==0 && mix[2*250+1]>0,"Short Delay: Time 29 echoes after about 200 frames on the other side");
+    auto flat=tone(8,4800);flat.parts[0].audio=std::make_shared<esx::WavAudio>(esx::WavAudio{48000,1,std::vector<std::int16_t>(4800,16000)});
+    flat.stepFrames=250;flat.cycleFrames=4800;
+    const auto sine=tone(8);const auto sineDry=render(sine,false,4800),flatDry=render(flat,false,4800);
+    // Grain Shifter: Speed 60 samples every step (250 frames) and repeats a 95-frame grain.
+    auto ramp=tone(4800,4800);ramp.stepFrames=250;
+    mix=render(with(ramp,esx::EffectGrainShifter,60,127),false,4800);
+    check(std::abs(esx::grainShifterSteps(0)-128)<1e-12 && std::abs(esx::grainShifterSteps(60)-1)<1e-12 && std::abs(esx::grainShifterSteps(84)-0.9)<1e-12 && std::abs(esx::grainShifterSteps(127)-0.1)<1e-12,
+        "Grain Shifter intervals from the manual's table");
+    check(mix[2*1010]==mix[2*1105] && mix[2*1010]!=mix[2*1060],"Grain Shifter repeats its grain until the next sampling");
+    check(render(with(ramp,esx::EffectGrainShifter,60,0),false,4800)==render(ramp,false,4800),"Grain Shifter Balance 0 is the direct sound");
+    // Chorus/flanger changes a tone; Ring Mod with Balance 0 is neutral and at 127 flips a constant.
+    check(rms(render(with(sine,esx::EffectChorusFlanger,40,100),false,4800),1000,2000)!=rms(sineDry,1000,2000),"Chorus/Flanger changes the sound");
+    check(render(with(flat,esx::EffectRingMod,0,0),false,4800)==flatDry,"Ring Mod Balance 0 is the direct sound");
+    mix=render(with(flat,esx::EffectRingMod,0,127),false,4800);
+    check(mix[2*600]>0 && mix[2*1800]<0,"Ring Mod at 20 Hz turns a constant into a 20 Hz wave");
+    // Talking Mod: a 1 kHz tone is near the second formant of [a], far from [i]'s.
+    const auto khz=tone(48);
+    check(rms(render(with(khz,esx::EffectTalkingMod,0,64),false,4800),2000,3000)>2*rms(render(with(khz,esx::EffectTalkingMod,64,64),false,4800),2000,3000),
+        "Talking Mod formants follow the vowel");
+    // Pitch Shifter: +1200 cents doubles the frequency of a 1 kHz tone.
+    mix=render(with(khz,esx::EffectPitchShifter,95.5,127),false,4800);
+    const double ratio=double(crossings(mix,2000,3000))/crossings(render(khz,false,4800),2000,3000);
+    check(ratio>1.8 && ratio<2.2,"Pitch Shifter +1200 cents must double the frequency");
+    check(render(with(khz,esx::EffectPitchShifter,64,0),false,4800)==render(khz,false,4800),"Pitch Shifter Balance 0 is the direct sound");
+    // Distortion: bounded, mono, Level 0 silent.
+    mix=render(with(sine,esx::EffectDistortion,127,127),false,4800);
+    check(std::all_of(mix.begin(),mix.end(),[](float v){return std::abs(v)<=0.5f;}) && mix[2*1000]==mix[2*1000+1] && rms(mix,1000,2000)>0.3,"Distortion saturates within half scale, in mono");
+    check(rms(render(with(sine,esx::EffectDistortion,127,0),false,4800),0,4800)==0,"Distortion Level 0 is silent");
+    // Decimator: neutral settings within 16-bit rounding; 1 bit silences a quiet sound.
+    mix=render(with(sine,esx::EffectDecimator,0,0),false,4800);
+    bool close=true;for(std::size_t i=0;i<mix.size();++i) close&=std::abs(mix[i]-sineDry[i])<2e-5;
+    check(close,"Decimator at 0/0 keeps the sound within 16-bit rounding");
+    check(rms(render(with(flat,esx::EffectDecimator,0,127),false,4800),0,4800)==0,"Decimator at 1 bit silences a quiet sound (manual p.55)");
+    // EQ: flat at 64/64; -63 low gain is -15 dB on a constant; +63 high gain boosts 6 kHz.
+    mix=render(with(sine,esx::EffectEq,64,64),false,4800);
+    close=true;for(std::size_t i=0;i<mix.size();++i) close&=std::abs(mix[i]-sineDry[i])<1e-9;
+    check(close,"EQ at 64/64 is flat");
+    mix=render(with(flat,esx::EffectEq,1,64),false,4800);
+    check(std::abs(mix[2*4000]/flatDry[2*4000]-std::pow(10.,-15./20.))<0.01,"EQ low gain -63 must cut a constant by 15 dB");
+    check(rms(render(with(sine,esx::EffectEq,64,127),false,4800),1000,2000)>2*rms(sineDry,1000,2000),"EQ high gain +63 must boost 6 kHz");
+    // LPF and HPF effects.
+    check(rms(render(with(sine,esx::EffectLpf,30,0),false,4800),1000,2000)<rms(sineDry,1000,2000)*0.01,"The LPF effect removes 6 kHz at a low cutoff");
+    check(rms(render(with(flat,esx::EffectHpf,100,0),false,4800),3000,4000)<1e-4,"The HPF effect removes a constant");
+}
 int main(int argc,char** argv) {
     try {
-        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();effects();
+        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();effects();moreEffects();
         bool invalid=false;try {auto bad=simple();bad.events[0].part=esx::patternPlaybackParts;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {

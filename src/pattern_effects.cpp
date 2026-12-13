@@ -6,8 +6,13 @@ namespace esx {
 namespace {
 constexpr double pi=3.14159265358979323846;
 }
-bool patternEffectPlayed(int type) {
-    return type==EffectReverb || type==EffectBpmDelay || type==EffectModDelay || type==EffectPhaser || type==EffectCompressor;
+double grainShifterSteps(int speed) {
+    struct Range {int last;double steps;};
+    static constexpr Range table[]={{1,128},{5,32},{9,16},{13,12},{21,8},{25,6},{33,4},{37,3},{41,8./3},{49,2},{53,4./3},{83,1}};
+    speed=std::clamp(speed,0,127);
+    for(const auto& range:table) if(speed<=range.last) return range.steps;
+    // 84..127: 9/10 down to 1/10 in 21 values.
+    return 0.9-0.04*std::min(20,(speed-84)*21/44);
 }
 double effectDelayNotes(int edit1) {
     static constexpr double notes[]={1./64,1./32,1./24,1./16,1./12,1./8,1./6,3./16,1./4,1./3,3./8,1./2,3./4,1.};
@@ -41,17 +46,29 @@ void PatternEffect::reset() noexcept {
     for(auto* line:{&delayL_,&delayR_}) {std::fill(line->data.begin(),line->data.end(),0.f);line->at=0;}
     for(auto* bank:{&combL_,&combR_}) for(auto& c:*bank) {std::fill(c.line.data.begin(),c.line.data.end(),0.f);c.line.at=0;c.store=0;}
     for(auto* bank:{&passL_,&passR_}) for(auto& a:*bank) {std::fill(a.line.data.begin(),a.line.data.end(),0.f);a.line.at=0;}
-    phaserState_.fill(0);
+    phaserState_.fill(0);state_.fill(0);eq_.fill(0);eqEdits_[0]=eqEdits_[1]=-1;
     phase_=feedbackL_=feedbackR_=envelope_=0;gain_=1;
+    held_[0]=held_[1]=0;holdCount_=grainCount_=grainLength_=grainAt_=0;
 }
-void PatternEffect::process(int type,double edit1,double edit2,double wholeFrames,double& l,double& r) noexcept {
+void PatternEffect::process(int type,double edit1,double edit2,double wholeFrames,double stepFrames,double& l,double& r) noexcept {
     edit1=std::clamp(edit1,0.,127.);edit2=std::clamp(edit2,0.,127.);
     switch(type) {
         case EffectReverb: reverb(edit1,edit2,l,r);break;
         case EffectBpmDelay: bpmDelay(edit1,edit2,wholeFrames,l,r);break;
+        case EffectShortDelay: shortDelay(edit1,edit2,l,r);break;
         case EffectModDelay: modDelay(edit1,edit2,wholeFrames,l,r);break;
+        case EffectGrainShifter: grainShifter(edit1,edit2,stepFrames,l,r);break;
+        case EffectChorusFlanger: chorusFlanger(edit1,edit2,l,r);break;
         case EffectPhaser: phaser(edit1,edit2,l,r);break;
+        case EffectRingMod: ringMod(edit1,edit2,l,r);break;
+        case EffectTalkingMod: talkingMod(edit1,edit2,l,r);break;
+        case EffectPitchShifter: pitchShifter(edit1,edit2,l,r);break;
         case EffectCompressor: compressor(edit1,edit2,l,r);break;
+        case EffectDistortion: distortion(edit1,edit2,l,r);break;
+        case EffectDecimator: decimator(edit1,edit2,l,r);break;
+        case EffectEq: eq(edit1,edit2,l,r);break;
+        case EffectLpf: filter(false,edit1,edit2,l,r);break;
+        case EffectHpf: filter(true,edit1,edit2,l,r);break;
         default: break;
     }
 }
@@ -94,10 +111,146 @@ void PatternEffect::bpmDelay(double edit1,double edit2,double wholeFrames,double
     // Stereo cross (p.52-53): each side's echo comes back on the other
     // side, so the repeats bounce between L and R. Depth raises both the
     // echo level and the feedback.
-    const double delay=delayTime(edit1,wholeFrames),depth=edit2/127.,feedback=0.75*depth;
+    crossDelay(delayTime(edit1,wholeFrames),edit2/127.,l,r);
+}
+void PatternEffect::crossDelay(double delay,double depth,double& l,double& r) noexcept {
+    const double feedback=0.75*depth;
     const double dl=delayL_.read(delay),dr=delayR_.read(delay);
     delayL_.write(l+feedback*dr);delayR_.write(r+feedback*dl);
     l+=depth*dr;r+=depth*dl;
+}
+void PatternEffect::shortDelay(double edit1,double edit2,double& l,double& r) noexcept {
+    // The same cross delay, not synchronised: Time 1 ms to 500 ms on an
+    // exponential scale; short times double the sound (p.53).
+    crossDelay(std::max(1.,0.001*std::pow(500.,edit1/127.)*rate_),edit2/127.,l,r);
+}
+void PatternEffect::grainShifter(double edit1,double edit2,double stepFrames,double& l,double& r) noexcept {
+    // Mono mix (p.53-54): every sampling interval (in steps, from the
+    // manual's table) it copies the latest grain of the input and repeats
+    // it until the next sampling. The grain is at most one step and half
+    // the interval, and shorter for higher Speed. Balance mixes the grain
+    // with the direct sound.
+    delayL_.write((l+r)*0.5);
+    if(grainCount_<=0) {
+        const double interval=std::max(1.,grainShifterSteps(int(std::lround(edit1)))*stepFrames);
+        grainLength_=std::clamp(std::floor(std::min(interval*0.5,stepFrames)*(1.-0.5*edit1/127.)),16.,double(delayR_.data.size()-2));
+        for(std::size_t i=0;i<std::size_t(grainLength_);++i) delayR_.data[i]=float(delayL_.tap(std::size_t(grainLength_)-i));
+        grainAt_=0;grainCount_+=interval;
+    }
+    grainCount_-=1;
+    const double wet=delayR_.data[std::size_t(grainAt_)];
+    grainAt_+=1;if(grainAt_>=grainLength_) grainAt_=0;
+    const double balance=edit2/127.;
+    l=l*(1.-balance)+wet*balance;r=r*(1.-balance)+wet*balance;
+}
+void PatternEffect::chorusFlanger(double edit1,double edit2,double& l,double& r) noexcept {
+    // Stereo (p.54): a short delay swept by an LFO (Speed 0 stops it), 90
+    // degrees apart between the sides. Depth goes from chorus (15 ms,
+    // no feedback) to flanger (2 ms, strong feedback).
+    const double hz=edit1<=0?0.:0.03*std::pow(300.,edit1/127.),depth=edit2/127.;
+    const double base=(0.015-0.013*depth)*rate_,swing=(0.003-0.0015*depth)*rate_,feedback=0.7*depth*depth;
+    for(int side=0;side<2;++side) {
+        double& x=side==0?l:r;
+        auto& line=side==0?delayL_:delayR_;
+        const double wet=line.read(base+swing*std::sin(2*pi*(phase_+side*0.25)));
+        line.write(x+feedback*wet);
+        x=(x+wet)*0.7;
+    }
+    phase_+=hz/rate_;phase_-=std::floor(phase_);
+}
+void PatternEffect::ringMod(double edit1,double edit2,double& l,double& r) noexcept {
+    // Stereo: the sound times a sine of 20 Hz to about 14 kHz (OSC Freq,
+    // exponential); Balance mixes it with the direct sound.
+    const double hz=20.*std::exp2(edit1/127.*9.5),balance=edit2/127.,carrier=std::sin(2*pi*phase_);
+    phase_+=hz/rate_;phase_-=std::floor(phase_);
+    l=l*(1.-balance)+l*carrier*balance;r=r*(1.-balance)+r*carrier*balance;
+}
+void PatternEffect::talkingMod(double edit1,double edit2,double& l,double& r) noexcept {
+    // Mono mix (p.54): three band-pass filters on the formants of the
+    // vowels a-e-i-o-u (Formant moves smoothly between them), all shifted
+    // by Offset up to an octave up or down.
+    static constexpr double vowels[5][3]={{730,1090,2440},{530,1840,2480},{270,2290,3010},{570,840,2410},{300,870,2240}};
+    static constexpr double gains[3]={1.,0.7,0.4};
+    const double position=edit1/127.*4.,shift=std::exp2((edit2-64.)/63.);
+    const int a=std::min(3,int(position));
+    const double t=position-a,input=(l+r)*0.5;
+    double out=0;
+    for(int band=0;band<3;++band) {
+        const double hz=std::min((vowels[a][band]*(1.-t)+vowels[a+1][band]*t)*shift,0.45*rate_);
+        const double g=std::tan(pi*hz/rate_),k=1./8.,a1=1./(1.+g*(g+k)),a2=g*a1,a3=g*a2;
+        double& s1=state_[std::size_t(band*2)];double& s2=state_[std::size_t(band*2+1)];
+        const double v3=input-s2,bandOut=a1*s1+a2*v3,low=s2+a2*s1+a3*v3;
+        s1=2.*bandOut-s1;s2=2.*low-s2;
+        out+=k*bandOut*gains[band];
+    }
+    l=r=out*2.;
+}
+void PatternEffect::pitchShifter(double edit1,double edit2,double& l,double& r) noexcept {
+    // Mono mix (p.55): Pitch -2400..+2400 cents (64 = none) with two taps
+    // gliding through a 50 ms window and crossfading; Balance mixes the
+    // shifted sound with the direct one.
+    const double cents=(edit1-64.)/63.*2400.,ratio=std::exp2(cents/1200.),window=0.05*rate_;
+    const double input=(l+r)*0.5;
+    delayL_.write(input);
+    phase_+=(1.-ratio)/window;phase_-=std::floor(phase_);
+    const double second=phase_+0.5-std::floor(phase_+0.5);
+    const double wet=delayL_.read(1.+phase_*window)*std::sin(pi*phase_)+delayL_.read(1.+second*window)*std::sin(pi*second);
+    const double balance=edit2/127.;
+    l=l*(1.-balance)+wet*balance;r=r*(1.-balance)+wet*balance;
+}
+void PatternEffect::distortion(double edit1,double edit2,double& l,double& r) noexcept {
+    // Mono mix (p.55): Gain drives a soft clipper from 1x to 100x; Level
+    // sets the output, up to half of full scale.
+    const double drive=std::pow(100.,edit1/127.);
+    l=r=std::tanh(drive*(l+r)*0.5)*edit2/127.*0.5;
+}
+void PatternEffect::decimator(double edit1,double edit2,double& l,double& r) noexcept {
+    // Stereo (p.55): Freq holds each sample for 1 to 64 frames (lower
+    // sampling frequency), Bit reduces 16 bits down to 1.
+    const double hold=std::exp2(edit1/127.*6.),bits=16.-edit2/127.*15.,quantum=2./std::exp2(bits);
+    if(holdCount_<=0) {held_[0]=l;held_[1]=r;holdCount_+=hold;}
+    holdCount_-=1;
+    l=std::round(held_[0]/quantum)*quantum;r=std::round(held_[1]/quantum)*quantum;
+}
+void PatternEffect::eq(double edit1,double edit2,double& l,double& r) noexcept {
+    // Stereo (p.55): low shelf at 200 Hz and high shelf at 5 kHz (RBJ
+    // shelving biquads, slope 1), each ±15 dB for -63..+63 (64 = flat).
+    if(edit1!=eqEdits_[0] || edit2!=eqEdits_[1]) {
+        eqEdits_[0]=edit1;eqEdits_[1]=edit2;
+        for(int band=0;band<2;++band) {
+            const double gain=std::clamp(((band?edit2:edit1)-64.)/63.,-1.,1.)*15.,A=std::pow(10.,gain/40.);
+            const double w=2*pi*(band?5000.:200.)/rate_,cw=std::cos(w),alpha=std::sin(w)/2.*std::sqrt(2.),root=2.*std::sqrt(A)*alpha;
+            const double sign=band?1.:-1.;
+            // Low shelf (sign -1) and high shelf (sign +1) of the RBJ cookbook.
+            const double b0=A*((A+1)+sign*(A-1)*cw+root),b1=-2*sign*A*((A-1)+sign*(A+1)*cw),b2=A*((A+1)+sign*(A-1)*cw-root);
+            const double a0=(A+1)-sign*(A-1)*cw+root,a1=2*sign*((A-1)-sign*(A+1)*cw),a2=(A+1)-sign*(A-1)*cw-root;
+            double* c=&eq_[std::size_t(band*5)];
+            c[0]=b0/a0;c[1]=b1/a0;c[2]=b2/a0;c[3]=a1/a0;c[4]=a2/a0;
+        }
+    }
+    for(int side=0;side<2;++side) {
+        double& x=side==0?l:r;
+        for(int band=0;band<2;++band) {
+            const double* c=&eq_[std::size_t(band*5)];
+            double& z1=state_[std::size_t(side*4+band*2)];double& z2=state_[std::size_t(side*4+band*2+1)];
+            const double y=c[0]*x+z1;
+            z1=c[1]*x-c[3]*y+z2;z2=c[2]*x-c[4]*y;
+            x=y;
+        }
+    }
+}
+void PatternEffect::filter(bool high,double edit1,double edit2,double& l,double& r) noexcept {
+    // Stereo (p.55): resonant LPF or HPF with the cutoff and resonance
+    // curves of the part filter (20 Hz to 20 kHz, Q 0.5 to 15).
+    const double hz=std::min(20.*std::exp2(edit1/127.*10.),0.45*rate_),k=2./std::pow(30.,edit2/127.);
+    const double g=std::tan(pi*hz/rate_),a1=1./(1.+g*(g+k)),a2=g*a1,a3=g*a2;
+    for(int side=0;side<2;++side) {
+        double& x=side==0?l:r;
+        double& s1=state_[std::size_t(8+side*2)];double& s2=state_[std::size_t(9+side*2)];
+        const double v3=x-s2,band=a1*s1+a2*v3,low=s2+a2*s1+a3*v3;
+        s1=2.*band-s1;s2=2.*low-s2;
+        x=high?x-k*band-low:low;
+    }
 }
 void PatternEffect::modDelay(double edit1,double edit2,double wholeFrames,double& l,double& r) noexcept {
     // Mono mix: one tempo delay whose time an LFO (0.5 Hz, ±2 ms) sweeps
