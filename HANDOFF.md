@@ -18,6 +18,18 @@ Il nostro codice è in C++17 con wxWidgets; su macOS usa anche Objective-C++/App
 
 Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e le istruzioni locali. Lavora su un branch dedicato; se altri agenti lavorano contemporaneamente, usa un checkout e una build separati. Non modificare o scartare il lavoro altrui.
 
+## Isolamento dalla release — istruzione dell’utente
+
+Mantenere tutto il lavoro sperimentale di playback e integrazione emulatore
+fuori da `main`. Un altro agente sta preparando una release senza playback
+dei Pattern: non modificare `main`, il branch/worktree `release`, le loro build
+o gli artefatti della release. Non eseguire merge o cherry-pick verso quei branch.
+
+Questo lavoro continua esclusivamente in `feature/interactive-emulator`, nel
+worktree `interactive-emulator`, con build proprie. La base include le modifiche
+slice di `3d37a27`; anche queste rimangono nel ramo separato. Un’eventuale futura
+integrazione richiede una nuova istruzione dell’utente.
+
 ## Integrazione dell’emulatore — nuova decisione del 14 dicembre 2026
 
 L’utente ha cambiato decisione e richiesto di provare l’integrazione, mantenendo

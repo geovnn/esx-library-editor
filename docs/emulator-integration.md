@@ -8,6 +8,11 @@ Prima versione su `feature/interactive-emulator`, base `3d37a27` (include il
 ricalcolo dei metadati slice), con recupero dello spike `fe27fa3`. Main e il
 worktree hardware `claude` restano separati.
 
+**Vincolo corrente dell’utente:** mantenere questo lavoro fuori da `main`.
+Un altro agente prepara la release senza playback dei Pattern; non modificare
+il suo branch/worktree `release`, le build o gli artefatti. Nessun merge o
+cherry-pick verso `main`/`release` senza una nuova istruzione dell’utente.
+
 ## Provare la build locale
 
 App nel `build/Open Electribe.app` del worktree `interactive-emulator`:
