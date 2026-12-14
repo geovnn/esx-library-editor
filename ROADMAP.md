@@ -578,7 +578,7 @@ Nessun ascolto soggettivo, nuova misura fisica o prova nelle VM.
 ## Anteprima emulata nella libreria interattiva — 14 dicembre 2026
 
 Nuova decisione dell’utente: riprendere l’integrazione mantenendo l’editor di
-libreria come prodotto centrale. Branch `feature/interactive-emulator`, base
+libreria come prodotto centrale. Branch `feature/playback-emulator`, base
 `3d37a27` con ricalcolo slice e recupero dello spike `fe27fa3`. Nessuna modifica
 in main o al worktree hardware `claude`.
 
@@ -607,7 +607,7 @@ nessuna nuova conferma fisica o prova nelle VM.
 
 ## Modifiche sincronizzate senza riavvio emulatore — 14 dicembre 2026
 
-Sempre su `feature/interactive-emulator`, senza interventi su main/release o
+Sempre su `feature/playback-emulator`, senza interventi su main/release o
 sul worktree hardware. Protocollo v3 con `SYNC` distinto da Play. Nuovo adattatore
 sul thread emulazione: aggiorna soltanto le differenze di RAM, pattern di lavoro
 e NAND virtuale, attendendo prima il worker DSP. Mappe stock SD 01.03 e layout

@@ -25,7 +25,7 @@ fuori da `main`. Un altro agente sta preparando una release senza playback
 dei Pattern: non modificare `main`, il branch/worktree `release`, le loro build
 o gli artefatti della release. Non eseguire merge o cherry-pick verso quei branch.
 
-Questo lavoro continua esclusivamente in `feature/interactive-emulator`, nel
+Questo lavoro continua esclusivamente in `feature/playback-emulator`, nel
 worktree `interactive-emulator`, con build proprie. La base include le modifiche
 slice di `3d37a27`; anche queste rimangono nel ramo separato. Un’eventuale futura
 integrazione richiede una nuova istruzione dell’utente.
@@ -34,7 +34,7 @@ integrazione richiede una nuova istruzione dell’utente.
 
 L’utente ha cambiato decisione e richiesto di provare l’integrazione, mantenendo
 come scopo una libreria interattiva. La precedente esclusione del backend è
-superata. Sviluppo su `feature/interactive-emulator`, base `3d37a27` (include
+superata. Sviluppo su `feature/playback-emulator`, base `3d37a27` (include
 le ultime slice), recuperando lo spike `fe27fa3`; main resta separato.
 
 La GUI wx e `Document` restano centrali. Backend opzionale per Pattern/Song:
@@ -269,4 +269,4 @@ Test audio digitale con componenti 440/880 Hz, contatore trasporto continuo,
 richieste ravvicinate e rifiuto PCM invalido; report `build/interactive-device.json`.
 Build Release ON/OFF, 14 suite CTest (5426), 423 UI, 55 controller/processo
 anche ASan/UBSan, 15 Rust, audio nativo Pattern/Song e copia slice indipendente.
-Tutto rimane su `feature/interactive-emulator`: **nessun merge in main/release**.
+Tutto rimane su `feature/playback-emulator`: **nessun merge in main/release**.

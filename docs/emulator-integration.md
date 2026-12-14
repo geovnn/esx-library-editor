@@ -4,7 +4,7 @@
 scelta di usare NewTribe-SX soltanto per ricerca. Obiettivo: libreria ESX
 interattiva, con editor di campioni, Pattern e Song e anteprima del documento.
 
-Prima versione su `feature/interactive-emulator`, base `3d37a27` (include il
+Prima versione su `feature/playback-emulator`, base `3d37a27` (include il
 ricalcolo dei metadati slice), con recupero dello spike `fe27fa3`. Main e il
 worktree hardware `claude` restano separati.
 
