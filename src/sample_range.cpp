@@ -19,20 +19,20 @@ void Document::captureRangeChange(Edit& change,std::optional<SampleRange> after)
     change.afterRange=after; change.changesRange=true;
 }
 bool Document::setSampleRange(std::size_t index,std::uint32_t start,std::uint32_t end) {
-    if(index>=samples_.size()) throw std::runtime_error("Campione non trovato.");
+    if(index>=samples_.size()) throw std::runtime_error("Sample not found.");
     const auto& sample=samples_[index];
-    if(start>end || end>=sample.frames) throw std::runtime_error("I marker devono rispettare 0 <= Inizio <= Fine < lunghezza del campione.");
+    if(start>end || end>=sample.frames) throw std::runtime_error("Markers must satisfy 0 <= Start <= End < sample length.");
     if(start==sample.start && end==sample.end) return false;
     auto loop=sample.loop;
     if(loop) loop=*loop<sample.end?std::clamp(*loop,start,end):end;
     return commitRange(sample,SampleRange{start,end,loop});
 }
 bool Document::setSampleLoop(std::size_t index,std::uint32_t loop) {
-    if(index>=samples_.size()) throw std::runtime_error("Campione non trovato.");
+    if(index>=samples_.size()) throw std::runtime_error("Sample not found.");
     const auto& sample=samples_[index];
-    if(sample.channels!=1 || !sample.loop) throw std::runtime_error("Inizio loop è disponibile solo per i campioni mono.");
+    if(sample.channels!=1 || !sample.loop) throw std::runtime_error("Loop start is available only for mono samples.");
     if(sample.start>sample.end || sample.end>=sample.frames || loop<sample.start || loop>sample.end)
-        throw std::runtime_error("Inizio loop deve essere compreso fra Inizio e Fine. Alla posizione Fine il loop è disattivato.");
+        throw std::runtime_error("Loop start must lie between Start and End. At the End position the loop is off.");
     if(loop==*sample.loop) return false;
     return commitRange(sample,SampleRange{sample.start,sample.end,loop});
 }
@@ -44,7 +44,7 @@ bool Document::commitRange(const Sample& sample,SampleRange range) {
     return true;
 }
 std::vector<std::uint8_t> Document::previewWav(const Sample& sample) const {
-    if(sample.start>sample.end || sample.end>=sample.frames) throw std::runtime_error("Punti inizio/fine fuori dall'audio: correggi i marker prima dell'ascolto.");
+    if(sample.start>sample.end || sample.end>=sample.frames) throw std::runtime_error("Start/end points are outside the audio: fix the markers before playing.");
     WavAudio audio; audio.rate=sample.rate; audio.channels=sample.channels;
     audio.pcm.reserve((std::size_t(sample.end)-sample.start+1)*sample.channels);
     for(std::size_t frame=sample.start;frame<=sample.end;++frame)

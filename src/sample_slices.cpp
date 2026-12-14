@@ -7,8 +7,8 @@ namespace {
 const Sample& monoSample(const Document& doc,int number) {
     const auto& samples=doc.samples();
     const auto found=std::find_if(samples.begin(),samples.end(),[&](const auto& s){return s.number==number;});
-    if(found==samples.end()) throw std::runtime_error("Campione non trovato.");
-    if(found->channels!=1) throw std::runtime_error("Le slice richiedono un campione mono.");
+    if(found==samples.end()) throw std::runtime_error("Sample not found.");
+    if(found->channels!=1) throw std::runtime_error("Slices require a mono sample.");
     return *found;
 }
 std::uint32_t read32(const std::array<std::uint8_t,2048>& data,std::size_t p) {
@@ -18,7 +18,7 @@ void write32(std::array<std::uint8_t,2048>& data,std::size_t p,std::uint32_t val
     for(int i=0;i<4;++i) data[p+i]=static_cast<std::uint8_t>(value>>(24-i*8));
 }
 void requireSlice(int index,int count) {
-    if(index<0 || index>=count || count>128) throw std::runtime_error("Slice non valida.");
+    if(index<0 || index>=count || count>128) throw std::runtime_error("Invalid slice.");
 }
 }
 Document::SliceData Document::sliceData(int number) const {
@@ -42,13 +42,13 @@ void Document::captureSliceChange(Edit& change,std::shared_ptr<const SliceData> 
 bool Document::commitSlices(int number,SliceData data,const std::vector<SliceReference>& remap) {
     const auto& sample=monoSample(*this,number);
     const int count=data.flags[0];
-    if(count<1 || count>128) throw std::runtime_error("Il campione deve contenere da 1 a 128 slice.");
+    if(count<1 || count>128) throw std::runtime_error("The sample must contain 1 to 128 slices.");
     std::uint64_t previousEnd=0;
     for(int i=0;i<count;++i) {
         const auto start=read32(data.table,i*16),length=read32(data.table,i*16+8);
         const auto end=std::uint64_t(start)+length;
         if(!length || end>sample.frames || start<previousEnd)
-            throw std::runtime_error("Le slice devono essere ordinate, senza sovrapposizioni e all'interno del campione.");
+            throw std::runtime_error("Slices must be in order, without overlaps and inside the sample.");
         previousEnd=end;
     }
     const auto before=sliceData(number);
@@ -68,13 +68,13 @@ bool Document::commitSlices(int number,SliceData data,const std::vector<SliceRef
 }
 bool Document::setSampleSliceRange(int number,int slice,std::uint32_t start,std::uint32_t end) {
     auto data=sliceData(number);requireSlice(slice,data.flags[0]);
-    if(start>end || end>=monoSample(*this,number).frames) throw std::runtime_error("Inizio e fine slice fuori intervallo.");
+    if(start>end || end>=monoSample(*this,number).frames) throw std::runtime_error("Slice start and end out of range.");
     write32(data.table,slice*16,start);write32(data.table,slice*16+8,end-start+1);
     return commitSlices(number,std::move(data));
 }
 std::vector<Document::SliceReference> Document::previewSliceRemap(int number,int slice,bool split) const {
     const auto data=sliceData(number);requireSlice(slice,data.flags[0]);
-    if(!split && slice+1>=data.flags[0]) throw std::runtime_error("Scegli una slice con una successiva da unire.");
+    if(!split && slice+1>=data.flags[0]) throw std::runtime_error("Choose a slice that has a following slice to merge.");
     std::vector<SliceReference> result;
     for(const auto& pattern:patterns_) for(int row=0;row<11;++row) {
         if(pattern.assignments[row]!=number) continue;
@@ -88,9 +88,9 @@ std::vector<Document::SliceReference> Document::previewSliceRemap(int number,int
 }
 bool Document::splitSampleSlice(int number,int slice,std::uint32_t frame) {
     auto data=sliceData(number);const int count=data.flags[0];requireSlice(slice,count);
-    if(count==128) throw std::runtime_error("Il campione contiene già 128 slice.");
+    if(count==128) throw std::runtime_error("The sample already contains 128 slices.");
     const auto start=read32(data.table,slice*16),length=read32(data.table,slice*16+8);
-    if(std::uint64_t(start)+length>monoSample(*this,number).frames || frame<=start || std::uint64_t(frame)>=std::uint64_t(start)+length) throw std::runtime_error("Il punto di divisione deve essere interno alla slice.");
+    if(std::uint64_t(start)+length>monoSample(*this,number).frames || frame<=start || std::uint64_t(frame)>=std::uint64_t(start)+length) throw std::runtime_error("The split point must be inside the slice.");
     // Shift complete records, retaining opaque fields. The new right-hand
     // record inherits the selected slice's opaque metadata; existing records
     // keep their bytes. The unused last record is the only one consumed.
@@ -106,7 +106,7 @@ bool Document::mergeSampleSlices(int number,int left) {
     const auto remap=previewSliceRemap(number,left,false);
     const auto start=read32(data.table,left*16),rightStart=read32(data.table,(left+1)*16),rightLength=read32(data.table,(left+1)*16+8);
     const auto end=std::uint64_t(rightStart)+rightLength;
-    if(end<=start || end>monoSample(*this,number).frames) throw std::runtime_error("Confini delle slice non validi.");
+    if(end<=start || end>monoSample(*this,number).frames) throw std::runtime_error("Invalid slice boundaries.");
     write32(data.table,left*16+8,static_cast<std::uint32_t>(end-start));
     std::move(data.table.begin()+(left+2)*16,data.table.begin()+count*16,data.table.begin()+(left+1)*16);
     // Retain the former last record as unused opaque data.
@@ -116,14 +116,14 @@ bool Document::mergeSampleSlices(int number,int left) {
 bool Document::createSampleSlices(int number,int steps) {
     const auto& sample=monoSample(*this,number);
     if(sample.slice) return false;
-    if(steps<1 || steps>128) throw std::runtime_error("La durata Slice deve essere da 1 a 128 step.");
+    if(steps<1 || steps>128) throw std::runtime_error("The Slice length must be 1 to 128 steps.");
     auto data=sliceData(number);data.flags={1,0,static_cast<std::uint8_t>(steps)};
     // There is no hardware-generated metadata to inherit on a new table.
     data.table.fill(0);write32(data.table,0,sample.start);write32(data.table,8,sample.end-sample.start+1);
     return commitSlices(number,std::move(data));
 }
 bool Document::setSampleSliceSteps(int number,int steps) {
-    if(steps<1 || steps>128) throw std::runtime_error("La durata Slice deve essere da 1 a 128 step.");
+    if(steps<1 || steps>128) throw std::runtime_error("The Slice length must be 1 to 128 steps.");
     auto data=sliceData(number);requireSlice(0,data.flags[0]);
     data.flags[2]=static_cast<std::uint8_t>(steps);return commitSlices(number,std::move(data));
 }

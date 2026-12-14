@@ -29,10 +29,10 @@ struct Reader {
 };
 }
 void WavAudio::validate() const {
-    if(channels!=1 && channels!=2) throw std::runtime_error("Il WAV deve essere mono o stereo.");
-    if(rate<8000 || rate>96000) throw std::runtime_error("La frequenza del WAV deve essere compresa fra 8000 e 96000 Hz.");
-    if(pcm.empty() || pcm.size()%channels) throw std::runtime_error("Il WAV non contiene frame audio completi.");
-    if(pcm.size()>maxAudioBytes/2) throw std::runtime_error("Il WAV supera la memoria campioni della ESX-1.");
+    if(channels!=1 && channels!=2) throw std::runtime_error("The WAV must be mono or stereo.");
+    if(rate<8000 || rate>96000) throw std::runtime_error("The WAV sample rate must be between 8000 and 96000 Hz.");
+    if(pcm.empty() || pcm.size()%channels) throw std::runtime_error("The WAV contains no complete audio frames.");
+    if(pcm.size()>maxAudioBytes/2) throw std::runtime_error("The WAV exceeds the ESX-1 sample memory.");
 }
 std::vector<std::uint8_t> WavAudio::encode() const {
     validate();
@@ -48,42 +48,42 @@ std::vector<std::uint8_t> WavAudio::encode() const {
 }
 WavAudio WavAudio::load(const std::filesystem::path& path) {
     std::ifstream in(path,std::ios::binary|std::ios::ate);
-    if(!in) throw std::runtime_error("Impossibile aprire il WAV in lettura.");
+    if(!in) throw std::runtime_error("Cannot open the WAV for reading.");
     auto size=in.tellg();
-    if(size<12 || size>std::streamoff(maxWavFileBytes)) throw std::runtime_error("Dimensione WAV non valida o superiore al limite di importazione.");
+    if(size<12 || size>std::streamoff(maxWavFileBytes)) throw std::runtime_error("Invalid WAV size or above the import limit.");
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size)); in.seekg(0);
-    if(!in.read(reinterpret_cast<char*>(bytes.data()),size)) throw std::runtime_error("Lettura del WAV incompleta.");
+    if(!in.read(reinterpret_cast<char*>(bytes.data()),size)) throw std::runtime_error("Incomplete WAV read.");
     return parse(bytes);
 }
 WavAudio WavAudio::parse(const std::vector<std::uint8_t>& bytes) {
     Reader r{bytes};
-    if(bytes.size()>maxWavFileBytes || !r.tag(0,"RIFF") || !r.tag(8,"WAVE")) throw std::runtime_error("Il file non è un WAV RIFF supportato.");
+    if(bytes.size()>maxWavFileBytes || !r.tag(0,"RIFF") || !r.tag(8,"WAVE")) throw std::runtime_error("The file is not a supported RIFF WAV.");
     auto end=std::uint64_t(r.u32(4))+8;
-    if(end<12 || end>bytes.size()) throw std::runtime_error("Dimensione RIFF non valida o file WAV troncato.");
+    if(end<12 || end>bytes.size()) throw std::runtime_error("Invalid RIFF size or truncated WAV file.");
     WavAudio audio;
     bool fmtFound=false,dataFound=false;
     std::size_t dataOffset=0,dataSize=0;
     for(std::size_t p=12;p<end;) {
-        if(end-p<8) throw std::runtime_error("Intestazione chunk WAV incompleta.");
+        if(end-p<8) throw std::runtime_error("Incomplete WAV chunk header.");
         auto size=r.u32(p+4); auto content=p+8;
-        if(size>end-content || std::uint64_t(size)+(size&1)>end-content) throw std::runtime_error("Chunk WAV troncato o padding mancante.");
+        if(size>end-content || std::uint64_t(size)+(size&1)>end-content) throw std::runtime_error("Truncated WAV chunk or missing padding.");
         if(r.tag(p,"fmt ")) {
-            if(fmtFound || size<16) throw std::runtime_error("Chunk formato WAV non valido.");
+            if(fmtFound || size<16) throw std::runtime_error("Invalid WAV format chunk.");
             fmtFound=true;
-            if(r.u16(content)!=1 || r.u16(content+14)!=16) throw std::runtime_error("Importa un WAV PCM a 16 bit; float, WAV compressi e altre profondità non sono ancora supportati.");
+            if(r.u16(content)!=1 || r.u16(content+14)!=16) throw std::runtime_error("Import a 16-bit PCM WAV; float, compressed WAVs and other bit depths are not supported yet.");
             audio.channels=r.u16(content+2); audio.rate=r.u32(content+4);
-            if(audio.channels!=1 && audio.channels!=2) throw std::runtime_error("Il WAV deve essere mono o stereo.");
-            if(audio.rate<8000 || audio.rate>96000) throw std::runtime_error("La frequenza del WAV deve essere compresa fra 8000 e 96000 Hz.");
+            if(audio.channels!=1 && audio.channels!=2) throw std::runtime_error("The WAV must be mono or stereo.");
+            if(audio.rate<8000 || audio.rate>96000) throw std::runtime_error("The WAV sample rate must be between 8000 and 96000 Hz.");
             if(r.u16(content+12)!=audio.channels*2 || r.u32(content+8)!=audio.rate*audio.channels*2)
-                throw std::runtime_error("Allineamento o velocità dati del WAV non validi.");
+                throw std::runtime_error("Invalid WAV block alignment or byte rate.");
         } else if(r.tag(p,"data")) {
-            if(dataFound) throw std::runtime_error("WAV con più chunk audio non supportato.");
+            if(dataFound) throw std::runtime_error("WAVs with more than one audio chunk are not supported.");
             dataFound=true; dataOffset=content; dataSize=size;
         }
         p=content+size+(size&1);
     }
-    if(!fmtFound || !dataFound || !dataSize || dataSize%(audio.channels*2)) throw std::runtime_error("Il WAV non contiene formato e frame audio completi.");
-    if(dataSize>maxAudioBytes) throw std::runtime_error("Il WAV supera la memoria campioni della ESX-1.");
+    if(!fmtFound || !dataFound || !dataSize || dataSize%(audio.channels*2)) throw std::runtime_error("The WAV does not contain a complete format and audio frames.");
+    if(dataSize>maxAudioBytes) throw std::runtime_error("The WAV exceeds the ESX-1 sample memory.");
     audio.pcm.reserve(dataSize/2);
     for(std::size_t p=dataOffset;p<dataOffset+dataSize;p+=2) {
         auto v=r.u16(p); audio.pcm.push_back(static_cast<std::int16_t>(v<=32767?int(v):int(v)-65536));

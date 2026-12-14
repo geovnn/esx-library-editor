@@ -30,7 +30,7 @@ class TestApp final:public wxApp {
         auto region=grid_->blockRegion();
         check(grid_->hasBlockSelection() && region.firstRow==0 && region.lastRow==2 && region.firstStep==2 && region.lastStep==5,"Shift-drag must select a rectangular group of rows and columns");
         check(doc_->serialize()==original && !doc_->canUndo(),"Selecting cells must not edit the document");
-        check(find<wxStaticText>("Step selezionato")->GetLabel().Contains("Blocco: 3 righe"),"Selection dimensions must be visible");
+        check(find<wxStaticText>("Selected step")->GetLabel().Contains("Block: 3 rows"),"Selection dimensions must be visible");
         const auto copy=doc_->copyPatternStepBlock(0,region);grid_->clipboardKey('C');
         check(grid_->hasStepClipboard() && !doc_->canUndo(),"Cmd/Ctrl+C must populate the block clipboard without editing");
         grid_->focusCell(3,7);grid_->clipboardKey('V');
@@ -43,7 +43,7 @@ class TestApp final:public wxApp {
         grid_->setPage(0);grid_->selectCells(10,3,9,0);region=grid_->blockRegion();
         check(region.firstRow==9 && region.lastRow==10 && region.firstStep==0 && region.lastStep==3,"Reverse drag must normalise selection bounds");
         const auto key=doc_->copyPatternStepBlock(0,region);grid_->clipboardKey('C');
-        check(!find<wxChoice>("Nota dello step")->IsEnabled() && !find<wxChoice>("Gate dello step")->IsEnabled(),"A multi-cell block must disable the single-step note editor");
+        check(!find<wxChoice>("Step note")->IsEnabled() && !find<wxChoice>("Step gate")->IsEnabled(),"A multi-cell block must disable the single-step note editor");
         grid_->focusCell(9,8);check(grid_->canPasteStepBlock(),"Keyboard block must paste onto the Keyboard rows");grid_->clipboardKey('V');
         same(key,doc_->copyPatternStepBlock(0,{9,10,8,11}));restore();
         grid_->focusCell(8,0);const auto safe=doc_->serialize();
@@ -72,7 +72,7 @@ class TestApp final:public wxApp {
         same(shortBlock,doc_->copyPatternStepBlock(0,{2,3,11,19}));
         restore();
         grid_->setPage(0);grid_->selectCells(0,0,1,3);grid_->clipboardKey('C');
-        auto* search=find<wxSearchCtrl>("Ricerca pattern");search->SetValue("A.02");
+        auto* search=find<wxSearchCtrl>("Pattern search");search->SetValue("A.02");
         check(panel_->selectedPattern()==1 && !grid_->hasBlockSelection() && grid_->hasStepClipboard(),"Changing pattern must clear selection and keep clipboard");
         grid_->focusCell(2,8);grid_->clipboardKey('V');check(doc_->isModified(),"Clipboard must paste into another pattern");
         restore();search->SetValue("A.01");
@@ -104,7 +104,7 @@ public:
             frame_=new wxFrame(nullptr,wxID_ANY,"Step block tests",wxDefaultPosition,wxSize(1380,836));panel_=new PatternPanel(frame_);
             auto* sizer=new wxBoxSizer(wxVERTICAL);sizer->Add(panel_,1,wxEXPAND);frame_->SetSizer(sizer);
             panel_->callbacks([this]{++changes_;refresh();},[](int){},[]{},[]{return false;},[](int){},[this](const std::string&){++errors_;});
-            grid_=find<StepGrid>("Griglia step del pattern");refresh();frame_->Show();
+            grid_=find<StepGrid>("Pattern step grid");refresh();frame_->Show();
             CallAfter([this]{try {run();}catch(const std::exception& e){std::cerr<<"After "<<checks<<" checks: "<<e.what()<<'\n';result_=1;}frame_->Destroy();});return true;
         } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return false;}
     }

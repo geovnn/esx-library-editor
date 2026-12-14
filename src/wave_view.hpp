@@ -27,7 +27,7 @@ class WaveView final : public wxPanel {
     std::function<void(std::uint32_t)> loopChanged_;
 public:
     explicit WaveView(wxWindow* parent):wxPanel(parent,wxID_ANY,wxDefaultPosition,wxSize(-1,152),wxWANTS_CHARS) {
-        SetMinSize(wxSize(-1,152));SetBackgroundStyle(wxBG_STYLE_PAINT);SetName("Forma d'onda del campione");
+        SetMinSize(wxSize(-1,152));SetBackgroundStyle(wxBG_STYLE_PAINT);SetName("Sample waveform");
         Bind(wxEVT_PAINT,&WaveView::paint,this);
         Bind(wxEVT_LEFT_DOWN,&WaveView::mouseDown,this);Bind(wxEVT_LEFT_UP,&WaveView::mouseUp,this);
         Bind(wxEVT_MIDDLE_DOWN,&WaveView::mouseDown,this);Bind(wxEVT_MIDDLE_UP,&WaveView::mouseUp,this);
@@ -47,7 +47,7 @@ public:
     wxSizer* navigation(wxWindow* parent) {
         auto* box=new wxBoxSizer(wxVERTICAL);
         scrollbar_=new wxScrollBar(parent,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxSB_HORIZONTAL);
-        scrollbar_->SetName("Scorrimento della forma d'onda");box->Add(scrollbar_,0,wxEXPAND|wxBOTTOM,4);
+        scrollbar_->SetName("Waveform scrolling");box->Add(scrollbar_,0,wxEXPAND|wxBOTTOM,4);
         scrollbar_->Bind(wxEVT_SCROLL_THUMBTRACK,&WaveView::scroll,this);
         scrollbar_->Bind(wxEVT_SCROLL_THUMBRELEASE,&WaveView::scroll,this);
         scrollbar_->Bind(wxEVT_SCROLL_LINEUP,&WaveView::scroll,this);scrollbar_->Bind(wxEVT_SCROLL_LINEDOWN,&WaveView::scroll,this);
@@ -58,15 +58,15 @@ public:
             auto* b=new wxButton(parent,wxID_ANY,title,wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);
             b->SetToolTip(help);b->Bind(wxEVT_BUTTON,[this,action](wxCommandEvent&){action();SetFocus();});row->Add(b,0,wxRIGHT,5);return b;
         };
-        zoomOut_=button(wxString::FromUTF8("−"),"Riduci zoom (-)",[this]{zoom(.5);});
-        zoomIn_=button("+","Aumenta zoom (+)",[this]{zoom(2);});
+        zoomOut_=button(wxString::FromUTF8("−"),"Zoom out (-)",[this]{zoom(.5);});
+        zoomIn_=button("+","Zoom in (+)",[this]{zoom(2);});
         zoomText_=new wxStaticText(parent,wxID_ANY,"1x",wxDefaultPosition,wxDefaultSize,wxST_NO_AUTORESIZE);
-        zoomText_->SetName("Ingrandimento della forma d'onda");
+        zoomText_->SetName("Waveform zoom");
         zoomText_->SetMinSize(FromDIP(wxSize(65,-1)));row->Add(zoomText_,0,wxALIGN_CENTER_VERTICAL);row->AddStretchSpacer();
-        fit_=button("Tutto","Mostra tutto il campione (Home o 0)",[this]{view_.fit();navigationChanged();});
+        fit_=button("All","Show the whole sample (Home or 0)",[this]{view_.fit();navigationChanged();});
         box->Add(row,0,wxEXPAND|wxBOTTOM,4);
         selectionText_=new wxStaticText(parent,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,wxST_ELLIPSIZE_END);
-        selectionText_->SetName("Durata della selezione");
+        selectionText_->SetName("Selection length");
         selectionText_->SetMinSize(wxSize(0,-1));selectionText_->SetFont(selectionText_->GetFont().Smaller());
         box->Add(selectionText_,0,wxEXPAND);navigationChanged();return box;
     }
@@ -102,11 +102,11 @@ public:
     void position(double value) {position_=value;Refresh();}
     void playbackHint(bool playing) {
         SetToolTip(wxString::FromUTF8(playing?
-            "Clic: ferma. Il loop attivo si ripete fino allo stop. Cmd/Ctrl+rotella: zoom; rotella o trascinamento sull'onda: scorri. Lo zoom non cambia il tratto riprodotto.":
-            "Clic: ascolta/ferma. Cmd/Ctrl+rotella: zoom sul puntatore; rotella o trascinamento sull'onda: scorri. Marker: frecce sinistra/destra ±1 frame, Maiusc ±10; su/giù cambia marker. Home: tutto. Inizio loop su Fine = Off; solo mono."));
+            "Click: stop. An active loop repeats until stopped. Cmd/Ctrl+wheel: zoom; wheel or drag on the waveform: scroll. Zoom does not change the played range.":
+            "Click: play/stop. Cmd/Ctrl+wheel: zoom at the pointer; wheel or drag on the waveform: scroll. Markers: left/right arrows ±1 frame, Shift ±10; up/down switches marker. Home: all. Loop start at End = Off; mono only."));
     }
 private:
-    static wxString decimal(double value,int digits=3) {auto s=wxString::Format(wxS("%.*f"),digits,value);s.Replace(".",",");return s;}
+    static wxString decimal(double value,int digits=3) {auto s=wxString::Format(wxS("%.*f"),digits,value);return s;}
     bool rangeEditable() const {return rangeChanged_ && (!regionClick_ || selectedRegion_>=0);}
     int markerBand() const {return rangeEditable()?(regionClick_?44:66):0;}
     int plotWidth() const {return std::max(1,GetClientSize().x-24);}
@@ -121,9 +121,9 @@ private:
     wxString markerText(int marker) const {
         wxString value;
         if(marker==3) {
-            if(!loop_) return wxString::FromUTF8("Inizio loop —");
-            value=*loop_>=end_?"Inizio loop Off":"Inizio loop "+wxString::Format(wxS("%u"),*loop_);
-        } else value=(marker==1?"Inizio ":"Fine ")+wxString::Format(wxS("%u"),markerFrame(marker));
+            if(!loop_) return wxString::FromUTF8("Loop start —");
+            value=*loop_>=end_?"Loop start Off":"Loop start "+wxString::Format(wxS("%u"),*loop_);
+        } else value=(marker==1?"Start ":"End ")+wxString::Format(wxS("%u"),markerFrame(marker));
         if(markerFrame(marker)<view_.first()) value=wxString::FromUTF8("‹ ")+value;
         if(markerFrame(marker)>view_.last()) value+=wxString::FromUTF8(" ›");
         return value;
@@ -143,7 +143,7 @@ private:
             zoomIn_->Enable(frames_>1 && view_.span()>1);zoomOut_->Enable(frames_>1 && !view_.full());fit_->Enable(frames_>1 && !view_.full());
             zoomText_->SetLabel(decimal(view_.zoomFactor(),view_.zoomFactor()<10?1:0)+"x");
             wxString selection=frames_ && start_<=end_ && end_<frames_?
-                wxString::Format(wxS("Selezione: %u frame"),end_-start_+1)+wxString::FromUTF8(" · ")+decimal((end_-start_+1)/rate(),6)+" s":wxString::FromUTF8("Selezione: —");
+                wxString::Format(wxS("Selection: %u frames"),end_-start_+1)+wxString::FromUTF8(" · ")+decimal((end_-start_+1)/rate(),6)+" s":wxString::FromUTF8("Selection: —");
             selectionText_->SetLabel(selection);selectionText_->SetToolTip(selection);
         }
         Refresh();

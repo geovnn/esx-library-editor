@@ -36,19 +36,19 @@ bool AudioPlayer::play(const std::filesystem::path& path,std::string& error,std:
             // Both are queued before playback; the UI timer never restarts audio.
             AVAudioFile* file=[[AVAudioFile alloc] initForReading:[NSURL fileURLWithPath:filename] error:&problem];
             if(!file || file.length<=*loopStartFrame || file.length>UINT32_MAX) {
-                error=problem?problem.localizedDescription.UTF8String:"Intervallo del loop non valido."; return false;
+                error=problem?problem.localizedDescription.UTF8String:"Invalid loop range."; return false;
             }
             AVAudioPCMBuffer* intro=nil;
             if(*loopStartFrame) {
                 intro=[[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:*loopStartFrame];
                 if(!intro || ![file readIntoBuffer:intro frameCount:*loopStartFrame error:&problem] || intro.frameLength!=*loopStartFrame) {
-                    error=problem?problem.localizedDescription.UTF8String:"Impossibile preparare l'inizio del campione."; return false;
+                    error=problem?problem.localizedDescription.UTF8String:"Cannot prepare the start of the sample."; return false;
                 }
             }
             auto count=static_cast<AVAudioFrameCount>(file.length-*loopStartFrame);
             AVAudioPCMBuffer* loop=[[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:count];
             if(!loop || ![file readIntoBuffer:loop frameCount:count error:&problem] || loop.frameLength!=count) {
-                error=problem?problem.localizedDescription.UTF8String:"Impossibile preparare l'audio del loop."; return false;
+                error=problem?problem.localizedDescription.UTF8String:"Cannot prepare the loop audio."; return false;
             }
             impl_->engine=[[AVAudioEngine alloc] init]; impl_->node=[[AVAudioPlayerNode alloc] init];
             [impl_->engine attachNode:impl_->node];
@@ -57,17 +57,17 @@ bool AudioPlayer::play(const std::filesystem::path& path,std::string& error,std:
             [impl_->node scheduleBuffer:loop atTime:nil options:AVAudioPlayerNodeBufferLoops completionHandler:nil];
             [impl_->engine prepare];
             if(![impl_->engine startAndReturnError:&problem]) {
-                error=problem?problem.localizedDescription.UTF8String:"Impossibile avviare il player del loop."; stop(); return false;
+                error=problem?problem.localizedDescription.UTF8String:"Cannot start the loop player."; stop(); return false;
             }
             [impl_->node play]; return true;
         }
         impl_->player=[[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:filename] error:&problem];
         if(!impl_->player || ![impl_->player prepareToPlay] || ![impl_->player play]) {
-            error=problem ? problem.localizedDescription.UTF8String : "Impossibile avviare l'audio sul dispositivo di uscita.";
+            error=problem ? problem.localizedDescription.UTF8String : "Cannot start audio on the output device.";
             stop(); return false;
         }
       } @catch(NSException* exception) {
-          error=exception.reason?exception.reason.UTF8String:"Impossibile inizializzare il motore audio macOS.";
+          error=exception.reason?exception.reason.UTF8String:"Cannot initialize the macOS audio engine.";
           stop(); return false;
       }
     }

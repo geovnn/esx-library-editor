@@ -684,7 +684,7 @@ void noteTests() {
     auto d=esx::Document::parse(raw);
     check(esx::patternGateSteps(0)==0.25 && esx::patternGateSteps(3)==1.0 && esx::patternGateSteps(127)==32 && esx::patternGateSteps(128)==32.5
           && esx::patternGateSteps(191)==64 && esx::patternGateSteps(192)==65 && esx::patternGateSteps(255)==128,"Gate table *T7-1");
-    check(esx::patternGateLabel(2)=="0,75" && esx::patternGateLabel(3)=="1,00" && esx::patternGateLabel(128)=="32,50" && esx::patternGateLabel(255)=="128,00","Gate labels");
+    check(esx::patternGateLabel(2)=="0.75" && esx::patternGateLabel(3)=="1.00" && esx::patternGateLabel(128)=="32.50" && esx::patternGateLabel(255)=="128.00","Gate labels");
     check(esx::patternNoteName(0)=="C-1" && esx::patternNoteName(60)=="C4" && esx::patternNoteName(61)=="C#4" && esx::patternNoteName(127)=="G9","Note names");
     reject([]{esx::patternGateSteps(256);},"Gate 256 accepted");reject([]{esx::patternNoteName(128);},"Note 128 accepted");
     auto st=d.patternStep(40,9,0);check(st.on && st.note==40 && st.gate==3,"Keyboard step on with note and gate");

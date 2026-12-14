@@ -18,12 +18,12 @@ class TestApp final : public wxApp {
     }
     void run() {
         const auto original=doc_->serialize();const std::size_t g=0x20;
-        auto* protect=find<wxCheckBox>("Memory protect");auto* audio=find<wxChoice>("Audio In");auto* clock=find<wxChoice>("Clock");auto* bend=find<wxChoice>("Pitch bend");
-        auto* drum=find<wxChoice>("Canale Drum");auto* sysex=find<wxCheckBox>("System exclusive");auto* note=find<wxChoice>("Nota Drum 1");auto* cc=find<wxChoice>("CC Mod Speed");
-        auto* group=find<wxChoice>("Gruppo del pattern set");auto* key1=find<wxChoice>("Pattern set tasto 1");auto* key2=find<wxChoice>("Pattern set tasto 2");
-        check(protect->GetValue() && audio->GetStringSelection()=="Stereo" && clock->GetStringSelection()=="Interno" && bend->GetStringSelection()=="+2","Factory general and MIDI settings shown");
-        check(find<wxChoice>("Canale Keyboard 1")->GetStringSelection()=="1" && find<wxChoice>("Canale Keyboard 2")->GetStringSelection()=="2" && drum->GetStringSelection()=="10" && sysex->GetValue(),"Factory MIDI channels and flags");
-        check(note->GetStringSelection()=="C2 (36)" && find<wxChoice>("Nota Audio In")->GetStringSelection()=="C0 (12)" && cc->GetStringSelection()=="CC 89" && find<wxChoice>("CC FX Chain")->GetStringSelection()=="CC 23","Factory note and CC maps (TABLE27/28 defaults)");
+        auto* protect=find<wxCheckBox>("Memory Protect");auto* audio=find<wxChoice>("Audio In");auto* clock=find<wxChoice>("Clock");auto* bend=find<wxChoice>("Pitch Bend");
+        auto* drum=find<wxChoice>("Drum channel");auto* sysex=find<wxCheckBox>("System Exclusive");auto* note=find<wxChoice>("Note Drum 1");auto* cc=find<wxChoice>("CC Mod Speed");
+        auto* group=find<wxChoice>("Pattern Set group");auto* key1=find<wxChoice>("Pattern Set key 1");auto* key2=find<wxChoice>("Pattern Set key 2");
+        check(protect->GetValue() && audio->GetStringSelection()=="Stereo" && clock->GetStringSelection()=="Internal" && bend->GetStringSelection()=="+2","Factory general and MIDI settings shown");
+        check(find<wxChoice>("Keyboard 1 channel")->GetStringSelection()=="1" && find<wxChoice>("Keyboard 2 channel")->GetStringSelection()=="2" && drum->GetStringSelection()=="10" && sysex->GetValue(),"Factory MIDI channels and flags");
+        check(note->GetStringSelection()=="C2 (36)" && find<wxChoice>("Note Audio In")->GetStringSelection()=="C0 (12)" && cc->GetStringSelection()=="CC 89" && find<wxChoice>("CC FX Chain")->GetStringSelection()=="CC 23","Factory note and CC maps (TABLE27/28 defaults)");
         check(cc->GetCount()==92 && note->GetCount()==128 && bend->GetCount()==25,"Choice ranges");
         check(key1->GetStringSelection().StartsWith("A.01") && key2->GetStringSelection().StartsWith("A.14") && key1->GetCount()==256,"Pattern set group 1");
         tick(protect,false);check(only(original,g,0),"Memory protect writes byte 0");doc_->undo();panel_->refresh(doc_.get());
@@ -40,6 +40,16 @@ class TestApp final : public wxApp {
         panel_->refresh(doc_.get());check(errors_==0 && changed_==8,"Every change notified once");
         // Small window: the panel scrolls.
         frame_->SetClientSize(720,370);wxYield();check(panel_->GetVirtualSize().y>panel_->GetClientSize().y,"The settings scroll in a small window");
+        // Scrolling moves one content view, not each control, and many small wheel deltas add up to one scroll.
+        bool inside=panel_->content()->GetParent()==panel_;for(wxWindow* w:{static_cast<wxWindow*>(protect),static_cast<wxWindow*>(key1),static_cast<wxWindow*>(cc)}) inside=inside && w->GetParent()==panel_->content();
+        check(inside,"Settings live in a single scrolled content view");
+        {
+            panel_->Scroll(0,0);auto wheel=[this](int rotation){wxMouseEvent e(wxEVT_MOUSEWHEEL);e.SetEventObject(panel_);e.m_wheelRotation=rotation;e.m_wheelDelta=10;e.m_linesPerAction=1;e.m_wheelAxis=wxMOUSE_WHEEL_VERTICAL;panel_->GetEventHandler()->ProcessEvent(e);};
+            for(int i=0;i<20;++i) wheel(-3);
+            int x=0,y=0;panel_->GetViewStart(&x,&y);const int expected=int(60*panel_->FromDIP(10)/10);
+            check(std::abs(y-expected)<=1,"Wheel deltas accumulate into one pixel-accurate scroll");
+            for(int i=0;i<20;++i) wheel(3);panel_->GetViewStart(&x,&y);check(y==0,"Scrolling back returns to the top");
+        }
         frame_->SetClientSize(1100,760);
         doc_->saveCopy(destination_,true);doc_->markSaved();auto reopened=esx::Document::load(destination_);
         check(reopened.patternSetPattern(16)==255 && reopened.globalParameter(esx::GlobalParameter::MemoryProtect)==1,"Saved settings reopen");

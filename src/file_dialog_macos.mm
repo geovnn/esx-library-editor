@@ -10,11 +10,11 @@ void chooseFile(wxWindow* parent,FilePurpose purpose,FileCallback done,
         NSSavePanel* panel=saving?[NSSavePanel savePanel]:[NSOpenPanel openPanel];
         NSString* message=nil;
         switch(purpose) {
-            case FilePurpose::OpenEsx:message=@"Apri libreria ESX-1";break;
-            case FilePurpose::OpenWav:message=@"Importa un WAV PCM a 16 bit";break;
-            case FilePurpose::ReplaceWav:message=@"Sostituisci il campione con un WAV PCM a 16 bit";break;
-            case FilePurpose::SaveEsx:message=@"Salva una copia ESX";break;
-            case FilePurpose::SaveWav:message=@"Esporta il campione completo in WAV";break;
+            case FilePurpose::OpenEsx:message=@"Open ESX-1 Library";break;
+            case FilePurpose::OpenWav:message=@"Import a 16-bit PCM WAV";break;
+            case FilePurpose::ReplaceWav:message=@"Replace the sample with a 16-bit PCM WAV";break;
+            case FilePurpose::SaveEsx:message=@"Save an ESX Copy";break;
+            case FilePurpose::SaveWav:message=@"Export the Full Sample as WAV";break;
         }
         panel.message=message;
         // Validate the actual file format in the ESX/WAV reader, rather than

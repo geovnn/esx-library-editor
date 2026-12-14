@@ -22,17 +22,17 @@ class TestApp final : public wxApp {
     void settle() {for(int i=0;i<5;++i) {wxYield();frame_->Layout();}}
     // Release 0.1 edits Songs without playing them.
     void releaseChecks() {
-        check(!wxWindow::FindWindowByName("Play Song",panel_) && !wxWindow::FindWindowByName("Loop Song",panel_) && !wxWindow::FindWindowByName("Posizione di ascolto Song",panel_),"Song tab has no playback transport");
+        check(!wxWindow::FindWindowByName("Play Song",panel_) && !wxWindow::FindWindowByName("Loop Song",panel_) && !wxWindow::FindWindowByName("Song playback position",panel_),"Song tab has no playback transport");
     }
     void run() {
         const auto original=doc_->serialize();const std::size_t s0=0x130000,s1=s0+528,ev=0x138400;
-        auto* list=find<wxDataViewListCtrl>("Elenco song");auto* positions=find<wxDataViewListCtrl>("Posizioni della song");
-        auto* name=find<wxTextCtrl>("Nome song");auto* tempo=find<wxTextCtrl>("Tempo song");auto* lock=find<wxCheckBox>("Tempo lock");auto* hold=find<wxCheckBox>("Mute hold");
-        auto* next=find<wxChoice>("Song successiva");auto* pattern=find<wxChoice>("Pattern della posizione");auto* offset=find<wxChoice>("Trasposizione della posizione");
-        auto* insert=find<wxButton>("Inserisci posizione");auto* remove=find<wxButton>("Elimina posizione");auto* up=find<wxButton>("Sposta posizione su");auto* down=find<wxButton>("Sposta posizione giù");
-        auto* note=find<wxStaticText>("Eventi della song");
+        auto* list=find<wxDataViewListCtrl>("Song list");auto* positions=find<wxDataViewListCtrl>("Song positions");
+        auto* name=find<wxTextCtrl>("Song name");auto* tempo=find<wxTextCtrl>("Song tempo");auto* lock=find<wxCheckBox>("Tempo Lock");auto* hold=find<wxCheckBox>("Mute Hold");
+        auto* next=find<wxChoice>("Next song");auto* pattern=find<wxChoice>("Position pattern");auto* offset=find<wxChoice>("Position transpose");
+        auto* insert=find<wxButton>("Insert position");auto* remove=find<wxButton>("Delete position");auto* up=find<wxButton>("Move position up");auto* down=find<wxButton>("Move position down");
+        auto* note=find<wxStaticText>("Song events");
         check(list->GetItemCount()==64 && list->GetTextValue(0,1)=="PartyOn!" && list->GetTextValue(0,4)=="293" && list->GetTextValue(4,4)=="","Song list: 64 slots with names and events");
-        check(name->GetValue()=="PartyOn!" && tempo->GetValue()=="123,0" && lock->GetValue() && !hold->GetValue() && next->GetStringSelection().StartsWith("02"),"Song 01 header shown");
+        check(name->GetValue()=="PartyOn!" && tempo->GetValue()=="123.0" && lock->GetValue() && !hold->GetValue() && next->GetStringSelection().StartsWith("02"),"Song 01 header shown");
         check(positions->GetItemCount()==18 && pattern->GetCount()==256 && offset->GetCount()==49 && offset->GetSelection()==24 && note->GetLabel().Contains("293"),"Song 01 positions and events shown");
         check(positions->GetTextValue(0,1).StartsWith("C.01") && !up->IsEnabled() && down->IsEnabled() && insert->IsEnabled() && remove->IsEnabled(),"First position selected");
         const auto events=doc_->songPositionEvents(0);int total=0;for(int n:events) total+=n;
@@ -60,15 +60,15 @@ class TestApp final : public wxApp {
         while(doc_->canUndo()) doc_->undo();panel_->refresh(doc_.get());
         // Header fields.
         enter(name,"LIVE-1");check(doc_->songs()[0].name=="LIVE-1" && list->GetTextValue(0,1)=="LIVE-1","Rename from the title field");
-        enter(tempo,"98,5");check(std::abs(doc_->songs()[0].tempo-98.5)<1e-9 && list->GetTextValue(0,2)=="98,5","Tempo from the field");
-        enter(tempo,"301");check(errors_==1 && std::abs(doc_->songs()[0].tempo-98.5)<1e-9 && tempo->GetValue()=="98,5","Invalid tempo refused and restored");
+        enter(tempo,"98.5");check(std::abs(doc_->songs()[0].tempo-98.5)<1e-9 && list->GetTextValue(0,2)=="98.5","Tempo from the field");
+        enter(tempo,"301");check(errors_==1 && std::abs(doc_->songs()[0].tempo-98.5)<1e-9 && tempo->GetValue()=="98.5","Invalid tempo refused and restored");
         tick(lock,false);check(!doc_->songs()[0].tempoLock && doc_->serialize()[s0+10]==0,"Tempo lock off");
         tick(hold,true);check(doc_->songs()[0].muteHold,"Mute hold on");
         choose(next,0);check(doc_->songs()[0].nextSong==0,"Next song Off");
         choose(next,64);check(doc_->songs()[0].nextSong==64,"Next song 64");
         enter(name,"");check(doc_->songs()[0].name.empty() && list->GetTextValue(0,1)=="","An empty name clears the song name");
         // A blank song.
-        select(list,10);check(panel_->selectedSong()==10 && positions->GetItemCount()==1 && !remove->IsEnabled() && note->GetLabel().Contains("Nessun"),"Blank song: one position, nothing to delete");
+        select(list,10);check(panel_->selectedSong()==10 && positions->GetItemCount()==1 && !remove->IsEnabled() && note->GetLabel().Contains("No recorded"),"Blank song: one position, nothing to delete");
         button(insert);button(insert);choose(pattern,64);check(doc_->songs()[10].length==3 && doc_->songs()[10].positions[2].pattern==64 && list->GetTextValue(10,3)=="3","Building a new song");
         // The small window keeps every control reachable.
         frame_->SetClientSize(760-40,520-150);settle();

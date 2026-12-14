@@ -18,25 +18,25 @@ class TestApp final : public wxApp {
     // Selects a part row and points sample_/listen_/show_ at that row's controls.
     void part(int row) {
         part_=row;panel_->choosePart(row);const auto name=wxString::FromUTF8(esx::patternPartName(row));
-        sample_=find<wxChoice>(("Campione "+name).utf8_string().c_str());listen_=find<wxButton>(("Ascolta "+name).utf8_string().c_str());show_=find<wxButton>(("Mostra in Campioni "+name).utf8_string().c_str());
+        sample_=find<wxChoice>(("Sample "+name).utf8_string().c_str());listen_=find<wxButton>(("Play "+name).utf8_string().c_str());show_=find<wxButton>(("Show in Samples "+name).utf8_string().c_str());
     }
     void button(wxButton* b) {wxCommandEvent e(wxEVT_BUTTON,b->GetId());b->GetEventHandler()->ProcessEvent(e);}
     int choice(int sample) {const auto prefix=wxString::Format(wxS("%03d"),sample%256)+(sample>=256?"S":"");for(unsigned i=0;i<sample_->GetCount();++i) if(sample_->GetString(i).StartsWith(prefix)) return i;throw std::runtime_error("Missing sample choice");}
     void run() {
         const auto original=doc_->serialize();
-        bool rows=true;for(int r=0;r<14;++r) rows&=wxWindow::FindWindowByName("Campione "+wxString::FromUTF8(esx::patternPartName(r)),panel_)!=nullptr;
+        bool rows=true;for(int r=0;r<14;++r) rows&=wxWindow::FindWindowByName("Sample "+wxString::FromUTF8(esx::patternPartName(r)),panel_)!=nullptr;
         check(list_->GetItemCount()==256 && rows,"Pattern browser must list all slots and a sample row for each of the fourteen parts");
-        check(parts_->GetChildren()[5]->GetName()=="Riga Drum 6A" && parts_->GetChildren()[13]->GetName()=="Riga Slice","Part rows must follow hardware order");
+        check(parts_->GetChildren()[5]->GetName()=="Row Drum 6A" && parts_->GetChildren()[13]->GetName()=="Row Slice","Part rows must follow hardware order");
         choose(bank_,2);check(list_->GetItemCount()==64 && list_->GetTextValue(0,0)=="B.01","Bank B filter must list 64 correct slots");
         search_->SetValue("b.02");check(list_->GetItemCount()==1 && list_->GetTextValue(0,0)=="B.02","Slot search must be case insensitive within selected bank");
         enter(name_,"PATUI07");check(doc_->patterns()[65].name=="PATUI07" && list_->GetTextValue(0,1)=="PATUI07","Pattern title edit must reach the intended hardware slot");
-        enter(tempo_,"128,7");check(doc_->patterns()[65].tempo==128.7 && tempo_->GetValue()=="128,7","Italian decimal tempo must commit exactly");
+        enter(tempo_,"128,7");check(doc_->patterns()[65].tempo==128.7 && tempo_->GetValue()=="128.7","A comma decimal tempo must commit exactly and show with a point");
         check(doc_->canUndo() && doc_->isModified() && changed_==2,"Name and BPM must create separate document history entries");
         check(doc_->undo() && doc_->patterns()[65].tempo!=128.7,"BPM edit must be undoable");panel_->refresh(doc_.get());
         check(doc_->redo() && doc_->patterns()[65].tempo==128.7,"BPM edit must be redoable");panel_->refresh(doc_.get());
         const auto safe=doc_->serialize();
         name_->SetValue("   ");check(!panel_->commit() && errors_==1 && doc_->serialize()==safe,"Invalid title must restore field without touching ESX");
-        tempo_->SetValue("128,75");check(!panel_->commit() && errors_==2 && doc_->serialize()==safe,"Two-decimal BPM must be rejected atomically");
+        tempo_->SetValue("128.75");check(!panel_->commit() && errors_==2 && doc_->serialize()==safe,"Two-decimal BPM must be rejected atomically");
         tempo_->SetValue("301");check(!panel_->commit() && errors_==3 && doc_->serialize()==safe,"Out-of-range BPM must be rejected");
         tempo_->SetValue("nan");check(!panel_->commit() && errors_==4 && doc_->serialize()==safe,"Non-finite BPM must be rejected");
         name_->SetValue("DISCARD");wxKeyEvent esc(wxEVT_KEY_DOWN);esc.m_keyCode=WXK_ESCAPE;name_->GetEventHandler()->ProcessEvent(esc);
@@ -63,14 +63,14 @@ class TestApp final : public wxApp {
         check(doc_->serialize()==current,"Search and bank changes must not alter stored ESX");
         // Inspect a real missing reference, using a deleted sample in memory.
         search_->SetValue("B.02");choose(bank_,2);part(0);doc_->deleteSamples({1},true);panel_->refresh(doc_.get());
-        check(panel_->partNote(0).Contains("mancante") && !listen_->IsEnabled() && sample_->GetStringSelection().StartsWith("Esistente:"),"Missing assigned sample must remain visible and preserved");
+        check(panel_->partNote(0).Contains("Missing") && !listen_->IsEnabled() && sample_->GetStringSelection().StartsWith("Existing:"),"Missing assigned sample must remain visible and preserved");
         check(doc_->undo(),"Temporary delete must be undoable");panel_->refresh(doc_.get());
         part(11);bool stretchOnly=true;
-        for(unsigned i=1;i<sample_->GetCount();++i) {const auto label=sample_->GetString(i);if(label.StartsWith("Esistente:")) continue;long slot=0;label.Left(3).ToLong(&slot);const bool stereo=label.Length()>3 && label[3]=='S';const int n=int(slot)+(stereo?256:0);for(const auto& s:doc_->samples()) if(s.number==n && s.stretch>=128) stretchOnly=false;}
+        for(unsigned i=1;i<sample_->GetCount();++i) {const auto label=sample_->GetString(i);if(label.StartsWith("Existing:")) continue;long slot=0;label.Left(3).ToLong(&slot);const bool stereo=label.Length()>3 && label[3]=='S';const int n=int(slot)+(stereo?256:0);for(const auto& s:doc_->samples()) if(s.number==n && s.stretch>=128) stretchOnly=false;}
         check(stretchOnly,"Stretch chooser must offer only eligible stretch samples plus legacy current reference");
         esx::WavAudio stereo{32000,2,std::vector<std::int16_t>(64,1000)};doc_->importWav(stereo,"STTEST",256);panel_->refresh(doc_.get());part(0);choose(sample_,choice(256));
-        check(doc_->patterns()[65].assignments[0]==256 && panel_->partNote(1).Contains("Non suona"),"Stereo Drum 1 must expose inactive paired Drum 2");
-        part(9);choose(sample_,choice(256));check(panel_->partNote(9).Contains("solo L"),"Stereo on Keyboard must explain hardware left-only playback");
+        check(doc_->patterns()[65].assignments[0]==256 && panel_->partNote(1).Contains("Silent"),"Stereo Drum 1 must expose inactive paired Drum 2");
+        part(9);choose(sample_,choice(256));check(panel_->partNote(9).Contains("L only"),"Stereo on Keyboard must explain hardware left-only playback");
         frame_->SetClientSize(760,520);frame_->Layout();
         const int rightEdge=frame_->ClientToScreen(wxPoint(frame_->GetClientSize().x,0)).x;
         check(panel_->GetSize().x==760 && list_->GetSize().x>=150 && parts_->GetSize().x>=260 && parts_->GetScreenRect().GetRight()<=rightEdge && show_->GetScreenRect().GetRight()<=rightEdge,"Pattern inspector and actions must fit horizontally in a small window");
@@ -93,7 +93,7 @@ class TestApp final : public wxApp {
         while(doc_->canUndo()) doc_->undo();doc_->markSaved();panel_->refresh(doc_.get());
         check(doc_->serialize()==original && !doc_->isModified(),"All pattern and part clipboard edits must undo cleanly to original");
         // Per-part status flags in the sequencer: A.02 House2 has mute 0x0010, swing/output 0x7fff, accent 0x51ec.
-        auto* grid=dynamic_cast<StepGrid*>(wxWindow::FindWindowByName("Griglia step del pattern",panel_));
+        auto* grid=dynamic_cast<StepGrid*>(wxWindow::FindWindowByName("Pattern step grid",panel_));
         check(grid!=nullptr,"Step grid must exist");
         choose(bank_,0);search_->SetValue("A.02");select(list_,0);
         auto changedBytes=[&](const std::vector<std::uint8_t>& a,const std::vector<std::uint8_t>& b){std::vector<std::size_t> d;for(std::size_t i=0;i<a.size();++i) if(a[i]!=b[i]) d.push_back(i);return d;};
@@ -113,7 +113,7 @@ class TestApp final : public wxApp {
         // Step grid on A.01 House1: Drum 2 page 1 is empty, Drum 1 byte 0 = 0x09 (steps 1 and 4).
         frame_->SetClientSize(760,520);frame_->Layout();
         search_->SetValue("A.01");select(list_,0);
-        {auto* sequencer=find<wxScrolledWindow>("Sequencer del pattern");
+        {auto* sequencer=find<wxScrolledWindow>("Pattern sequencer");
          check(grid->page()==0 && grid->IsShownOnScreen() && sequencer->GetScreenRect().GetRight()<=frame_->ClientToScreen(wxPoint(frame_->GetClientSize().x,0)).x && grid->GetSize().x>=grid->GetMinSize().x,"Step grid must start on page 1 and stay reachable by scrolling at 760x520");}
         const auto beforeSteps=doc_->serialize();
         grid->toggleCell(1,0);
@@ -126,7 +126,7 @@ class TestApp final : public wxApp {
         check(doc_->undo() && doc_->serialize()==afterToggle,"A painted drag must be a single undo step");panel_->refresh(doc_.get());
         // Keyboard 1 of A.01: step 1 = A#1 (0x22) with gate 0x0c, step 2 off keeping C4 (0xbc), gate 0x02.
         {const std::size_t k1=0x200+330,ai=0x200+974;
-         auto* note=find<wxChoice>("Nota dello step");auto* gate=find<wxChoice>("Gate dello step");auto* info=find<wxStaticText>("Step selezionato");
+         auto* note=find<wxChoice>("Step note");auto* gate=find<wxChoice>("Step gate");auto* info=find<wxStaticText>("Selected step");
          auto only=[&](std::size_t offset,std::uint8_t value){const auto now=doc_->serialize();const auto d=changedBytes(afterToggle,now);return d.size()==1 && d[0]==offset && now[offset]==value;};
          grid->toggleCell(9,1);check(only(k1+18+1,0x3c),"Switching on a Keyboard step must clear only the MSB and restore the kept C4");
          check(doc_->undo() && doc_->serialize()==afterToggle,"Keyboard step toggle must be undoable");panel_->refresh(doc_.get());
@@ -139,11 +139,11 @@ class TestApp final : public wxApp {
          doc_->undo();panel_->refresh(doc_.get());
          choose(gate,3);check(only(k1+146,3),"Choosing a gate must change only that step's gate byte");
          doc_->undo();panel_->refresh(doc_.get());
-         grid->focusCell(9,1);check(info->GetLabel().Contains("spento") && note->GetSelection()==60,"An off step must show its kept pitch");
+         grid->focusCell(9,1);check(info->GetLabel().Contains("(off)") && note->GetSelection()==60,"An off step must show its kept pitch");
          choose(note,62);check(only(k1+18+1,62),"Choosing a note on an off step must switch it on");
          grid->pressKey(WXK_UP,true);grid->pressKey(WXK_UP,true,true);check(doc_->serialize()[k1+18+1]==75 && note->GetSelection()==75,"Alt+Up must add a semitone and Alt+Shift+Up an octave");
          grid->pressKey(WXK_RIGHT,true);check(doc_->serialize()[k1+146+1]==3 && gate->GetSelection()==3,"Alt+Right must lengthen the gate");
-         grid->pressKey(WXK_LEFT,true,true);check(doc_->serialize()[k1+146+1]==3,"A gate below 0,25 must be refused");
+         grid->pressKey(WXK_LEFT,true,true);check(doc_->serialize()[k1+146+1]==3,"A gate below 0.25 must be refused");
          for(int i=0;i<4;++i) doc_->undo();panel_->refresh(doc_.get());check(doc_->serialize()==afterToggle,"Note editor edits must be single undo steps");
          grid->focusCell(14,0);check(!note->IsEnabled() && gate->IsEnabled() && note->GetSelection()==wxNOT_FOUND,"Audio In must offer the gate only");
          choose(gate,7);check(only(ai+28,7),"Audio In gate edit must change only its gate byte");
@@ -157,15 +157,15 @@ class TestApp final : public wxApp {
         const auto masked=doc_->serialize();
         grid->setPage(3);grid->toggleCell(0,0);grid->setPage(0);grid->toggleCell(0,13);
         check(doc_->serialize()==masked,"Steps past Length or Last step must not be editable");
-        grid->setPage(0);grid->focusCell(9,13);check(!find<wxChoice>("Nota dello step")->IsEnabled() && !find<wxChoice>("Gate dello step")->IsEnabled(),"Masked Keyboard steps must not be editable from the note editor");
+        grid->setPage(0);grid->focusCell(9,13);check(!find<wxChoice>("Step note")->IsEnabled() && !find<wxChoice>("Step gate")->IsEnabled(),"Masked Keyboard steps must not be editable from the note editor");
         grid->pressKey(WXK_UP,true);check(doc_->serialize()==masked,"Alt+Up must not edit a masked step");
         while(doc_->canUndo()) doc_->undo();doc_->markSaved();panel_->refresh(doc_.get());
         check(doc_->serialize()==original,"Step grid edits must undo to the original fixture");
         // Part parameters in the inspector, on A.01 House1.
         {search_->SetValue("A.01");choose(bank_,0);select(list_,0);
-         const std::size_t drum3=0x200+92;auto* title=find<wxStaticText>("Titolo parametri parte");
+         const std::size_t drum3=0x200+92;auto* title=find<wxStaticText>("Part parameters title");
          part(2);check(title->GetLabel().EndsWith("Drum 3"),"Selecting a part must show its parameters");
-         auto* cutoff=find<wxSlider>("Parte Cutoff");auto* filter=find<wxChoice>("Parte Tipo");auto* reverse=find<wxCheckBox>("Parte Reverse");auto* dest=find<wxChoice>("Parte Destinazione");auto* motion=find<wxChoice>("Parte Motion");
+         auto* cutoff=find<wxSlider>("Part Cutoff");auto* filter=find<wxChoice>("Part Type");auto* reverse=find<wxCheckBox>("Part Reverse");auto* dest=find<wxChoice>("Part Mod Dest");auto* motion=find<wxChoice>("Part Motion");
          const auto base=doc_->serialize();
          check(cutoff->GetValue()==base[drum3+5] && filter->GetSelection()==base[drum3+4] && reverse->GetValue()==bool(base[drum3+13]&0x20),"Controls must show the stored Drum 3 values");
          auto slide=[&](wxSlider* s,int v){s->SetValue(v);wxCommandEvent e(wxEVT_SLIDER,s->GetId());e.SetEventObject(s);e.SetInt(v);s->GetEventHandler()->ProcessEvent(e);};
@@ -179,19 +179,19 @@ class TestApp final : public wxApp {
          choose(filter,1);check(onlyByte(drum3+4,1),"Filter type choice must write its byte");doc_->undo();panel_->refresh(doc_.get());
          reverse->SetValue(!reverse->GetValue());{wxCommandEvent e(wxEVT_CHECKBOX,reverse->GetId());e.SetInt(reverse->GetValue());reverse->GetEventHandler()->ProcessEvent(e);}
          check(onlyByte(drum3+13,std::uint8_t(base[drum3+13]^0x20)),"Reverse must flip only bit 5 of the flags byte");doc_->undo();panel_->refresh(doc_.get());
-         check(dest->GetCount()==4 && motion->GetCount()==3 && find<wxSlider>("Parte Pitch")->IsShown() && !find<wxSlider>("Parte Glide")->IsShown(),"Drum parameters: pitch, four destinations, three motion modes");
-         part(9);check(title->GetLabel().EndsWith("Keyboard 1") && find<wxSlider>("Parte Glide")->IsShown() && !find<wxSlider>("Parte Pitch")->IsShown(),"Keyboard has glide instead of pitch");
+         check(dest->GetCount()==4 && motion->GetCount()==3 && find<wxSlider>("Part Pitch")->IsShown() && !find<wxSlider>("Part Glide")->IsShown(),"Drum parameters: pitch, four destinations, three motion modes");
+         part(9);check(title->GetLabel().EndsWith("Keyboard 1") && find<wxSlider>("Part Glide")->IsShown() && !find<wxSlider>("Part Pitch")->IsShown(),"Keyboard has glide instead of pitch");
          grid->paintCells(14,0,0);doc_->undo();panel_->refresh(doc_.get());
-         check(title->GetLabel().EndsWith("Audio In") && !reverse->IsShown() && !find<wxSlider>("Parte Start point")->IsShown() && dest->GetCount()==3,"Clicking Audio In must show its parameters, with three destinations and no reverse");
-         slide(find<wxSlider>("Parte Livello"),90);release(find<wxSlider>("Parte Livello"));check(onlyByte(0x200+974+4,90),"Audio In level byte");doc_->undo();panel_->refresh(doc_.get());
+         check(title->GetLabel().EndsWith("Audio In") && !reverse->IsShown() && !find<wxSlider>("Part Start Point")->IsShown() && dest->GetCount()==3,"Clicking Audio In must show its parameters, with three destinations and no reverse");
+         slide(find<wxSlider>("Part Level"),90);release(find<wxSlider>("Part Level"));check(onlyByte(0x200+974+4,90),"Audio In level byte");doc_->undo();panel_->refresh(doc_.get());
          grid->focusCell(14,0);grid->pressKey(WXK_DOWN,false);
-         check(title->GetLabel().EndsWith("Accent") && motion->GetCount()==2 && !cutoff->IsShown() && find<wxSlider>("Parte Livello")->IsShown(),"Accent shows level and Off/TrigHold motion only");
+         check(title->GetLabel().EndsWith("Accent") && motion->GetCount()==2 && !cutoff->IsShown() && find<wxSlider>("Part Level")->IsShown(),"Accent shows level and Off/TrigHold motion only");
          choose(motion,1);check(onlyByte(0x200+1130+1,2),"Accent TrigHold must store 2");doc_->undo();panel_->refresh(doc_.get());
          check(doc_->serialize()==base && panel_->selectedPart()==9,"Parameter edits undo exactly; Audio In and Accent leave the sample part selection");}
         // Slice number on A.03 House3: Drum 5 plays slice 10 of GtrLP-1 (14 slices).
         {search_->SetValue("A.03");choose(bank_,0);select(list_,0);
          const auto base=doc_->serialize();const std::size_t byte=0x200+2*4280+24+4*34+2;
-         auto* slice=find<wxChoice>("Parte Slice");
+         auto* slice=find<wxChoice>("Part Slice");
          part(4);check(slice->IsShown() && slice->IsEnabled() && slice->GetCount()==15 && slice->GetSelection()==10 && slice->GetString(10)=="10","Drum 5 must offer All and 14 slices, showing slice 10");
          choose(slice,0);{const auto now=doc_->serialize();check(changedBytes(base,now).size()==1 && now[byte]==0x89,"All must set only the MSB of the slice byte");}
          choose(slice,1);check(doc_->serialize()[byte]==0,"Slice 1 must store 0");
@@ -202,7 +202,7 @@ class TestApp final : public wxApp {
          search_->SetValue("A.01");choose(bank_,0);select(list_,0);}
         // Pattern effects on A.01 House1.
         {const auto base=doc_->serialize();const std::size_t fx=0x200+1148;
-         auto* type=find<wxChoice>("Tipo FX2");auto* edit1=find<wxSlider>("FX2 Edit 1");auto* motion=find<wxCheckBox>("FX2 Motion");
+         auto* type=find<wxChoice>("FX2 Type");auto* edit1=find<wxSlider>("FX2 Edit 1");auto* motion=find<wxCheckBox>("FX2 Motion");
          auto slide=[&](wxSlider* s,int v){s->SetValue(v);wxCommandEvent e(wxEVT_SLIDER,s->GetId());e.SetEventObject(s);e.SetInt(v);s->GetEventHandler()->ProcessEvent(e);};
          auto release=[&](wxSlider* s){wxScrollEvent e(wxEVT_SCROLL_THUMBRELEASE,s->GetId(),s->GetValue());e.SetEventObject(s);s->GetEventHandler()->ProcessEvent(e);};
          auto onlyByte=[&](std::size_t offset,std::uint8_t value){const auto now=doc_->serialize();const auto d=changedBytes(base,now);return d.size()==1 && d[0]==offset && now[offset]==value;};
@@ -217,7 +217,7 @@ class TestApp final : public wxApp {
          slide(find<wxSlider>("FX3 Edit 2"),3);check(panel_->commit() && onlyByte(fx+8+2,3),"A pending effect value must be flushed by commit");doc_->undo();panel_->refresh(doc_.get());
          check(doc_->serialize()==base,"Effect edits must undo exactly");}
         // Motion sequences. A.01: slot 0 Drum 2 Level, slot 1 Drum 2 Roll; A.02: Drum 1 EG Time, Drum 5 Pitch; A.03: none.
-        {auto* motion=find<wxChoice>("Motion sequence mostrata");const std::size_t lane=0x200+1160+2;
+        {auto* motion=find<wxChoice>("Shown motion sequence");const std::size_t lane=0x200+1160+2;
          search_->SetValue("");choose(bank_,0);select(list_,0);part(0);
          check(motion->IsEnabled() && motion->GetCount()==2 && motion->GetString(0)==wxString::FromUTF8("Drum 2 · Level") && grid->motionSlot()==0,"A.01 must list its two motion sequences and show the first");
          const auto base=doc_->serialize();
@@ -239,7 +239,7 @@ class TestApp final : public wxApp {
          search_->SetValue("A.03");select(list_,0);check(grid->motionSlot()==-1 && !motion->IsEnabled(),"A pattern without motion must disable the chooser");
          const auto none=doc_->serialize();grid->drawMotion(0,3,0,127);check(doc_->serialize()==none,"Drawing without a motion must not write");
          // Adding and removing recordings (A.03 has none; Drum 3 Motion is Off there).
-         auto* add=find<wxButton>("Aggiungi motion sequence");auto* remove=find<wxButton>("Elimina motion sequence");
+         auto* add=find<wxButton>("Add motion sequence");auto* remove=find<wxButton>("Delete motion sequence");
          check(add->IsEnabled() && !remove->IsEnabled(),"Without recordings only + is available");
          const std::size_t a03=0x200+2*4280,slots=a03+1160;
          const auto before=doc_->serialize();const int motionBefore=before[a03+24+2*34+17];
@@ -253,7 +253,7 @@ class TestApp final : public wxApp {
          check(doc_->serialize()==before && grid->motionSlot()==-1,"Motion additions and removals must undo exactly");
          search_->SetValue("");}
         // The sequencer keeps its height when the window shrinks and grows again.
-        {auto* sequencer=find<wxScrolledWindow>("Sequencer del pattern");
+        {auto* sequencer=find<wxScrolledWindow>("Pattern sequencer");
          auto settle=[&]{frame_->Layout();for(int i=0;i<3;++i) {wxTheApp->ProcessPendingEvents();frame_->Layout();}};
          frame_->SetClientSize(1100,760);settle();const int tall=sequencer->GetSize().y;
          frame_->SetClientSize(760,520);settle();const int small=sequencer->GetSize().y;
@@ -266,7 +266,7 @@ class TestApp final : public wxApp {
         check(!doc_->isModified() && doc_->canUndo(),"Saving must retain unified undo history");
         check(doc_->undo() && doc_->isModified() && doc_->redo() && !doc_->isModified(),"Undo and redo across UI save point must restore dirty state");panel_->refresh(doc_.get());
         // Release 0.1 edits patterns without playing them: only part audition remains.
-        check(!wxWindow::FindWindowByName("Play del pattern",panel_) && !wxWindow::FindWindowByName("Loop del pattern",panel_) && !wxWindow::FindWindowByName("Tube gain (Valve Force)",panel_) && !wxWindow::FindWindowByName("Posizione del playback",panel_),"Pattern tab has no playback transport");
+        check(!wxWindow::FindWindowByName("Play pattern",panel_) && !wxWindow::FindWindowByName("Pattern loop",panel_) && !wxWindow::FindWindowByName("Tube gain (Valve Force)",panel_) && !wxWindow::FindWindowByName("Playback position",panel_),"Pattern tab has no playback transport");
         panel_->refresh(nullptr);check(list_->GetItemCount()==0 && !name_->IsEnabled() && !sample_->IsEnabled(),"Unloading document must clear pointers and disable inspector");
         std::cout<<checks<<" native pattern panel checks passed; saved "<<destination_.string()<<'\n';
     }
@@ -278,8 +278,8 @@ public:
             frame_=new wxFrame(nullptr,wxID_ANY,"Pattern panel tests",wxDefaultPosition,wxSize(1100,760));panel_=new PatternPanel(frame_);
             auto* box=new wxBoxSizer(wxVERTICAL);box->Add(panel_,1,wxEXPAND);frame_->SetSizer(box);
             panel_->callbacks([this]{++changed_;panel_->refresh(doc_.get());},[this](int n){heard_=n;playing_=true;},[this]{++stops_;playing_=false;},[this]{return playing_;},[this](int n){shown_=n;},[this](const std::string&){++errors_;});
-            search_=find<wxSearchCtrl>("Ricerca pattern");bank_=find<wxChoice>("Filtro banco pattern");
-            list_=find<wxDataViewListCtrl>("Elenco pattern");parts_=find<wxPanel>("Parti del pattern");name_=find<wxTextCtrl>("Nome pattern");tempo_=find<wxTextCtrl>("Tempo pattern");
+            search_=find<wxSearchCtrl>("Pattern search");bank_=find<wxChoice>("Pattern bank filter");
+            list_=find<wxDataViewListCtrl>("Pattern list");parts_=find<wxPanel>("Pattern parts");name_=find<wxTextCtrl>("Pattern name");tempo_=find<wxTextCtrl>("Pattern tempo");
             panel_->refresh(doc_.get());frame_->Show();CallAfter([this]{try{run();}catch(const std::exception& e){std::cerr<<"After "<<checks<<" checks: "<<e.what()<<'\n';result_=1;}frame_->Destroy();});return true;
         }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return false;}
     }

@@ -31,18 +31,18 @@ bool AudioPlayer::play(const std::filesystem::path& path,std::string& error,std:
         int flags=wxSOUND_ASYNC; int transitionMs=0;
         if(loopStartFrame) {
             auto audio=esx::WavAudio::load(path);
-            if(*loopStartFrame>=audio.frames()) throw std::runtime_error("Intervallo del loop non valido.");
+            if(*loopStartFrame>=audio.frames()) throw std::runtime_error("Invalid loop range.");
             if(*loopStartFrame==0) flags|=wxSOUND_LOOP;
             else {
                 transitionMs=std::max(1,int(std::ceil(audio.frames()*1000./audio.rate)));
                 audio.pcm.erase(audio.pcm.begin(),audio.pcm.begin()+std::size_t(*loopStartFrame)*audio.channels);
                 impl_->loopBytes=audio.encode(); impl_->loop=std::make_unique<wxSound>();
                 if(!impl_->loop->Create(impl_->loopBytes.size(),impl_->loopBytes.data()))
-                    throw std::runtime_error("Il sistema non riesce a preparare il loop.");
+                    throw std::runtime_error("The system cannot prepare the loop.");
             }
         }
         if(!impl_->sound->Create(wxString::FromUTF8(path.u8string())) || !impl_->sound->Play(flags))
-            throw std::runtime_error("Il sistema non riesce a riprodurre questo campione.");
+            throw std::runtime_error("The system cannot play this sample.");
         impl_->playing=true; impl_->clock.Start();
         if(transitionMs) impl_->transition.StartOnce(transitionMs);
         return true;

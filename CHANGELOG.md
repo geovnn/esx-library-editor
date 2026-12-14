@@ -1,51 +1,55 @@
-# Novità
+# Changelog
 
-## 0.1.0 — 14 dicembre 2026
+## 0.1.0 — 14 December 2026
 
-Prima release di Open Electribe, editor nativo per librerie Korg ESX-1 ed
-ESX-1SD. Comprende gli editor di campioni, pattern, song e impostazioni
-globali, con l’ascolto dei campioni. La riproduzione dei pattern e delle song
-non è inclusa.
+First release of Open Electribe, a native editor for Korg ESX-1 and ESX-1SD
+libraries. It includes the sample, pattern, Song and global settings editors,
+with sample playback. Pattern and Song playback are not included.
 
-### Librerie
+### Libraries
 
-- Apertura e trascinamento di file `.esx`, con controlli su firme, dimensioni e indirizzi audio.
-- Nuova libreria vuota ESX-1 o ESX-1SD (File › Nuova libreria…).
-- Salvataggio su copia con verifica di rilettura e sostituzione atomica; il file aperto non viene mai sovrascritto.
-- Annulla/Ripristina comune a campioni, pattern, song e impostazioni globali, conservato anche dopo il salvataggio.
-- Su macOS: nome, tag e posizione del file dal titolo della finestra.
+- Open `.esx` files or drop them on the window, with checks on signatures, sizes and audio addresses.
+- New empty ESX-1 or ESX-1SD library (File › New Library…).
+- Save to a copy with read-back verification and atomic replacement; the open file is never overwritten.
+- Shared Undo/Redo for samples, patterns, Songs and global settings, kept after saving.
+- On macOS: file name, tags and location from the window title.
 
-### Campioni
+### Samples
 
-- Elenco con ricerca, filtri e conteggi; forma d’onda con zoom fino ai singoli frame.
-- Marker Inizio, Fine e Inizio loop; Stretch step e Play level.
-- Importazione WAV PCM 16 bit mono/stereo, esportazione WAV, sostituzione, eliminazione, copia, spostamento, scambio e appunti anche fra librerie diverse.
-- Ascolto del campione con Inizio/Fine, loop e Play level.
-- Editor manuale delle slice: confini, divisione, unione, durata in step e rinumerazione dei riferimenti nei pattern, con ascolto della singola slice.
+- List with search, filters and counts; waveform with zoom down to single frames.
+- Start, End and Loop start markers; Stretch Step and Play Level.
+- 16-bit PCM mono/stereo WAV import, WAV export, replace, delete, copy, move, swap and clipboard, also across libraries.
+- Sample preview honouring Start/End, loop and Play Level.
+- Manual slice editor: bounds, split, merge, length in steps and renumbering of pattern references, with single-slice preview.
 
 ### Pattern
 
-- 256 pattern con ricerca e filtro per banco; nome, BPM e parametri del pattern.
-- Sequencer con step, note, gate, Accent, stato delle parti e motion sequence (aggiunta, modifica, eliminazione).
-- Parametri di suono delle parti, effetti FX1–FX3, assegnazione dei campioni con ascolto (▶) del campione assegnato.
-- Appunti e gestione di pattern, parti e blocchi di step; copia, spostamento e scambio dei pattern con aggiornamento delle Song.
+- 256 patterns with search and bank filter; name, BPM and pattern parameters.
+- Sequencer with steps, notes, gate, Accent, part state and motion sequences (add, edit, delete).
+- Part sound parameters, FX1–FX3 effects, sample assignment with preview (▶) of the assigned sample.
+- Clipboard and management of patterns, parts and step blocks; copying, moving and swapping patterns updates the Songs.
 
 ### Song
 
-- 64 song: nome, BPM, Tempo lock, Mute hold, song successiva.
-- Catena delle posizioni con pattern e trasposizione; inserimento, eliminazione e spostamento che conservano gli eventi registrati.
+- 64 Songs: name, BPM, Tempo Lock, Mute Hold, next Song.
+- Position chain with pattern and transpose; insert, delete and move keep recorded events.
 
-### Impostazioni globali
+### Global settings
 
-- Memory protect, arpeggiatore, Audio In, clock e messaggi MIDI, pitch bend, canali, note MIDI delle parti, control change e Pattern Set.
+- Memory Protect, arpeggiator, Audio In, clock and MIDI messages, pitch bend, channels, part MIDI notes, control change map and Pattern Set.
 
-### Non inclusi in questa versione
+### Interface
 
-- Riproduzione dei pattern e delle song (renderer, effetti, filtri, motion, time-stretch, Valve Force), che restano in sviluppo sul branch `main`.
-- Parte Audio In, rilevamento automatico dei transienti delle slice.
+- English user interface; decimal values use a point (a comma is still accepted when typing BPM).
+- Smooth scrolling in the Global, Samples, Pattern and slice panels: the scrolled contents move as one view and trackpad deltas are coalesced.
 
-### Verifiche
+### Not included in this version
 
-- macOS 14+ su Apple Silicon, wxWidgets 3.3.4 statico.
-- 12 suite CTest del motore e test nativi dell’interfaccia (Pattern, Song, blocchi di step, slice, Globali, forma d’onda) sulla libreria di fabbrica, in sola lettura.
-- Non ancora effettuati: collaudo sulla ESX-1 fisica e collaudo interattivo su Windows e Linux. Conservare sempre una copia delle librerie originali.
+- Pattern and Song playback (renderer, effects, filters, motion, time-stretch, Valve Force), still in development on the `main` branch.
+- Audio In part, automatic slice transient detection.
+
+### Verification
+
+- macOS 14+ on Apple Silicon, static wxWidgets 3.3.4.
+- 12 CTest engine suites and native UI tests (Pattern, Song, step blocks, slices, Global, waveform) on the factory library, read-only.
+- Not yet done: testing on a physical ESX-1 and interactive testing on Windows and Linux. Always keep a copy of your original libraries.

@@ -43,14 +43,14 @@ public:
             path=folder/(L".open-electribe-"+std::to_wstring(random())+L".tmp");
             handle=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
             if(handle!=INVALID_HANDLE_VALUE) return;
-            if(GetLastError()!=ERROR_FILE_EXISTS) ioError("Impossibile creare il file temporaneo");
+            if(GetLastError()!=ERROR_FILE_EXISTS) ioError("Cannot create the temporary file");
         }
-        ioError("Impossibile creare il file temporaneo");
+        ioError("Cannot create the temporary file");
 #else
         auto pattern=(folder/".open-electribe-XXXXXX").string();
         std::vector<char> chars(pattern.begin(),pattern.end()); chars.push_back(0);
         handle=mkstemp(chars.data());
-        if(handle<0) ioError("Impossibile creare il file temporaneo");
+        if(handle<0) ioError("Cannot create the temporary file");
         path=chars.data();
 #endif
     }
@@ -68,39 +68,39 @@ public:
 #ifdef _WIN32
             DWORD count=0;
             if(!WriteFile(handle,bytes.data()+offset,static_cast<DWORD>(bytes.size()-offset),&count,nullptr) || !count)
-                ioError("Scrittura ESX non riuscita");
+                ioError("ESX write failed");
 #else
             auto count=::write(handle,bytes.data()+offset,bytes.size()-offset);
             if(count<0 && errno==EINTR) continue;
-            if(count<=0) ioError("Scrittura ESX non riuscita");
+            if(count<=0) ioError("ESX write failed");
 #endif
             offset+=static_cast<std::size_t>(count);
         }
 #ifdef _WIN32
-        if(!FlushFileBuffers(handle)) ioError("Sincronizzazione ESX non riuscita");
-        if(!CloseHandle(handle)) { handle=INVALID_HANDLE_VALUE; ioError("Chiusura ESX non riuscita"); }
+        if(!FlushFileBuffers(handle)) ioError("ESX sync failed");
+        if(!CloseHandle(handle)) { handle=INVALID_HANDLE_VALUE; ioError("ESX close failed"); }
         handle=INVALID_HANDLE_VALUE;
 #else
-        if(fsync(handle)!=0) ioError("Sincronizzazione ESX non riuscita");
+        if(fsync(handle)!=0) ioError("ESX sync failed");
         auto fd=handle; handle=-1;
-        if(::close(fd)!=0) ioError("Chiusura ESX non riuscita");
+        if(::close(fd)!=0) ioError("ESX close failed");
 #endif
     }
     void commit(const fs::path& destination,bool overwrite) {
 #ifdef _WIN32
         if(!MoveFileExW(path.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH|(overwrite?MOVEFILE_REPLACE_EXISTING:0)))
-            ioError("Impossibile completare il salvataggio ESX");
+            ioError("Cannot complete the ESX save");
 #elif defined(__APPLE__)
         if(renamex_np(path.c_str(),destination.c_str(),overwrite?0:RENAME_EXCL)!=0)
-            ioError("Impossibile completare il salvataggio ESX");
+            ioError("Cannot complete the ESX save");
 #elif defined(__linux__) && defined(SYS_renameat2)
         if(syscall(SYS_renameat2,AT_FDCWD,path.c_str(),AT_FDCWD,destination.c_str(),overwrite?0:1)!=0)
-            ioError("Impossibile completare il salvataggio ESX");
+            ioError("Cannot complete the ESX save");
 #else
         if(overwrite) {
-            if(::rename(path.c_str(),destination.c_str())!=0) ioError("Impossibile completare il salvataggio ESX");
+            if(::rename(path.c_str(),destination.c_str())!=0) ioError("Cannot complete the ESX save");
         } else {
-            if(::link(path.c_str(),destination.c_str())!=0) ioError("Impossibile completare il salvataggio ESX");
+            if(::link(path.c_str(),destination.c_str())!=0) ioError("Cannot complete the ESX save");
             ::unlink(path.c_str());
         }
 #endif
@@ -110,21 +110,21 @@ public:
 }
 
 void Document::relocateOrigin(const fs::path& path) {
-    if(origin_.empty()) throw std::runtime_error("La libreria non ha un file di origine.");
+    if(origin_.empty()) throw std::runtime_error("The library has no source file.");
     auto location=fs::canonical(path);
-    if(!fs::is_regular_file(location)) throw std::runtime_error("L’origine deve essere un file ESX.");
+    if(!fs::is_regular_file(location)) throw std::runtime_error("The source must be an ESX file.");
     origin_=std::move(location);
 }
 
 void Document::saveCopy(const fs::path& requested,bool overwrite) const {
-    if(requested.empty() || requested.filename().empty()) throw std::runtime_error("Scegli un nome per il nuovo file ESX.");
+    if(requested.empty() || requested.filename().empty()) throw std::runtime_error("Choose a name for the new ESX file.");
     auto destination=fs::canonical(fs::absolute(requested).parent_path())/requested.filename();
     auto checkDestination=[&] {
         if(!origin_.empty() && (destination==origin_ || (fs::exists(destination) && fs::equivalent(destination,origin_))))
-            throw std::runtime_error("Salva su un nuovo file: la libreria originale deve restare intatta.");
-        if(fs::is_symlink(fs::symlink_status(destination))) throw std::runtime_error("Scegli un file ESX diverso da un collegamento simbolico.");
+            throw std::runtime_error("Save to a new file: the original library must stay untouched.");
+        if(fs::is_symlink(fs::symlink_status(destination))) throw std::runtime_error("Choose an ESX file that is not a symbolic link.");
         if(fs::exists(destination) && (!overwrite || !fs::is_regular_file(destination)))
-            throw std::runtime_error("La destinazione esiste già. Scegli un altro nome o conferma la sostituzione di una copia.");
+            throw std::runtime_error("The destination already exists. Choose another name or confirm replacing a copy.");
     };
     checkDestination();
     auto bytes=serialize();
@@ -133,7 +133,7 @@ void Document::saveCopy(const fs::path& requested,bool overwrite) const {
     StagedFile temporary(destination.parent_path());
     temporary.write(bytes);
     auto verified=Document::load(temporary.path);
-    if(verified.originalBytes()!=bytes) throw std::runtime_error("La verifica del file ESX scritto non è riuscita.");
+    if(verified.originalBytes()!=bytes) throw std::runtime_error("Verification of the written ESX file failed.");
     checkDestination();
     temporary.commit(destination,overwrite);
 }

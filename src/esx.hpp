@@ -101,7 +101,7 @@ bool patternRowHasGates(int row);
 // Gate byte (0..255) as a length in steps, *T7-1: 0.25 to 32 in quarter steps,
 // then half steps to 64, then whole steps to 128. 1.0 = exactly one step.
 double patternGateSteps(int gate);
-std::string patternGateLabel(int gate); // "0,75", "1,00", "128,00"
+std::string patternGateLabel(int gate); // "0.75", "1.00", "128.00"
 std::string patternNoteName(int note);  // 0..127 = C-1..G9, e.g. 60 = "C4"
 struct PatternStep { bool on = false; int note = -1; int gate = -1; };
 // One change to one step; unset fields are kept. note needs a Keyboard row,

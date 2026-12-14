@@ -6,7 +6,7 @@
 namespace esx {
 namespace {
 std::vector<std::uint8_t> defaultPartBytes(int part) {
-    if(part<0 || part>=14) throw std::runtime_error("Parte del pattern non valida.");
+    if(part<0 || part>=14) throw std::runtime_error("Invalid pattern part.");
     if(part<9) {
         std::vector<std::uint8_t> out(34,0);
         const std::uint8_t header[18]={0xff,0xff,0x80,0x00,0x00,0x7f,0x00,0x40,0x40,0x64,0x40,0x7f,0x00,0x00,0x20,0x40,0x40,0x00};
@@ -75,7 +75,7 @@ std::uint8_t Document::effectiveRawByte(std::size_t offset) const {
 }
 
 std::array<std::uint8_t,4280> Document::effectivePatternBytes(std::size_t index) const {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const std::size_t base=0x200+index*4280;
     std::array<std::uint8_t,4280> out{};
     std::copy_n(bytes_.begin()+base,4280,out.begin());
@@ -92,7 +92,7 @@ std::array<std::uint8_t,4280> Document::effectivePatternBytes(std::size_t index)
 
 void Document::stagePatternRange(HistoryEntry& entry,std::size_t index,std::size_t relStart,std::size_t relEnd,const std::uint8_t* data) const {
     if(index>=patterns_.size() || relStart>relEnd || relEnd>4280)
-        throw std::runtime_error("Intervallo del pattern non valido.");
+        throw std::runtime_error("Invalid pattern range.");
     const std::size_t base=0x200+index*4280;
     for(int part=0;part<14;++part) {
         const auto pOff=patternPartOffset(part);
@@ -140,7 +140,7 @@ bool Document::commitPatternHistory(HistoryEntry entry) {
 
 std::vector<SongReference> Document::patternSongReferences(int patternIndex) const {
     if(patternIndex<0 || patternIndex>=int(patterns_.size()))
-        throw std::runtime_error("Pattern non trovato.");
+        throw std::runtime_error("Pattern not found.");
     std::vector<SongReference> refs;
     for(const auto& s:songs_) {
         const std::size_t base=0x130000+std::size_t(s.number)*528;
@@ -157,7 +157,7 @@ std::vector<SongReference> Document::patternSongReferences(int patternIndex) con
 }
 
 bool Document::isInitPattern(std::size_t index) const {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const auto bytes=effectivePatternBytes(index);
     const auto init=initPatternBytes();
     if(bytes==init) return true;
@@ -181,14 +181,14 @@ PatternData Document::copyPattern(std::size_t index) const {
 }
 
 bool Document::pastePattern(std::size_t index,const PatternData& data) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     HistoryEntry entry;
     stagePatternRange(entry,index,0,4280,data.bytes.data());
     return commitPatternHistory(std::move(entry));
 }
 
 bool Document::resetPattern(std::size_t index) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const auto init=initPatternBytes();
     HistoryEntry entry;
     stagePatternRange(entry,index,0,4280,init.data());
@@ -197,9 +197,9 @@ bool Document::resetPattern(std::size_t index) {
 
 PatternTransferPreview Document::previewPatternTransfer(int source,int destination,PatternTransferMode mode) const {
     if(source<0 || source>=int(patterns_.size()) || destination<0 || destination>=int(patterns_.size()))
-        throw std::runtime_error("Slot pattern non valido.");
+        throw std::runtime_error("Invalid pattern slot.");
     if(source==destination)
-        throw std::runtime_error("Scegli uno slot di destinazione diverso dall'origine.");
+        throw std::runtime_error("Choose a destination slot different from the source.");
     PatternTransferPreview preview;
     preview.source=source;
     preview.destination=destination;
@@ -216,7 +216,7 @@ PatternTransferPreview Document::previewPatternTransfer(int source,int destinati
 bool Document::transferPattern(int source,int destination,PatternTransferMode mode,bool updateSongs,bool allowOverwrite) {
     const auto preview=previewPatternTransfer(source,destination,mode);
     if(mode!=PatternTransferMode::Swap && !allowOverwrite && (!preview.destinationIsInit || !preview.destinationSongs.empty()))
-        throw std::runtime_error("Conferma la sovrascrittura del pattern di destinazione.");
+        throw std::runtime_error("Confirm overwriting the destination pattern.");
     const auto srcBytes=effectivePatternBytes(static_cast<std::size_t>(source));
     HistoryEntry entry;
     if(mode==PatternTransferMode::Copy) {
@@ -246,11 +246,11 @@ PartData Document::copyPatternPart(std::size_t patternIndex,int part) const {
 }
 
 bool Document::pastePatternPart(std::size_t patternIndex,int part,const PartData& data) {
-    if(patternIndex>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(patternIndex>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const auto family=patternPartFamily(part);
     const auto size=patternPartSize(part);
     if(data.family!=family || data.bytes.size()!=size)
-        throw std::runtime_error("La parte negli appunti non è compatibile con il tipo della parte selezionata.");
+        throw std::runtime_error("The clipboard part is not compatible with the selected part's type.");
     const auto off=patternPartOffset(part);
     HistoryEntry entry;
     stagePatternRange(entry,patternIndex,off,off+size,data.bytes.data());
@@ -258,7 +258,7 @@ bool Document::pastePatternPart(std::size_t patternIndex,int part,const PartData
 }
 
 bool Document::resetPatternPart(std::size_t patternIndex,int part) {
-    if(patternIndex>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(patternIndex>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const auto def=defaultPartBytes(part);
     const auto off=patternPartOffset(part);
     HistoryEntry entry;
@@ -267,10 +267,10 @@ bool Document::resetPatternPart(std::size_t patternIndex,int part) {
 }
 
 bool Document::swapPatternParts(std::size_t patternIndex,int firstPart,int secondPart) {
-    if(patternIndex>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(patternIndex>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     if(firstPart==secondPart) return false;
     if(patternPartFamily(firstPart)!=patternPartFamily(secondPart))
-        throw std::runtime_error("È possibile scambiare soltanto parti dello stesso tipo.");
+        throw std::runtime_error("Only parts of the same type can be swapped.");
     const auto a=copyPatternPart(patternIndex,firstPart);
     const auto b=copyPatternPart(patternIndex,secondPart);
     const auto aOff=patternPartOffset(firstPart),bOff=patternPartOffset(secondPart);

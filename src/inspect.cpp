@@ -9,9 +9,9 @@ static int hardwareSlot(const std::string& value) {
     bool stereo=value.size()==4 && value.back()=='S';
     auto digits=stereo?value.substr(0,3):value;
     if(digits.size()!=3 || digits.find_first_not_of("0123456789")!=std::string::npos)
-        throw std::runtime_error("Slot non valido: usa 000-255 oppure 000S-127S.");
+        throw std::runtime_error("Invalid slot: use 000-255 or 000S-127S.");
     auto n=std::stoi(digits);
-    if(n>(stereo?127:255)) throw std::runtime_error("Slot fuori dal banco mono o stereo.");
+    if(n>(stereo?127:255)) throw std::runtime_error("Slot outside the mono or stereo bank.");
     return n+(stereo?256:0);
 }
 static int inspectMain(int argc, char** argv) {
@@ -31,7 +31,7 @@ static int inspectMain(int argc, char** argv) {
             bool transfer=action=="--copy" || action=="--move";
             if(previewOnly || transfer) {
                 if((previewOnly && argc!=5) || (transfer && argc!=6 && !(argc==7 && std::string(argv[6])=="--allow-assigned-target")))
-                    throw std::runtime_error("Usa --copy/--move ORIGINE DESTINAZIONE copia.esx [--allow-assigned-target], oppure --copy-preview/--move-preview ORIGINE DESTINAZIONE.");
+                    throw std::runtime_error("Use --copy/--move SOURCE DEST copy.esx [--allow-assigned-target], or --copy-preview/--move-preview SOURCE DEST.");
                 auto source=hardwareSlot(argv[3]),destination=hardwareSlot(argv[4]);
                 bool move=action=="--move" || action=="--move-preview";
                 auto p=doc.previewTransfer(source,destination,move);
@@ -50,12 +50,12 @@ static int inspectMain(int argc, char** argv) {
         if((argc==4 && std::string(argv[2])=="--delete-preview") ||
            ((argc==5 || (argc==6 && std::string(argv[5])=="--allow-assigned")) && std::string(argv[2])=="--delete")) {
             std::string input=argv[3],slot;
-            if(input.empty() || input.back()==',') throw std::runtime_error("Indica uno o più slot separati da virgole.");
+            if(input.empty() || input.back()==',') throw std::runtime_error("Give one or more comma-separated slots.");
             std::vector<int> numbers;
             std::istringstream slots(input);
             while(std::getline(slots,slot,',')) {
                 auto found=std::find_if(doc.samples().begin(),doc.samples().end(),[&](const auto& s){return s.slot()==slot;});
-                if(found==doc.samples().end()) throw std::runtime_error("Slot campione non trovato: "+slot);
+                if(found==doc.samples().end()) throw std::runtime_error("Sample slot not found: "+slot);
                 numbers.push_back(found->number);
             }
             auto preview=doc.previewDeletion(numbers);
@@ -76,7 +76,7 @@ static int inspectMain(int argc, char** argv) {
                 doc.saveCopy(std::filesystem::u8path(argv[5]));
                 std::cout << "replaced=" << argv[4] << " changed=" << changed << '\n'; return 0;
             }
-            throw std::runtime_error("Lo slot da sostituire non contiene un campione.");
+            throw std::runtime_error("The slot to replace does not contain a sample.");
         }
         if(argc==7 && std::string(argv[2])=="--import") {
             auto audio=esx::WavAudio::load(std::filesystem::u8path(argv[3]));
@@ -84,9 +84,9 @@ static int inspectMain(int argc, char** argv) {
             if(slot!="auto") {
                 bool stereo=slot.size()==4 && slot.back()=='S';
                 auto digits=stereo?slot.substr(0,3):slot;
-                if(digits.size()!=3 || digits.find_first_not_of("0123456789")!=std::string::npos) throw std::runtime_error("Slot non valido: usa 000–255, 000S–127S oppure auto.");
+                if(digits.size()!=3 || digits.find_first_not_of("0123456789")!=std::string::npos) throw std::runtime_error("Invalid slot: use 000–255, 000S–127S or auto.");
                 number=std::stoi(digits)+(stereo?256:0);
-                if((stereo && std::stoi(digits)>127) || (!stereo && number>255) || stereo!=(audio.channels==2)) throw std::runtime_error("Slot non compatibile con il WAV.");
+                if((stereo && std::stoi(digits)>127) || (!stereo && number>255) || stereo!=(audio.channels==2)) throw std::runtime_error("Slot not compatible with the WAV.");
             }
             int imported=doc.importWav(std::move(audio),argv[5],number);
             doc.saveCopy(std::filesystem::u8path(argv[6]));
@@ -101,23 +101,23 @@ static int inspectMain(int argc, char** argv) {
                 doc.renameSample(i,argv[4]); doc.saveCopy(std::filesystem::u8path(argv[5]));
                 std::cout << "renamed=" << argv[3] << '\n'; return 0;
             }
-            throw std::runtime_error("Slot campione non trovato.");
+            throw std::runtime_error("Sample slot not found.");
         }
         if (argc==5 && std::string(argv[2])=="--wav") {
             auto outPath=std::filesystem::u8path(argv[4]);
             if (std::filesystem::absolute(outPath).lexically_normal()==std::filesystem::absolute(path).lexically_normal()
                 || (std::filesystem::exists(outPath) && std::filesystem::equivalent(outPath,path))
-                || outPath.extension()==".esx") throw std::runtime_error("L'export WAV non può sovrascrivere un file ESX.");
-            if (std::filesystem::exists(outPath)) throw std::runtime_error("Il file WAV di destinazione esiste già.");
+                || outPath.extension()==".esx") throw std::runtime_error("WAV export cannot overwrite an ESX file.");
+            if (std::filesystem::exists(outPath)) throw std::runtime_error("The destination WAV file already exists.");
             for (const auto& s:doc.samples()) if (s.slot()==argv[3]) {
                 auto wav=doc.wav(s); std::ofstream out(outPath,std::ios::binary);
                 out.write(reinterpret_cast<const char*>(wav.data()),wav.size());
-                if (!out) throw std::runtime_error("Esportazione WAV non riuscita.");
+                if (!out) throw std::runtime_error("WAV export failed.");
                 std::cout << "exported=" << s.slot() << '\n'; return 0;
             }
-            throw std::runtime_error("Slot campione non trovato.");
+            throw std::runtime_error("Sample slot not found.");
         }
-        if(argc!=2) throw std::runtime_error("Argomenti non validi: usa --wav, --save-copy, --rename, --import, --replace, --delete, --copy oppure --move (anche con -preview).");
+        if(argc!=2) throw std::runtime_error("Invalid arguments: use --wav, --save-copy, --rename, --import, --replace, --delete, --copy or --move (also with -preview).");
         for (const auto& s:doc.samples())
             std::cout << s.slot() << '\t' << s.name << '\t' << s.rate << '\t' << s.frames << '\t'
                       << s.seconds() << '\t' << s.patterns.size() << '\n';

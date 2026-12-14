@@ -3,26 +3,26 @@
 
 namespace esx {
 StepBlockRowKind stepBlockRowKind(int row) {
-    if(row<0 || row>=patternStepRows) throw std::runtime_error("Riga del blocco non valida.");
+    if(row<0 || row>=patternStepRows) throw std::runtime_error("Invalid block row.");
     return row==14?StepBlockRowKind::AudioIn:patternRowHasNotes(row)?StepBlockRowKind::Keyboard:StepBlockRowKind::Triggers;
 }
 namespace {
 const Pattern& checkedPattern(const Document& doc,std::size_t index) {
-    if(index>=doc.patterns().size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=doc.patterns().size()) throw std::runtime_error("Pattern not found.");
     const auto& p=doc.patterns()[index];
-    if(p.bars<1 || p.bars>8 || p.lastStep<1 || p.lastStep>16) throw std::runtime_error("Lunghezza o Last step non validi per il blocco.");
+    if(p.bars<1 || p.bars>8 || p.lastStep<1 || p.lastStep>16) throw std::runtime_error("Invalid Length or Last step for the block.");
     return p;
 }
 bool active(const Pattern& p,int step) {return step>=0 && step<128 && step/16<p.bars && step%16<p.lastStep;}
 std::vector<int> columns(const Pattern& p,int first,int last) {
-    if(first>last || !active(p,first) || !active(p,last)) throw std::runtime_error("Seleziona step entro Lunghezza e Last step.");
+    if(first>last || !active(p,first) || !active(p,last)) throw std::runtime_error("Select steps within Length and Last step.");
     std::vector<int> out;
     for(int s=first;s<=last;++s) if(active(p,s)) out.push_back(s);
     return out;
 }
 std::vector<int> selection(const Document& doc,std::size_t index,StepBlockRegion r) {
     const auto& p=checkedPattern(doc,index);
-    if(r.firstRow<0 || r.lastRow<r.firstRow || r.lastRow>=patternStepRows) throw std::runtime_error("Righe della selezione non valide.");
+    if(r.firstRow<0 || r.lastRow<r.firstRow || r.lastRow>=patternStepRows) throw std::runtime_error("Invalid selection rows.");
     return columns(p,r.firstStep,r.lastStep);
 }
 std::size_t stepOffset(int row) {
@@ -31,25 +31,25 @@ std::size_t stepOffset(int row) {
 }
 std::size_t gateOffset(int row) {return row==14?1002:patternPartOffset(row)+146;}
 std::vector<int> pasteColumns(const Pattern& p,int step,int width) {
-    if(!active(p,step)) throw std::runtime_error("La destinazione è oltre Lunghezza o Last step.");
+    if(!active(p,step)) throw std::runtime_error("The destination is beyond Length or Last step.");
     std::vector<int> out;
     for(int s=step;s<p.bars*16 && int(out.size())<width;++s) if(active(p,s)) out.push_back(s);
-    if(int(out.size())!=width) throw std::runtime_error("Il blocco supera la fine del pattern: scegli uno step precedente o aumenta la Lunghezza.");
+    if(int(out.size())!=width) throw std::runtime_error("The block runs past the end of the pattern: choose an earlier step or increase the Length.");
     return out;
 }
 void validateBlock(const Pattern& p,int row,int step,const StepBlock& block) {
     if(block.rows.empty() || block.rows.size()>16 || block.rows.front().steps.empty() || block.rows.front().steps.size()>128)
-        throw std::runtime_error("Gli appunti non contengono un blocco di step valido.");
-    if(row<0 || row>=16 || block.rows.size()>std::size_t(16-row)) throw std::runtime_error("Il blocco supera l'ultima riga del sequencer.");
+        throw std::runtime_error("The clipboard does not contain a valid step block.");
+    if(row<0 || row>=16 || block.rows.size()>std::size_t(16-row)) throw std::runtime_error("The block runs past the last sequencer row.");
     const auto width=block.rows.front().steps.size();
     for(std::size_t r=0;r<block.rows.size();++r) {
         const auto& source=block.rows[r];
-        if(source.kind!=stepBlockRowKind(row+int(r))) throw std::runtime_error("Righe non compatibili: separa step semplici, Keyboard (nota e gate) e Audio In (gate).");
-        if(source.steps.size()!=width) throw std::runtime_error("Il blocco deve avere lo stesso numero di step in ogni riga.");
+        if(source.kind!=stepBlockRowKind(row+int(r))) throw std::runtime_error("Incompatible rows: keep plain steps, Keyboard (note and gate) and Audio In (gate) apart.");
+        if(source.steps.size()!=width) throw std::runtime_error("The block must have the same number of steps in every row.");
         for(const auto& s:source.steps) {
             const bool notes=source.kind==StepBlockRowKind::Keyboard,gates=source.kind!=StepBlockRowKind::Triggers;
             if((notes?(s.note<0 || s.note>127):s.note!=-1) || (gates?(s.gate<0 || s.gate>255):s.gate!=-1))
-                throw std::runtime_error("Nota o gate del blocco non validi.");
+                throw std::runtime_error("Invalid note or gate in the block.");
         }
     }
     pasteColumns(p,step,int(width));

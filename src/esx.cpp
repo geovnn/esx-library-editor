@@ -14,7 +14,7 @@ struct Reader {
     const std::vector<std::uint8_t>& b;
     void require(std::size_t p, std::size_t n) const {
         if (p > b.size() || n > b.size() - p)
-            throw std::runtime_error("File ESX troncato o indirizzo audio fuori dal file.");
+            throw std::runtime_error("Truncated ESX file or audio address outside the file.");
     }
     std::uint16_t u16(std::size_t p) const {
         require(p, 2); return (std::uint16_t(b[p]) << 8) | b[p+1];
@@ -58,8 +58,8 @@ std::size_t assignmentOffset(int pattern,int part) {
 }
 std::array<std::uint8_t,8> encodeName(const std::string& input) {
     if(input.empty() || input.size()>8 || std::any_of(input.begin(),input.end(),[](unsigned char c){ return c<32 || c>126; }))
-        throw std::runtime_error("Il nome deve contenere da 1 a 8 caratteri stampabili, senza accenti.");
-    if(input.find_first_not_of(' ')==std::string::npos) throw std::runtime_error("Il nome non può contenere soltanto spazi.");
+        throw std::runtime_error("The name must have 1 to 8 printable characters, without accents.");
+    if(input.find_first_not_of(' ')==std::string::npos) throw std::runtime_error("The name cannot be only spaces.");
     std::array<std::uint8_t,8> value; value.fill(' '); std::copy(input.begin(),input.end(),value.begin()); return value;
 }
 std::string decodeName(const std::array<std::uint8_t,8>& value) {
@@ -82,14 +82,14 @@ std::string Pattern::slot() const { return std::string(1, char('A' + number/64))
 
 Document Document::load(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in) throw std::runtime_error("Impossibile aprire il file ESX in lettura.");
+    if (!in) throw std::runtime_error("Cannot open the ESX file for reading.");
     auto size = in.tellg();
     if (size < std::streamoff(audioBase+16) || size > std::streamoff(audioBase+16+maxAudioBytes))
-        throw std::runtime_error("Dimensione non valida per un file ESX-1.");
+        throw std::runtime_error("Invalid size for an ESX-1 file.");
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
     in.seekg(0);
     if (!in.read(reinterpret_cast<char*>(bytes.data()), size))
-        throw std::runtime_error("Lettura del file ESX incompleta.");
+        throw std::runtime_error("Incomplete ESX file read.");
     auto document = parse(std::move(bytes));
     document.origin_ = std::filesystem::canonical(path);
     return document;
@@ -97,16 +97,16 @@ Document Document::load(const std::filesystem::path& path) {
 
 Document Document::parse(std::vector<std::uint8_t> bytes) {
     if (bytes.size() < audioBase+16 || bytes.size() > audioBase+16+maxAudioBytes)
-        throw std::runtime_error("Dimensione non valida per un file ESX-1.");
+        throw std::runtime_error("Invalid size for an ESX-1 file.");
     Document d;
     d.bytes_ = std::move(bytes);
     Reader r{d.bytes_};
     const std::array<std::uint8_t,12> magic{'K','O','R','G',0,0,0,0x71,'E','S','X',0};
     if (!std::equal(magic.begin(), magic.end(), d.bytes_.begin()) ||
         !std::equal(magic.begin(), magic.begin()+8, d.bytes_.begin()+0x1b0000))
-        throw std::runtime_error("Il file non contiene le firme KORG ESX-1 previste.");
+        throw std::runtime_error("The file does not contain the expected KORG ESX-1 signatures.");
     auto mono = r.u32(0x1b0020), stereo = r.u32(0x1b0024);
-    if (mono > 256 || stereo > 128) throw std::runtime_error("Numero di campioni non valido.");
+    if (mono > 256 || stereo > 128) throw std::runtime_error("Invalid number of samples.");
     int actualMono = 0, actualStereo = 0;
     for (int i=0; i<384; ++i) {
         bool st = i>=256;
@@ -115,7 +115,7 @@ Document Document::parse(std::vector<std::uint8_t> bytes) {
         if (a == empty) continue;
         if (a == z) continue;
         if (z <= a || z-a <= 16 || (z-a-16)%2)
-            throw std::runtime_error("Lunghezza audio non valida nello slot " + std::to_string(i) + ".");
+            throw std::runtime_error("Invalid audio length in slot " + std::to_string(i) + ".");
         r.require(audioBase+a, z-a);
         Sample s;
         s.number = i; s.channels = st ? 2 : 1; s.name = r.name(p);
@@ -123,7 +123,7 @@ Document Document::parse(std::vector<std::uint8_t> bytes) {
         if (st) {
             auto a2 = r.u32(p+16), z2 = r.u32(p+20);
             if (a2 == empty || z2 <= a2 || z2-a2 != z-a)
-                throw std::runtime_error("Canali stereo di lunghezza diversa nello slot " + s.slot() + ".");
+                throw std::runtime_error("Stereo channels of different length in slot " + s.slot() + ".");
             r.require(audioBase+a2, z2-a2); s.pcmOffset[1] = audioBase+a2+16;
             s.start = r.u32(p+24); s.end = r.u32(p+28); s.rate = r.u32(p+32);
             s.level = d.bytes_[p+38]; s.stretch = d.bytes_[p+40];
@@ -134,9 +134,9 @@ Document Document::parse(std::vector<std::uint8_t> bytes) {
             s.slice = d.bytes_[p+37] || d.bytes_[p+38] || d.bytes_[p+39];
             s.slices = d.bytes_[p+37];
         }
-        if (s.rate < 1000 || s.rate > 384000) throw std::runtime_error("Frequenza audio non valida nello slot " + s.slot() + ".");
+        if (s.rate < 1000 || s.rate > 384000) throw std::runtime_error("Invalid sample rate in slot " + s.slot() + ".");
         if (s.start>s.end || s.end>=s.frames)
-            d.warnings_.push_back("Punti inizio/fine fuori dall'audio nello slot " + s.slot());
+            d.warnings_.push_back("Start/end points outside the audio in slot " + s.slot());
         if (st) ++actualStereo; else ++actualMono;
         d.samples_.push_back(std::move(s));
         NameBytes name;
@@ -144,8 +144,8 @@ Document Document::parse(std::vector<std::uint8_t> bytes) {
         d.names_[i]=name;
     }
     if (actualMono != int(mono) || actualStereo != int(stereo))
-        d.warnings_.push_back("Conteggio dei campioni diverso dai contatori nell'intestazione.");
-    if (d.audioBytes() > maxAudioBytes) throw std::runtime_error("Memoria campioni superiore alla capacità ESX-1.");
+        d.warnings_.push_back("Sample count differs from the header counters.");
+    if (d.audioBytes() > maxAudioBytes) throw std::runtime_error("Sample memory exceeds the ESX-1 capacity.");
     for (int i=0; i<256; ++i) {
         auto p = std::size_t(0x200+i*4280);
         Pattern pattern;
@@ -174,7 +174,7 @@ Document Document::parse(std::vector<std::uint8_t> bytes) {
 void Document::applyName(int number, const NameBytes& value) {
     names_.at(number)=value;
     for(auto& sample:samples_) if(sample.number==number) { sample.name=decodeName(value); return; }
-    throw std::runtime_error("Campione non trovato nella cronologia.");
+    throw std::runtime_error("Sample not found in the history.");
 }
 bool Document::isModified() const {
     bool changed=slices_!=savedSlices_ || patternOverrides_!=savedPatternOverrides_ || parameters_!=savedParameters_ || ranges_!=savedRanges_ || copies_!=savedCopies_ || assignmentOverrides_!=savedAssignments_ ||
@@ -195,7 +195,7 @@ void Document::markSaved() {
     savedPatternOverrides_=patternOverrides_;
 }
 bool Document::renameSample(std::size_t index, const std::string& input) {
-    if(index >= samples_.size()) throw std::runtime_error("Campione non trovato.");
+    if(index >= samples_.size()) throw std::runtime_error("Sample not found.");
     NameBytes next=encodeName(input);
     auto name=decodeName(next);
     // Preserve original NUL/space padding when the displayed name hasn't changed.
@@ -208,7 +208,7 @@ bool Document::renameSample(std::size_t index, const std::string& input) {
 }
 std::string patternPartName(int part) {
     static const char* names[]={"Drum 1","Drum 2","Drum 3","Drum 4","Drum 5","Drum 6A","Drum 6B","Drum 7A","Drum 7B","Keyboard 1","Keyboard 2","Stretch 1","Stretch 2","Slice"};
-    if(part<0 || part>=14) throw std::runtime_error("Parte del pattern non valida.");
+    if(part<0 || part>=14) throw std::runtime_error("Invalid pattern part.");
     return names[part];
 }
 PartFamily patternPartFamily(int part) {
@@ -216,14 +216,14 @@ PartFamily patternPartFamily(int part) {
     if(part>=9 && part<11) return PartFamily::Keyboard;
     if(part>=11 && part<13) return PartFamily::Stretch;
     if(part==13) return PartFamily::Slice;
-    throw std::runtime_error("Parte del pattern non valida.");
+    throw std::runtime_error("Invalid pattern part.");
 }
 std::size_t patternPartOffset(int part) {
-    if(part<0 || part>=14) throw std::runtime_error("Parte del pattern non valida.");
+    if(part<0 || part>=14) throw std::runtime_error("Invalid pattern part.");
     return part<9?24+std::size_t(part)*34:part<11?330+std::size_t(part-9)*274:878+std::size_t(part-11)*32;
 }
 std::size_t patternPartSize(int part) {
-    if(part<0 || part>=14) throw std::runtime_error("Parte del pattern non valida.");
+    if(part<0 || part>=14) throw std::runtime_error("Invalid pattern part.");
     return part<9?34:part<11?274:32;
 }
 bool patternSampleCompatible(int part,const Sample& sample) {
@@ -244,12 +244,12 @@ bool Document::commitPatternHeader(std::size_t index,int field,const std::vector
 // Records the bytes (offsets relative to the pattern) that differ from their
 // current value as one undo step.
 bool Document::commitPatternBytes(std::size_t index,const std::vector<std::pair<std::size_t,std::uint8_t>>& fields) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const auto base=0x200+index*4280;HistoryEntry entry;std::set<std::size_t> seen;
     for(const auto& [field,value]:fields) {
-        if(field>=4280) throw std::runtime_error("Offset del pattern non valido.");
+        if(field>=4280) throw std::runtime_error("Invalid pattern offset.");
         const auto offset=base+field;
-        if(!seen.insert(offset).second) throw std::runtime_error("Byte del pattern modificato due volte nella stessa operazione.");
+        if(!seen.insert(offset).second) throw std::runtime_error("Pattern byte changed twice in the same operation.");
         const auto it=patternOverrides_.find(offset);const auto before=it==patternOverrides_.end()?bytes_.at(offset):it->second;
         if(before!=value) entry.patternBytes.push_back({offset,before,value});
     }
@@ -265,27 +265,27 @@ void Document::applyPatternBytes(const std::vector<PatternByteEdit>& changes,boo
     }
 }
 bool Document::renamePattern(std::size_t index,const std::string& name) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const auto encoded=encodeName(name);if(decodeName(encoded)==patterns_[index].name) return false;
     return commitPatternHeader(index,0,{encoded.begin(),encoded.end()});
 }
 bool Document::setPatternTempo(std::size_t index,int tenths) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
-    if(tenths<200 || tenths>3000) throw std::runtime_error("Il tempo deve essere fra 20,0 e 300,0 BPM, con un solo decimale.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
+    if(tenths<200 || tenths>3000) throw std::runtime_error("The tempo must be between 20.0 and 300.0 BPM, with one decimal place.");
     if(std::abs(patterns_[index].tempo-tenths/10.)<.00001) return false;
     const auto p=0x200+index*4280;
     const auto packed=std::uint16_t(((tenths/10)<<7)|(tenths%10)|(effectiveRawByte(p+9)&0x70));
     return commitPatternHeader(index,8,{static_cast<std::uint8_t>(packed>>8),static_cast<std::uint8_t>(packed&255)});
 }
 bool Document::setPatternSample(std::size_t index,int part,int number) {
-    if(index>=patterns_.size() || part<0 || part>=14) throw std::runtime_error("Pattern o parte non validi.");
-    if(number < -1 || number>=384) throw std::runtime_error("Slot campione non valido.");
+    if(index>=patterns_.size() || part<0 || part>=14) throw std::runtime_error("Invalid pattern or part.");
+    if(number < -1 || number>=384) throw std::runtime_error("Invalid sample slot.");
     const auto value=static_cast<std::uint16_t>(number<0?65535:number),before=patterns_[index].assignments[part];
     if(value==before) return false;
     if(number>=0) {
         const auto sample=std::find_if(samples_.begin(),samples_.end(),[&](const auto& s){return s.number==number;});
-        if(sample==samples_.end()) throw std::runtime_error("Lo slot scelto non contiene un campione.");
-        if(!patternSampleCompatible(part,*sample)) throw std::runtime_error("La parte richiede un campione Stretch o Slice compatibile.");
+        if(sample==samples_.end()) throw std::runtime_error("The chosen slot does not contain a sample.");
+        if(!patternSampleCompatible(part,*sample)) throw std::runtime_error("The part needs a compatible Stretch or Slice sample.");
     }
     std::vector<AssignmentEdit> changes{{assignmentOffset(static_cast<int>(index),part),before,value}};
     history_.resize(historyPosition_);history_.push_back({{},changes});++historyPosition_;
@@ -302,10 +302,10 @@ std::pair<int,int> patternParameterRange(PatternParameter parameter) {
         case PatternParameter::ArpScale: return {0,30};
         case PatternParameter::ArpCenterNote: return {0,127};
     }
-    throw std::runtime_error("Parametro del pattern non valido.");
+    throw std::runtime_error("Invalid pattern parameter.");
 }
 int Document::patternParameter(std::size_t index,PatternParameter parameter) const {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const auto& p=patterns_[index];
     switch(parameter) {
         case PatternParameter::Length: return p.bars;
@@ -317,14 +317,14 @@ int Document::patternParameter(std::size_t index,PatternParameter parameter) con
         case PatternParameter::ArpScale: return p.arpScale;
         case PatternParameter::ArpCenterNote: return p.arpCenter;
     }
-    throw std::runtime_error("Parametro del pattern non valido.");
+    throw std::runtime_error("Invalid pattern parameter.");
 }
 bool Document::setPatternParameter(std::size_t index,PatternParameter parameter,int value) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const auto range=patternParameterRange(parameter);
     if(value<range.first || value>range.second) {
-        static const char* names[]={"Lunghezza","Beat","Roll type","Swing","Catena FX","Last step","Scala arpeggiatore","Nota centrale"};
-        throw std::runtime_error(std::string(names[int(parameter)])+": valore fuori intervallo ("+std::to_string(range.first)+"–"+std::to_string(range.second)+").");
+        static const char* names[]={"Length","Beat","Roll Type","Swing","FX Chain","Last Step","Arp Scale","Center Note"};
+        throw std::runtime_error(std::string(names[int(parameter)])+": value out of range ("+std::to_string(range.first)+"–"+std::to_string(range.second)+").");
     }
     if(patternParameter(index,parameter)==value) return false;
     const auto p=0x200+index*4280;
@@ -352,25 +352,25 @@ std::string patternStatusPartName(int part) {
     return part==14?std::string("Audio In"):patternPartName(part);
 }
 bool Document::patternSoloMode(std::size_t index) const {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     return patterns_[index].partStatus[0]&0x8000;
 }
 bool Document::patternPartFlag(std::size_t index,PatternPartFlag flag,int part) const {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
-    if(part<0 || part>=patternStatusParts) throw std::runtime_error("Parte del pattern non valida.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
+    if(part<0 || part>=patternStatusParts) throw std::runtime_error("Invalid pattern part.");
     const auto mask=patterns_[index].partStatus[int(flag)];
     if(flag==PatternPartFlag::Mute && (mask&0x8000)) return false;
     return (mask>>part)&1;
 }
 bool Document::patternPartSoloed(std::size_t index,int part) const {
-    if(part<0 || part>=patternStatusParts) throw std::runtime_error("Parte del pattern non valida.");
+    if(part<0 || part>=patternStatusParts) throw std::runtime_error("Invalid pattern part.");
     return patternSoloMode(index) && !((patterns_[index].partStatus[0]>>part)&1);
 }
 bool Document::setPatternPartFlag(std::size_t index,PatternPartFlag flag,int part,bool on) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
-    if(part<0 || part>=patternStatusParts) throw std::runtime_error("Parte del pattern non valida.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
+    if(part<0 || part>=patternStatusParts) throw std::runtime_error("Invalid pattern part.");
     if(flag==PatternPartFlag::Mute && patternSoloMode(index))
-        throw std::runtime_error("Il pattern è salvato in modalità Solo: il mute delle parti non è modificabile finché resta attivo il Solo.");
+        throw std::runtime_error("The pattern is saved in Solo mode: part mutes cannot be changed while Solo is active.");
     if(patternPartFlag(index,flag,part)==on) return false;
     const int field=16+int(flag)*2;
     auto mask=static_cast<std::uint16_t>(patterns_[index].partStatus[int(flag)]^(1u<<part));
@@ -378,16 +378,16 @@ bool Document::setPatternPartFlag(std::size_t index,PatternPartFlag flag,int par
 }
 std::string patternStepRowName(int row) {
     if(row==15) return "Accent";
-    if(row<0 || row>15) throw std::runtime_error("Riga step non valida.");
+    if(row<0 || row>15) throw std::runtime_error("Invalid step row.");
     return patternStatusPartName(row);
 }
 bool patternRowHasNotes(int row) {
-    if(row<0 || row>=patternStepRows) throw std::runtime_error("Riga step non valida.");
+    if(row<0 || row>=patternStepRows) throw std::runtime_error("Invalid step row.");
     return row==9 || row==10;
 }
 bool patternRowHasGates(int row) {return patternRowHasNotes(row) || row==14;}
 double patternGateSteps(int gate) {
-    if(gate<0 || gate>255) throw std::runtime_error("Gate non valido.");
+    if(gate<0 || gate>255) throw std::runtime_error("Invalid gate.");
     if(gate<128) return (gate+1)*0.25;
     if(gate<192) return 32+(gate-127)*0.5;
     return 64+(gate-191);
@@ -395,17 +395,17 @@ double patternGateSteps(int gate) {
 std::string patternGateLabel(int gate) {
     const int hundredths=int(std::lround(patternGateSteps(gate)*100));
     const auto cents=std::to_string(hundredths%100);
-    return std::to_string(hundredths/100)+","+(cents.size()<2?"0":"")+cents;
+    return std::to_string(hundredths/100)+"."+(cents.size()<2?"0":"")+cents;
 }
 std::string patternNoteName(int note) {
-    if(note<0 || note>127) throw std::runtime_error("Nota non valida.");
+    if(note<0 || note>127) throw std::runtime_error("Invalid note.");
     static const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     return names[note%12]+std::to_string(note/12-1);
 }
 // Offset inside the pattern of the 16-byte step bitmap (or, for Keyboard rows,
 // of the 128 per-step note bytes).
 static std::size_t patternStepOffset(int row) {
-    if(row<0 || row>=patternStepRows) throw std::runtime_error("Riga step non valida.");
+    if(row<0 || row>=patternStepRows) throw std::runtime_error("Invalid step row.");
     if(row<9) return 24+std::size_t(row)*34+18;
     if(row<11) return 330+std::size_t(row-9)*274+18;
     if(row<14) return 878+std::size_t(row-11)*32+16;
@@ -413,11 +413,11 @@ static std::size_t patternStepOffset(int row) {
 }
 // Offset of the 128 gate bytes (TABLE7 146..273, TABLE9 28..155).
 static std::size_t patternGateOffset(int row) {
-    if(!patternRowHasGates(row)) throw std::runtime_error(patternStepRowName(row)+" non ha gate.");
+    if(!patternRowHasGates(row)) throw std::runtime_error(patternStepRowName(row)+" has no gate.");
     return row==14?974+28:330+std::size_t(row-9)*274+146;
 }
 PatternSteps Document::patternSteps(std::size_t index,int row) const {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const auto base=0x200+index*4280+patternStepOffset(row);PatternSteps steps;
     if(patternRowHasNotes(row)) {
         for(int s=0;s<patternStepCount;++s) steps[s]=!(effectiveRawByte(base+s)&0x80);
@@ -427,7 +427,7 @@ PatternSteps Document::patternSteps(std::size_t index,int row) const {
     return steps;
 }
 bool Document::setPatternSteps(std::size_t index,int row,const PatternSteps& steps) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     if(patternRowHasNotes(row)) {
         // Only the on/off bit changes: off steps keep their pitch.
         std::vector<PatternStepEdit> edits;
@@ -439,13 +439,13 @@ bool Document::setPatternSteps(std::size_t index,int row,const PatternSteps& ste
     return commitPatternHeader(index,int(patternStepOffset(row)),bytes);
 }
 bool Document::setPatternStep(std::size_t index,int row,int step,bool on) {
-    if(step<0 || step>=patternStepCount) throw std::runtime_error("Step non valido.");
+    if(step<0 || step>=patternStepCount) throw std::runtime_error("Invalid step.");
     auto steps=patternSteps(index,row);
     if(steps[step]==on) return false;
     steps[step]=on;return setPatternSteps(index,row,steps);
 }
 PatternStep Document::patternStep(std::size_t index,int row,int step) const {
-    if(step<0 || step>=patternStepCount) throw std::runtime_error("Step non valido.");
+    if(step<0 || step>=patternStepCount) throw std::runtime_error("Invalid step.");
     PatternStep result;result.on=patternSteps(index,row)[step];
     const auto base=0x200+index*4280;
     if(patternRowHasNotes(row)) result.note=effectiveRawByte(base+patternStepOffset(row)+step)&0x7f;
@@ -453,7 +453,7 @@ PatternStep Document::patternStep(std::size_t index,int row,int step) const {
     return result;
 }
 bool Document::editPatternSteps(std::size_t index,int row,const std::vector<PatternStepEdit>& edits) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const bool notes=patternRowHasNotes(row),gates=patternRowHasGates(row);
     const auto name=patternStepRowName(row);const auto base=0x200+index*4280;
     // Bitmap rows: work on the 16 bytes, then write them once.
@@ -461,12 +461,12 @@ bool Document::editPatternSteps(std::size_t index,int row,const std::vector<Patt
     if(!notes) for(int b=0;b<16;++b) bitmap.push_back(effectiveRawByte(base+patternStepOffset(row)+b));
     std::map<std::size_t,std::uint8_t> fields;std::set<int> steps;
     for(const auto& edit:edits) {
-        if(edit.step<0 || edit.step>=patternStepCount) throw std::runtime_error("Step non valido.");
-        if(!steps.insert(edit.step).second) throw std::runtime_error("Step modificato due volte nella stessa operazione.");
-        if(edit.note && !notes) throw std::runtime_error(name+" non ha note.");
-        if(edit.gate && !gates) throw std::runtime_error(name+" non ha gate.");
-        if(edit.note && (*edit.note<0 || *edit.note>127)) throw std::runtime_error("La nota deve essere fra C-1 e G9 (0–127).");
-        if(edit.gate && (*edit.gate<0 || *edit.gate>255)) throw std::runtime_error("Gate non valido.");
+        if(edit.step<0 || edit.step>=patternStepCount) throw std::runtime_error("Invalid step.");
+        if(!steps.insert(edit.step).second) throw std::runtime_error("Step changed twice in the same operation.");
+        if(edit.note && !notes) throw std::runtime_error(name+" has no notes.");
+        if(edit.gate && !gates) throw std::runtime_error(name+" has no gate.");
+        if(edit.note && (*edit.note<0 || *edit.note>127)) throw std::runtime_error("The note must be between C-1 and G9 (0–127).");
+        if(edit.gate && (*edit.gate<0 || *edit.gate>255)) throw std::runtime_error("Invalid gate.");
         if(notes) {
             const auto field=patternStepOffset(row)+std::size_t(edit.step);const auto current=effectiveRawByte(base+field);
             const bool on=edit.on.value_or(!(current&0x80));const int note=edit.note.value_or(current&0x7f);
@@ -485,7 +485,7 @@ struct PartField {std::size_t offset;int shift,bits;};
 // Byte offset (inside the pattern) and bit field of a row parameter.
 std::optional<PartField> partField(int row,PartParameter parameter) {
     using P=PartParameter;
-    if(row<0 || row>=patternStepRows) throw std::runtime_error("Riga step non valida.");
+    if(row<0 || row>=patternStepRows) throw std::runtime_error("Invalid step row.");
     if(row==15) {
         if(parameter==P::Level) return PartField{1130,0,8};
         if(parameter==P::MotionStatus) return PartField{1131,0,8};
@@ -527,7 +527,7 @@ std::optional<PartField> partField(int row,PartParameter parameter) {
 bool patternPartHasParameter(int row,PartParameter parameter) {return partField(row,parameter).has_value();}
 std::pair<int,int> patternPartParameterRange(int row,PartParameter parameter) {
     using P=PartParameter;
-    if(!partField(row,parameter)) throw std::runtime_error(patternStepRowName(row)+" non ha questo parametro.");
+    if(!partField(row,parameter)) throw std::runtime_error(patternStepRowName(row)+" does not have this parameter.");
     switch(parameter) {
         case P::Reverse: case P::Roll: case P::AmpEg: case P::BpmSync: case P::FxSend: return {0,1};
         case P::FilterType: return {0,3};
@@ -544,16 +544,16 @@ bool patternPartParameterValid(int row,PartParameter parameter,int value) {
     return !(row==15 && parameter==PartParameter::MotionStatus && value==1); // Accent: Off or TrigHold
 }
 int Document::patternPartParameter(std::size_t index,int row,PartParameter parameter) const {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const auto field=partField(row,parameter);
-    if(!field) throw std::runtime_error(patternStepRowName(row)+" non ha questo parametro.");
+    if(!field) throw std::runtime_error(patternStepRowName(row)+" does not have this parameter.");
     return (effectiveRawByte(0x200+index*4280+field->offset)>>field->shift)&((1<<field->bits)-1);
 }
 bool Document::setPatternPartParameter(std::size_t index,int row,PartParameter parameter,int value) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const auto field=partField(row,parameter);
-    if(!field) throw std::runtime_error(patternStepRowName(row)+" non ha questo parametro.");
-    if(!patternPartParameterValid(row,parameter,value)) throw std::runtime_error("Valore non valido per "+patternStepRowName(row)+".");
+    if(!field) throw std::runtime_error(patternStepRowName(row)+" does not have this parameter.");
+    if(!patternPartParameterValid(row,parameter,value)) throw std::runtime_error("Invalid value for "+patternStepRowName(row)+".");
     const auto current=effectiveRawByte(0x200+index*4280+field->offset);
     const int mask=((1<<field->bits)-1)<<field->shift;
     const auto next=std::uint8_t((current&~mask)|(value<<field->shift));
@@ -562,17 +562,17 @@ bool Document::setPatternPartParameter(std::size_t index,int row,PartParameter p
 bool patternPartHasSlice(int row) {return row>=0 && row<11;}
 namespace {
 std::size_t sliceOffset(int row) {
-    if(!patternPartHasSlice(row)) throw std::runtime_error(patternStepRowName(row)+" non ha il numero di slice.");
+    if(!patternPartHasSlice(row)) throw std::runtime_error(patternStepRowName(row)+" has no slice number.");
     return patternPartOffset(row)+2;
 }
 }
 int Document::patternPartSlice(std::size_t index,int row) const {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const auto value=effectiveRawByte(0x200+index*4280+sliceOffset(row));
     return value&0x80?-1:int(value);
 }
 int Document::patternPartSliceCount(std::size_t index,int row) const {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     sliceOffset(row);
     const int number=patterns_[index].assignments[std::size_t(row)];
     for(const auto& sample:samples_) if(sample.number==number) return sample.channels==1 && sample.slice?sample.slices:0;
@@ -597,10 +597,10 @@ std::vector<SampleSlice> Document::sampleSlices(const Sample& sample) const {
 }
 bool Document::setPatternPartSlice(std::size_t index,int row,int slice) {
     const auto offset=sliceOffset(row);
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const int count=patternPartSliceCount(index,row);
-    if(count<=0) throw std::runtime_error(patternStepRowName(row)+": il numero di slice richiede un campione Slice assegnato alla parte.");
-    if(slice<-1 || slice>=count) throw std::runtime_error("Il campione ha "+std::to_string(count)+" slice: scegli All o una slice da 1 a "+std::to_string(count)+".");
+    if(count<=0) throw std::runtime_error(patternStepRowName(row)+": the slice number requires a Slice sample assigned to the part.");
+    if(slice<-1 || slice>=count) throw std::runtime_error("The sample has "+std::to_string(count)+" slices: choose All or a slice from 1 to "+std::to_string(count)+".");
     const auto current=effectiveRawByte(0x200+index*4280+offset);
     const auto next=slice<0?std::uint8_t(current|0x80):std::uint8_t(slice);
     return commitPatternHeader(index,int(offset),{next});
@@ -608,19 +608,19 @@ bool Document::setPatternPartSlice(std::size_t index,int row,int slice) {
 std::string patternEffectTypeName(int type) {
     static const char* names[]={"Reverb","BPM Sync Delay","Short Delay","Mod Delay","Grain Shifter","Cho/Flg","Phaser","Ring Mod",
         "Talking Mod","Pitch Shifter","Compressor","Distortion","Decimator","EQ","LPF","HPF"};
-    if(type<0 || type>=patternEffectTypes) throw std::runtime_error("Tipo di effetto non valido.");
+    if(type<0 || type>=patternEffectTypes) throw std::runtime_error("Invalid effect type.");
     return names[type];
 }
 std::string patternEffectEditName(int type,int edit) {
     static const char* names[][2]={{"Time","Level"},{"Time","Depth"},{"Time","Depth"},{"Time","Depth"},{"Speed","Depth"},{"LFO Rate","Depth"},
         {"LFO Rate","Depth"},{"Frequency","Balance"},{"Formant","Offset"},{"Pitch","Balance"},{"Sensitivity","Attack"},{"Gain","Level"},
         {"Sampling Freq","Sampling Bit"},{"Low Gain (80Hz)","High Gain (12kHz)"},{"Cutoff Freq","Resonance"},{"Cutoff Freq","Resonance"}};
-    if(type<0 || type>=patternEffectTypes) throw std::runtime_error("Tipo di effetto non valido.");
-    if(edit!=1 && edit!=2) throw std::runtime_error("Edit dell'effetto non valido.");
+    if(type<0 || type>=patternEffectTypes) throw std::runtime_error("Invalid effect type.");
+    if(edit!=1 && edit!=2) throw std::runtime_error("Invalid effect Edit.");
     return names[type][edit-1];
 }
 std::string patternEffectEditText(int type,int edit,int value) {
-    if(value<0 || value>127) throw std::runtime_error("Valore dell'effetto non valido.");
+    if(value<0 || value>127) throw std::runtime_error("Invalid effect value.");
     patternEffectEditName(type,edit);
     const bool isSigned=(type==13) || (type==8 && edit==2);
     if(isSigned) {const int v=value-64;return v>0?"+"+std::to_string(v):std::to_string(v);}
@@ -631,15 +631,15 @@ std::string patternEffectEditText(int type,int edit,int value) {
     return std::to_string(value);
 }
 int Document::patternEffectParameter(std::size_t index,int effect,EffectParameter parameter) const {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
-    if(effect<0 || effect>=patternEffectCount) throw std::runtime_error("Effetto non valido.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
+    if(effect<0 || effect>=patternEffectCount) throw std::runtime_error("Invalid effect.");
     return effectiveRawByte(0x200+index*4280+1148+std::size_t(effect)*4+std::size_t(parameter));
 }
 bool Document::setPatternEffectParameter(std::size_t index,int effect,EffectParameter parameter,int value) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
-    if(effect<0 || effect>=patternEffectCount) throw std::runtime_error("Effetto non valido.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
+    if(effect<0 || effect>=patternEffectCount) throw std::runtime_error("Invalid effect.");
     const int maximum=parameter==EffectParameter::Type?patternEffectTypes-1:parameter==EffectParameter::Motion?1:127;
-    if(value<0 || value>maximum) throw std::runtime_error("Valore non valido per FX"+std::to_string(effect+1)+".");
+    if(value<0 || value>maximum) throw std::runtime_error("Invalid value for FX"+std::to_string(effect+1)+".");
     return commitPatternHeader(index,1148+effect*4+int(parameter),{std::uint8_t(value)});
 }
 namespace {
@@ -692,15 +692,15 @@ std::string patternMotionName(int operation) {
     const int fx=patternMotionEffect(operation);
     if(fx>=0) return "FX"+std::to_string(fx+1)+" · Edit "+std::to_string((operation-0x1e4)%4);
     const auto parameter=motionParameter(operation);
-    if(!parameter) throw std::runtime_error("Parametro di motion sequence non riconosciuto.");
+    if(!parameter) throw std::runtime_error("Unrecognized motion sequence parameter.");
     return patternStepRowName(patternMotionRow(operation))+" · "+motionParameterName(*parameter);
 }
 std::string patternMotionValueText(int operation,int value) {
     using P=PartParameter;
-    if(value<0 || value>127) throw std::runtime_error("Valore di motion sequence non valido.");
+    if(value<0 || value>127) throw std::runtime_error("Invalid motion sequence value.");
     if(patternMotionEffect(operation)>=0) return std::to_string(value);
     const auto parameter=motionParameter(operation);
-    if(!parameter) throw std::runtime_error("Parametro di motion sequence non riconosciuto.");
+    if(!parameter) throw std::runtime_error("Unrecognized motion sequence parameter.");
     auto signedText=[](int v){return v>0?"+"+std::to_string(v):std::to_string(v);};
     switch(*parameter) {
         case P::Pitch: case P::EgIntensity: case P::ModDepth: return signedText(value-64);
@@ -730,19 +730,19 @@ using MotionBlock=std::array<std::uint8_t,130>;
 MotionBlock emptyMotionBlock() {MotionBlock b;b.fill(0x80);b[0]=b[1]=0xff;return b;}
 }
 int Document::addPatternMotion(std::size_t index,int operation) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     const auto recordable=patternMotionOperations();
-    if(!std::binary_search(recordable.begin(),recordable.end(),operation)) throw std::runtime_error("Questo parametro non si può registrare nella motion sequence.");
+    if(!std::binary_search(recordable.begin(),recordable.end(),operation)) throw std::runtime_error("This parameter cannot be recorded in a motion sequence.");
     const auto base=0x200+index*4280+1160;
     std::vector<MotionBlock> blocks;
     for(int slot=0;slot<patternMotionSlots;++slot) {
         MotionBlock b;for(std::size_t i=0;i<b.size();++i) b[i]=effectiveRawByte(base+std::size_t(slot)*130+i);
         const int op=(b[0]<<8)|b[1];
         if(op==patternMotionEmpty) continue;
-        if(op==operation) throw std::runtime_error(patternMotionName(operation)+" ha già una motion sequence.");
+        if(op==operation) throw std::runtime_error(patternMotionName(operation)+" already has a motion sequence.");
         blocks.push_back(b);
     }
-    if(blocks.size()>=std::size_t(patternMotionSlots)) throw std::runtime_error("Il pattern ha già 24 motion sequence, il massimo della ESX-1.");
+    if(blocks.size()>=std::size_t(patternMotionSlots)) throw std::runtime_error("The pattern already has 24 motion sequences, the ESX-1 maximum.");
     MotionBlock added=emptyMotionBlock();added[0]=std::uint8_t(operation>>8);added[1]=std::uint8_t(operation&255);
     auto at=std::find_if(blocks.begin(),blocks.end(),[&](const MotionBlock& b){return ((b[0]<<8)|b[1])>operation;});
     const int slot=int(at-blocks.begin());blocks.insert(at,added);
@@ -762,8 +762,8 @@ int Document::addPatternMotion(std::size_t index,int operation) {
     return slot;
 }
 bool Document::removePatternMotion(std::size_t index,int slot) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
-    if(slot<0 || slot>=patternMotionSlots) throw std::runtime_error("Motion sequence non valida.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
+    if(slot<0 || slot>=patternMotionSlots) throw std::runtime_error("Invalid motion sequence.");
     const auto base=0x200+index*4280+1160;
     std::vector<MotionBlock> blocks;bool found=false;
     for(int s=0;s<patternMotionSlots;++s) {
@@ -772,7 +772,7 @@ bool Document::removePatternMotion(std::size_t index,int slot) {
         if(s==slot) {found=true;continue;}
         blocks.push_back(b);
     }
-    if(!found) throw std::runtime_error("Motion sequence vuota.");
+    if(!found) throw std::runtime_error("Empty motion sequence.");
     std::vector<std::pair<std::size_t,std::uint8_t>> fields;
     for(int s=0;s<patternMotionSlots;++s) {
         const auto b=std::size_t(s)<blocks.size()?blocks[std::size_t(s)]:emptyMotionBlock();
@@ -781,7 +781,7 @@ bool Document::removePatternMotion(std::size_t index,int slot) {
     return commitPatternBytes(index,fields);
 }
 std::vector<PatternMotion> Document::patternMotions(std::size_t index) const {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
     std::vector<PatternMotion> result;
     for(int slot=0;slot<patternMotionSlots;++slot) {
         const auto base=0x200+index*4280+1160+std::size_t(slot)*130;
@@ -794,15 +794,15 @@ std::vector<PatternMotion> Document::patternMotions(std::size_t index) const {
     return result;
 }
 bool Document::editPatternMotion(std::size_t index,int slot,const std::vector<PatternMotionEdit>& edits) {
-    if(index>=patterns_.size()) throw std::runtime_error("Pattern non trovato.");
-    if(slot<0 || slot>=patternMotionSlots) throw std::runtime_error("Motion sequence non valida.");
+    if(index>=patterns_.size()) throw std::runtime_error("Pattern not found.");
+    if(slot<0 || slot>=patternMotionSlots) throw std::runtime_error("Invalid motion sequence.");
     const std::size_t field=1160+std::size_t(slot)*130,base=0x200+index*4280+field;
-    if(((effectiveRawByte(base)<<8)|effectiveRawByte(base+1))==patternMotionEmpty) throw std::runtime_error("Motion sequence vuota.");
+    if(((effectiveRawByte(base)<<8)|effectiveRawByte(base+1))==patternMotionEmpty) throw std::runtime_error("Empty motion sequence.");
     std::vector<std::pair<std::size_t,std::uint8_t>> fields;std::set<int> steps;
     for(const auto& edit:edits) {
-        if(edit.step<0 || edit.step>=patternStepCount) throw std::runtime_error("Step non valido.");
-        if(edit.value<-1 || edit.value>127) throw std::runtime_error("I valori della motion sequence vanno da 0 a 127.");
-        if(!steps.insert(edit.step).second) throw std::runtime_error("Step modificato due volte nella stessa operazione.");
+        if(edit.step<0 || edit.step>=patternStepCount) throw std::runtime_error("Invalid step.");
+        if(edit.value<-1 || edit.value>127) throw std::runtime_error("Motion sequence values range from 0 to 127.");
+        if(!steps.insert(edit.step).second) throw std::runtime_error("Step changed twice in the same operation.");
         const auto current=effectiveRawByte(base+2+std::size_t(edit.step));
         // Clearing keeps the last value in the low bits, as the instrument does.
         fields.push_back({field+2+std::size_t(edit.step),edit.value<0?std::uint8_t(current|0x80):std::uint8_t(edit.value)});
@@ -916,7 +916,7 @@ void Document::rebuildSamples() {
     }
 }
 std::vector<int> Document::freeSlots(int channels) const {
-    if(channels!=1 && channels!=2) throw std::runtime_error("Il WAV deve essere mono o stereo.");
+    if(channels!=1 && channels!=2) throw std::runtime_error("The WAV must be mono or stereo.");
     std::vector<int> slots;
     for(int n=channels==1?0:256;n<(channels==1?256:384);++n)
         if(std::none_of(samples_.begin(),samples_.end(),[n](const auto& s){return s.number==n;})) slots.push_back(n);
@@ -930,13 +930,13 @@ int Document::assignmentCount(int number) const {
 int Document::importWav(WavAudio audio,const std::string& name,int number) {
     audio.validate();
     auto value=encodeName(name); auto slots=freeSlots(audio.channels);
-    if(slots.empty()) throw std::runtime_error("Nessuno slot libero per questo tipo di campione.");
+    if(slots.empty()) throw std::runtime_error("No free slot for this sample type.");
     if(number==-1) {
         auto unused=std::find_if(slots.begin(),slots.end(),[this](int n){return assignmentCount(n)==0;});
         number=unused==slots.end()?slots.front():*unused;
     }
-    if(std::find(slots.begin(),slots.end(),number)==slots.end()) throw std::runtime_error("Scegli uno slot libero compatibile con il WAV mono o stereo.");
-    if(audio.pcm.size()*2>maxAudioBytes-audioBytes()) throw std::runtime_error("Memoria campioni insufficiente per importare questo WAV.");
+    if(std::find(slots.begin(),slots.end(),number)==slots.end()) throw std::runtime_error("Choose a free slot compatible with the mono or stereo WAV.");
+    if(audio.pcm.size()*2>maxAudioBytes-audioBytes()) throw std::runtime_error("Not enough sample memory to import this WAV.");
     auto imported=std::make_shared<const WavAudio>(std::move(audio));
     auto next=*this;
     next.imports_[number]=imported; next.names_[number]=value; next.ranges_.erase(number); next.slices_.erase(number); next.parameters_.erase(number); next.rebuildSamples();
@@ -951,16 +951,16 @@ int Document::importWav(WavAudio audio,const std::string& name,int number) {
 std::size_t Document::replacementAudioBytes(int number,const WavAudio& audio) const {
     audio.validate();
     auto found=std::find_if(samples_.begin(),samples_.end(),[number](const auto& s){return s.number==number;});
-    if(found==samples_.end()) throw std::runtime_error("Lo slot da sostituire non contiene un campione.");
-    if(found->channels!=audio.channels) throw std::runtime_error("Sostituisci un campione mono con un WAV mono e un campione stereo con un WAV stereo.");
+    if(found==samples_.end()) throw std::runtime_error("The slot to replace does not contain a sample.");
+    if(found->channels!=audio.channels) throw std::runtime_error("Replace a mono sample with a mono WAV and a stereo sample with a stereo WAV.");
     auto total=audioBytes()-std::size_t(found->frames)*found->channels*2+audio.pcm.size()*2;
-    if(total>maxAudioBytes) throw std::runtime_error("Memoria campioni insufficiente per sostituire questo campione.");
+    if(total>maxAudioBytes) throw std::runtime_error("Not enough sample memory to replace this sample.");
     auto stored=total;
     for(const auto& s:samples_) {
         auto frames=s.number==number?audio.frames():s.frames;
         stored+=(16+(frames%2?2:4))*s.channels;
     }
-    if(stored>maxAudioBytes) throw std::runtime_error("Spazio ESX insufficiente per l'audio, le intestazioni e il padding.");
+    if(stored>maxAudioBytes) throw std::runtime_error("Not enough ESX space for the audio, headers and padding.");
     return total;
 }
 bool Document::replaceWav(int number,WavAudio audio) {
@@ -998,7 +998,7 @@ DeletionPreview Document::previewDeletion(const std::vector<int>& numbers) const
     std::set<int> unique(numbers.begin(),numbers.end()),patterns;
     for(int number:unique) {
         auto found=std::find_if(samples_.begin(),samples_.end(),[number](const auto& s){return s.number==number;});
-        if(found==samples_.end()) throw std::runtime_error("Uno slot da eliminare non contiene un campione.");
+        if(found==samples_.end()) throw std::runtime_error("A slot to delete does not contain a sample.");
         preview.numbers.push_back(number);
         preview.audioBytes+=std::size_t(found->frames)*found->channels*2;
         preview.storageBytes+=(16+std::size_t(found->frames)*2+(found->frames%2?2:4))*found->channels;
@@ -1011,7 +1011,7 @@ bool Document::deleteSamples(const std::vector<int>& numbers,bool allowAssigned)
     auto preview=previewDeletion(numbers);
     if(preview.numbers.empty()) return false;
     if(!allowAssigned && !preview.patterns.empty())
-        throw std::runtime_error("Conferma l'eliminazione dei campioni assegnati: i pattern resteranno collegati a slot vuoti.");
+        throw std::runtime_error("Confirm deleting assigned samples: patterns will stay linked to empty slots.");
     std::vector<Edit> batch;
     auto next=*this;
     for(int number:preview.numbers) {
@@ -1060,23 +1060,23 @@ std::vector<std::uint8_t> Document::serialize() const {
     auto originalEnd=r.u32(0x1b0028);
     if(std::uint64_t(audioBase)+originalEnd+16!=bytes_.size() || r.u32(audioBase+originalEnd)!=0x80007fff
        || r.u32(audioBase+originalEnd+4)!=originalEnd)
-        throw std::runtime_error("Disposizione audio ESX non supportata per la modifica audio. La libreria rimane invariata.");
+        throw std::runtime_error("Unsupported ESX audio layout for audio edits. The library is unchanged.");
     std::vector<std::pair<std::size_t,std::size_t>> intervals;
     for(const auto& s:baseSamples_) for(int ch=0;ch<s.channels;++ch) {
         auto a=s.pcmOffset[ch]-16; auto size=16+std::size_t(s.frames)*2+(s.frames%2?2:4);
         r.require(a,size);
         if(r.u32(a)!=0x80007fff || r.u32(a+4)!=a-audioBase || r.u32(a+8)!=a-audioBase+16+std::size_t(s.frames)*2
            || bytes_[a+12]!=(s.number%256) || bytes_[a+13]!=(s.channels==1?0:ch+1))
-            throw std::runtime_error("Intestazione di un blocco audio ESX non riconosciuta.");
+            throw std::runtime_error("Unrecognized ESX audio block header.");
         intervals.emplace_back(a,a+size);
     }
     std::sort(intervals.begin(),intervals.end());
     std::size_t cursor=audioBase;
     for(const auto& range:intervals) {
-        if(range.first!=cursor) throw std::runtime_error("Blocchi audio ESX non contigui: modifica audio non supportata.");
+        if(range.first!=cursor) throw std::runtime_error("Non-contiguous ESX audio blocks: audio edits are not supported.");
         cursor=range.second;
     }
-    if(cursor!=audioBase+originalEnd) throw std::runtime_error("Fine dei blocchi audio ESX non riconosciuta.");
+    if(cursor!=audioBase+originalEnd) throw std::runtime_error("Unrecognized end of the ESX audio blocks.");
     result.resize(audioBase);
     for(int number:removed_) {
         auto header=nameOffset(number); bool stereo=number>=256;
@@ -1118,14 +1118,14 @@ std::vector<std::uint8_t> Document::serialize() const {
             auto start=result.size()-audioBase;
             auto length=16+std::size_t(s.frames)*2;
             auto padding=s.frames%2?2:4;
-            if(start+length+padding>maxAudioBytes) throw std::runtime_error("Spazio ESX insufficiente per l'audio e le intestazioni del WAV.");
+            if(start+length+padding>maxAudioBytes) throw std::runtime_error("Not enough ESX space for the WAV audio and headers.");
             if(added==imports_.end() && copied!=copies_.end()) {
                 const auto& block=copied->second->blocks[ch]; result.insert(result.end(),block.begin(),block.end());
                 result[audioBase+start+12]=s.number%256;
             } else if(added==imports_.end()) {
                 auto a=s.pcmOffset[ch]-16;
                 if(r.u32(a)!=0x80007fff || bytes_[a+12]!=(s.number%256) || bytes_[a+13]!=(s.channels==1?0:ch+1))
-                    throw std::runtime_error("Intestazione di un blocco audio ESX non riconosciuta.");
+                    throw std::runtime_error("Unrecognized ESX audio block header.");
                 result.insert(result.end(),bytes_.begin()+a,bytes_.begin()+a+length+padding);
             } else {
                 result.resize(result.size()+length+padding,0);
@@ -1154,7 +1154,7 @@ std::size_t Document::audioBytes() const {
     return sum;
 }
 std::int16_t Document::amplitude(const Sample& s, std::size_t frame, int channel) const {
-    if (frame>=s.frames || channel<0 || channel>=s.channels) throw std::out_of_range("Frame audio fuori intervallo.");
+    if (frame>=s.frames || channel<0 || channel>=s.channels) throw std::out_of_range("Audio frame out of range.");
     auto added=imports_.find(s.number);
     if(added!=imports_.end()) return added->second->pcm.at(frame*s.channels+channel);
     auto copied=copies_.find(s.number);
@@ -1167,7 +1167,7 @@ std::int16_t Document::amplitude(const Sample& s, std::size_t frame, int channel
 }
 std::vector<std::uint8_t> Document::wav(const Sample& s) const {
     auto length=std::size_t(s.frames)*s.channels*2;
-    if (length>maxAudioBytes) throw std::runtime_error("Campione audio troppo grande.");
+    if (length>maxAudioBytes) throw std::runtime_error("Audio sample too large.");
     std::vector<std::uint8_t> result; result.reserve(44+length);
     tag(result,"RIFF"); le32(result,36+static_cast<std::uint32_t>(length)); tag(result,"WAVE");
     tag(result,"fmt "); le32(result,16); le16(result,1); le16(result,s.channels);
@@ -1182,7 +1182,7 @@ namespace esx {
 namespace {
 constexpr std::size_t songBase=0x130000,songSize=528,songEventBase=0x138400;
 std::size_t songOffset(std::size_t song) {
-    if(song>=std::size_t(songCount)) throw std::runtime_error("Song non trovata.");
+    if(song>=std::size_t(songCount)) throw std::runtime_error("Song not found.");
     return songBase+song*songSize;
 }
 }
@@ -1206,13 +1206,13 @@ bool Document::renameSong(std::size_t index,const std::string& name) {
     const auto p=songOffset(index);
     NameBytes value;value.fill(' ');
     if(!name.empty() && name.find_first_not_of(' ')!=std::string::npos) value=encodeName(name);
-    else if(name.size()>8) throw std::runtime_error("Il nome deve contenere da 1 a 8 caratteri stampabili, senza accenti.");
+    else if(name.size()>8) throw std::runtime_error("The name must have 1 to 8 printable characters, without accents.");
     std::map<std::size_t,std::uint8_t> bytes;for(std::size_t i=0;i<8;++i) bytes[p+i]=value[i];
     return commitRawBytes(bytes);
 }
 bool Document::setSongTempo(std::size_t index,int tenths) {
     const auto p=songOffset(index);
-    if(tenths<200 || tenths>3000) throw std::runtime_error("Il tempo deve essere fra 20,0 e 300,0 BPM, con un solo decimale.");
+    if(tenths<200 || tenths>3000) throw std::runtime_error("The tempo must be between 20.0 and 300.0 BPM, with one decimal place.");
     if(std::abs(songs_[index].tempo-tenths/10.)<.00001) return false;
     const auto packed=std::uint16_t(((tenths/10)<<7)|(tenths%10)|(effectiveRawByte(p+9)&0x70));
     return commitRawBytes({{p+8,std::uint8_t(packed>>8)},{p+9,std::uint8_t(packed&255)}});
@@ -1220,7 +1220,7 @@ bool Document::setSongTempo(std::size_t index,int tenths) {
 bool Document::setSongParameter(std::size_t index,SongParameter parameter,int value) {
     const auto p=songOffset(index);
     const int maximum=parameter==SongParameter::NextSong?songCount:1;
-    if(value<0 || value>maximum) throw std::runtime_error(parameter==SongParameter::NextSong?"Song successiva: Off o da 01 a 64.":"Valore non valido per la song.");
+    if(value<0 || value>maximum) throw std::runtime_error(parameter==SongParameter::NextSong?"Next song: Off or 01 to 64.":"Invalid song value.");
     const std::size_t field=parameter==SongParameter::TempoLock?10:parameter==SongParameter::MuteHold?12:13;
     // Switches written as 0/1 only when their meaning changes.
     if(parameter!=SongParameter::NextSong && (effectiveRawByte(p+field)!=0)==(value!=0)) return false;
@@ -1228,17 +1228,17 @@ bool Document::setSongParameter(std::size_t index,SongParameter parameter,int va
 }
 bool Document::setSongPosition(std::size_t index,int position,SongPosition value) {
     const auto p=songOffset(index);
-    if(position<0 || position>=songs_[index].length) throw std::runtime_error("Posizione della song non valida.");
-    if(value.pattern<0 || value.pattern>255) throw std::runtime_error("Pattern non valido: da A.01 a D.64.");
-    if(value.noteOffset<-24 || value.noteOffset>24) throw std::runtime_error("La trasposizione deve essere fra −24 e +24 semitoni.");
+    if(position<0 || position>=songs_[index].length) throw std::runtime_error("Invalid song position.");
+    if(value.pattern<0 || value.pattern>255) throw std::runtime_error("Invalid pattern: A.01 to D.64.");
+    if(value.noteOffset<-24 || value.noteOffset>24) throw std::runtime_error("The transpose must be between −24 and +24 semitones.");
     return commitRawBytes({{p+16+std::size_t(position),std::uint8_t(value.pattern)},{p+272+std::size_t(position),std::uint8_t(static_cast<std::int8_t>(value.noteOffset))}});
 }
 std::string Document::songEventProblem() const {
     std::size_t start=0;
     for(const auto& s:songs_) {
-        if(start+std::size_t(s.events)>std::size_t(songMaxEvents)) return "Gli eventi registrati superano i 20000 previsti dalla ESX-1.";
+        if(start+std::size_t(s.events)>std::size_t(songMaxEvents)) return "Recorded events exceed the 20000 the ESX-1 allows.";
         for(std::size_t e=start;e<start+std::size_t(s.events);++e)
-            if(effectiveRawByte(songEventBase+e*8)>=s.length) return "La song "+s.slot()+" ha eventi registrati su posizioni che non esistono.";
+            if(effectiveRawByte(songEventBase+e*8)>=s.length) return "Song "+s.slot()+" has recorded events on positions that do not exist.";
         start+=std::size_t(s.events);
     }
     return {};
@@ -1259,7 +1259,7 @@ std::vector<int> Document::songPositionEvents(std::size_t index) const {
 }
 bool Document::commitSongLayout(std::size_t index,const std::vector<SongPosition>& positions,const std::vector<std::array<std::uint8_t,8>>& events) {
     const auto p=songOffset(index);const auto& song=songs_[index];
-    if(positions.empty() || positions.size()>std::size_t(songMaxPositions)) throw std::runtime_error("Una song ha da 1 a 256 posizioni.");
+    if(positions.empty() || positions.size()>std::size_t(songMaxPositions)) throw std::runtime_error("A song has 1 to 256 positions.");
     std::map<std::size_t,std::uint8_t> bytes;
     bytes[p+11]=std::uint8_t(positions.size()-1);
     for(std::size_t i=0;i<std::max(positions.size(),std::size_t(song.length));++i) {
@@ -1284,9 +1284,9 @@ bool Document::commitSongLayout(std::size_t index,const std::vector<SongPosition
 }
 bool Document::insertSongPosition(std::size_t index,int position,SongPosition value) {
     songOffset(index);auto positions=songs_[index].positions;
-    if(position<0 || position>int(positions.size())) throw std::runtime_error("Posizione della song non valida.");
-    if(positions.size()>=std::size_t(songMaxPositions)) throw std::runtime_error("La song ha già 256 posizioni.");
-    if(value.pattern<0 || value.pattern>255 || value.noteOffset<-24 || value.noteOffset>24) throw std::runtime_error("Posizione della song non valida.");
+    if(position<0 || position>int(positions.size())) throw std::runtime_error("Invalid song position.");
+    if(positions.size()>=std::size_t(songMaxPositions)) throw std::runtime_error("The song already has 256 positions.");
+    if(value.pattern<0 || value.pattern>255 || value.noteOffset<-24 || value.noteOffset>24) throw std::runtime_error("Invalid song position.");
     if(songs_[index].events>0 && !songEventProblem().empty()) throw std::runtime_error(songEventProblem());
     positions.insert(positions.begin()+position,value);
     auto events=songEvents(index);for(auto& e:events) if(e[0]>=position) ++e[0];
@@ -1294,8 +1294,8 @@ bool Document::insertSongPosition(std::size_t index,int position,SongPosition va
 }
 bool Document::removeSongPosition(std::size_t index,int position) {
     songOffset(index);auto positions=songs_[index].positions;
-    if(position<0 || position>=int(positions.size())) throw std::runtime_error("Posizione della song non valida.");
-    if(positions.size()==1) throw std::runtime_error("Una song deve avere almeno una posizione.");
+    if(position<0 || position>=int(positions.size())) throw std::runtime_error("Invalid song position.");
+    if(positions.size()==1) throw std::runtime_error("A song must have at least one position.");
     if(songs_[index].events>0 && !songEventProblem().empty()) throw std::runtime_error(songEventProblem());
     positions.erase(positions.begin()+position);
     std::vector<std::array<std::uint8_t,8>> events;
@@ -1304,7 +1304,7 @@ bool Document::removeSongPosition(std::size_t index,int position) {
 }
 bool Document::moveSongPosition(std::size_t index,int from,int to) {
     songOffset(index);auto positions=songs_[index].positions;const int count=int(positions.size());
-    if(from<0 || from>=count || to<0 || to>=count) throw std::runtime_error("Posizione della song non valida.");
+    if(from<0 || from>=count || to<0 || to>=count) throw std::runtime_error("Invalid song position.");
     if(from==to) return false;
     if(songs_[index].events>0 && !songEventProblem().empty()) throw std::runtime_error(songEventProblem());
     std::vector<int> order(static_cast<std::size_t>(count));for(int i=0;i<count;++i) order[std::size_t(i)]=i; // new index -> old index
@@ -1327,7 +1327,7 @@ GlobalField globalField(GlobalParameter parameter) {
         case G::NoteEnable: return {5,0,0};case G::SysExEnable: return {5,1,0};case G::ControlChangeEnable: return {5,2,0};case G::ProgramChangeEnable: return {5,3,0};
         case G::PitchBendRange: return {6,-1,-12};case G::Keyboard1Channel: return {7,-1,1};case G::Keyboard2Channel: return {8,-1,1};case G::DrumChannel: return {9,-1,1};
     }
-    throw std::runtime_error("Parametro globale non valido.");
+    throw std::runtime_error("Invalid global parameter.");
 }
 }
 std::pair<int,int> globalParameterRange(GlobalParameter parameter) {
@@ -1341,7 +1341,7 @@ std::pair<int,int> globalParameterRange(GlobalParameter parameter) {
 }
 std::string globalDrumNotePart(int index) {
     static const char* names[]={"Drum 1","Drum 2","Drum 3","Drum 4","Drum 5","Drum 6A","Drum 6B","Drum 7A","Drum 7B","Stretch 1","Stretch 2","Slice","Audio In"};
-    if(index<0 || index>=globalDrumNotes) throw std::runtime_error("Parte non valida.");
+    if(index<0 || index>=globalDrumNotes) throw std::runtime_error("Invalid part.");
     return names[index];
 }
 std::string globalControlName(int index) {
@@ -1349,7 +1349,7 @@ std::string globalControlName(int index) {
         "Glide","Pan","EG Time","Level","Start Point","Amp EG","Roll","Reverse","Effect Send","Effect Select","Part Motion Seq",
         "FX1 Type","FX1 Edit 1","FX1 Edit 2","FX1 Motion Seq","FX2 Type","FX2 Edit 1","FX2 Edit 2","FX2 Motion Seq",
         "FX3 Type","FX3 Edit 1","FX3 Edit 2","FX3 Motion Seq","FX Chain"};
-    if(index<0 || index>=globalControls) throw std::runtime_error("Controllo non valido.");
+    if(index<0 || index>=globalControls) throw std::runtime_error("Invalid control.");
     return names[index];
 }
 bool globalControlNumberValid(int cc) {return (cc>=1 && cc<=5) || (cc>=7 && cc<=31) || (cc>=33 && cc<=37) || (cc>=39 && cc<=95);}
@@ -1359,7 +1359,7 @@ int Document::globalParameter(GlobalParameter parameter) const {
 }
 bool Document::setGlobalParameter(GlobalParameter parameter,int value) {
     const auto f=globalField(parameter);const auto range=globalParameterRange(parameter);
-    if(value<range.first || value>range.second) throw std::runtime_error("Valore non valido per l'impostazione globale.");
+    if(value<range.first || value>range.second) throw std::runtime_error("Invalid value for the global setting.");
     const auto raw=effectiveRawByte(globalBase+f.byte);
     const auto next=f.bit>=0?std::uint8_t(value?raw|(1u<<f.bit):raw&~(1u<<f.bit)):std::uint8_t(value-f.offset);
     return commitRawBytes({{globalBase+f.byte,next}});
@@ -1367,22 +1367,22 @@ bool Document::setGlobalParameter(GlobalParameter parameter,int value) {
 int Document::globalDrumNote(int index) const {globalDrumNotePart(index);return effectiveRawByte(globalBase+10+std::size_t(index));}
 bool Document::setGlobalDrumNote(int index,int note) {
     globalDrumNotePart(index);
-    if(note<0 || note>127) throw std::runtime_error("La nota deve essere fra C-1 e G9 (0–127).");
+    if(note<0 || note>127) throw std::runtime_error("The note must be between C-1 and G9 (0–127).");
     return commitRawBytes({{globalBase+10+std::size_t(index),std::uint8_t(note)}});
 }
 int Document::globalControlNumber(int index) const {globalControlName(index);return effectiveRawByte(globalBase+23+std::size_t(index));}
 bool Document::setGlobalControlNumber(int index,int cc) {
     globalControlName(index);
-    if(!globalControlNumberValid(cc)) throw std::runtime_error("Control change non assegnabile: usa 1–5, 7–31, 33–37 o 39–95.");
+    if(!globalControlNumberValid(cc)) throw std::runtime_error("Control change not assignable: use 1–5, 7–31, 33–37 or 39–95.");
     return commitRawBytes({{globalBase+23+std::size_t(index),std::uint8_t(cc)}});
 }
 int Document::patternSetPattern(int slot) const {
-    if(slot<0 || slot>=patternSetSlots) throw std::runtime_error("Posizione del pattern set non valida.");
+    if(slot<0 || slot>=patternSetSlots) throw std::runtime_error("Invalid pattern set position.");
     return effectiveRawByte(globalBase+64+std::size_t(slot));
 }
 bool Document::setPatternSetPattern(int slot,int pattern) {
-    if(slot<0 || slot>=patternSetSlots) throw std::runtime_error("Posizione del pattern set non valida.");
-    if(pattern<0 || pattern>255) throw std::runtime_error("Pattern non valido: da A.01 a D.64.");
+    if(slot<0 || slot>=patternSetSlots) throw std::runtime_error("Invalid pattern set position.");
+    if(pattern<0 || pattern>255) throw std::runtime_error("Invalid pattern: A.01 to D.64.");
     return commitRawBytes({{globalBase+64+std::size_t(slot),std::uint8_t(pattern)}});
 }
 } // namespace esx

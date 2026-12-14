@@ -90,7 +90,7 @@ private:
         try {return esx::patternMotionValueText(operation,value);} catch(const std::runtime_error&) {return std::to_string(value);}
     }
     static std::string motionName(int operation) {
-        try {return esx::patternMotionName(operation);} catch(const std::runtime_error&) {char b[32];std::snprintf(b,sizeof b,"Parametro %03X",operation);return b;}
+        try {return esx::patternMotionName(operation);} catch(const std::runtime_error&) {char b[32];std::snprintf(b,sizeof b,"Parameter %03X",operation);return b;}
     }
     // Whether the instrument plays this motion: the part's Motion status or the effect switch.
     bool motionPlayed(int operation) const {
@@ -166,8 +166,8 @@ private:
     int pageBoxWidth() const {return std::max(FromDIP(22),cellWidth()*esx::patternStepsPerPage/8);}
     std::string describe(int row,int count,bool on) const {
         const auto name=esx::patternStepRowName(row);
-        if(count==1) return name+": step "+std::to_string(page_*esx::patternStepsPerPage+focusStep_+1)+(on?" attivato.":" disattivato.");
-        return name+": "+std::to_string(count)+(on?" step attivati.":" step disattivati.");
+        if(count==1) return name+": step "+std::to_string(page_*esx::patternStepsPerPage+focusStep_+1)+(on?" on.":" off.");
+        return name+": "+std::to_string(count)+(on?" steps on.":" steps off.");
     }
     void apply(int row,const esx::PatternSteps& next,const std::string& message) {
         if(!valid() || !edit_) return;
@@ -187,7 +187,7 @@ private:
         const int index=focusIndex();const auto step=doc_->patternStep(std::size_t(*pattern_),focusRow_,index);
         const int note=step.note+delta;if(note<0 || note>127) {wxBell();return;}
         clearBlockSelection();
-        applyNotes(focusRow_,{{index,true,note,{}}},stepName(focusRow_,index)+", nota "+esx::patternNoteName(note)+".");
+        applyNotes(focusRow_,{{index,true,note,{}}},stepName(focusRow_,index)+", note "+esx::patternNoteName(note)+".");
     }
     void gateFocused(int delta) {
         if(!editable(focusRow_,focusStep_) || !esx::patternRowHasGates(focusRow_)) {wxBell();return;}
@@ -213,46 +213,46 @@ private:
         const bool on=doc_->patternPartFlag(index,flag,row);
         switch(column) {
         case 0:
-            if(solo()) return name+wxString::FromUTF8(doc_->patternPartSoloed(index,row)?": in solo.":": non in solo.")+wxString::FromUTF8("\nPattern salvato in modalità Solo: il mute non è modificabile.");
-            return name+(on?": in mute al caricamento del pattern.":": non in mute.")+wxString::FromUTF8("\nClic per cambiare.");
-        case 1: return name+(on?": segue lo swing del pattern.":": senza swing.")+wxString::FromUTF8("\nClic per cambiare.");
-        case 2: return name+(on?": risponde alla parte Accent.":": ignora la parte Accent.")+wxString::FromUTF8("\nClic per cambiare.");
-        default: return name+(on?": uscita principale L/R.":": uscite individuali 3/4.")+wxString::FromUTF8("\nClic per cambiare.");
+            if(solo()) return name+wxString::FromUTF8(doc_->patternPartSoloed(index,row)?": soloed.":": not soloed.")+wxString::FromUTF8("\nPattern saved in Solo mode: mute cannot be changed.");
+            return name+(on?": muted when the pattern loads.":": not muted.")+wxString::FromUTF8("\nClick to change.");
+        case 1: return name+(on?": follows the pattern swing.":": no swing.")+wxString::FromUTF8("\nClick to change.");
+        case 2: return name+(on?": responds to the Accent part.":": ignores the Accent part.")+wxString::FromUTF8("\nClick to change.");
+        default: return name+(on?": main L/R output.":": individual outputs 3/4.")+wxString::FromUTF8("\nClick to change.");
         }
     }
     void updateTip(const Hit& h) {
         if(h.row==hoverRow_ && h.step==hoverStep_ && h.status==hoverStatus_) return;
         hoverRow_=h.row;hoverStep_=h.step;hoverStatus_=h.status;
         if(!valid()) {UnsetToolTip();return;}
-        if(h.row==-2) {SetToolTip(wxString::Format(wxS("Battuta %d%s"),h.page+1,h.page>=length()?wxString::FromUTF8(": oltre la Lunghezza, mascherata sulla ESX-1"):wxString()));return;}
+        if(h.row==-2) {SetToolTip(wxString::Format(wxS("Bar %d%s"),h.page+1,h.page>=length()?wxString::FromUTF8(": beyond the Length, masked on the ESX-1"):wxString()));return;}
         if(h.row>=0 && h.status>=0) {SetToolTip(statusTip(h.row,h.status));return;}
         if(h.row==16) {
             const auto m=motion();
-            if(!m) {SetToolTip(wxString::FromUTF8("Motion sequence: nessuna registrazione scelta."));return;}
+            if(!m) {SetToolTip(wxString::FromUTF8("Motion sequence: no recording chosen."));return;}
             wxString tip=wxString::FromUTF8(motionName(m->operation));
             if(h.step>=0) {
                 const int v=m->values[std::size_t(page_*esx::patternStepsPerPage+h.step)];
-                tip+=wxString::Format(wxS(" · battuta %d · step %d: "),page_+1,h.step+1)+(v<0?wxString::FromUTF8("nessun valore"):wxString::FromUTF8(motionValueText(m->operation,v)));
+                tip+=wxString::Format(wxS(" · bar %d · step %d: "),page_+1,h.step+1)+(v<0?wxString::FromUTF8("no value"):wxString::FromUTF8(motionValueText(m->operation,v)));
             }
-            tip+=wxString::FromUTF8("\nTrascina per disegnare i valori, Alt+trascina per cancellarli. Da tastiera: Alt+↑/↓ cambia il valore, Canc lo cancella.");
+            tip+=wxString::FromUTF8("\nDrag to draw values, Alt+drag to erase them. Keyboard: Alt+↑/↓ changes the value, Delete erases it.");
             SetToolTip(tip);return;
         }
         if(h.row<0 || h.step<0) {
-            SetToolTip(wxString::FromUTF8("Stato: Mute, Swing, Accent e uscita (L/R o 3/4) di ogni parte.\nStep: clic per attivare o disattivare, trascina lungo una riga per ripetere. Frecce e Spazio da tastiera; Alt+frecce cambiano nota e gate; tasto destro per svuotare, ripetere o trasporre."));
+            SetToolTip(wxString::FromUTF8("Status: Mute, Swing, Accent and output (L/R or 3/4) of each part.\nSteps: click to turn on or off, drag along a row to repeat. Arrows and Space on the keyboard; Alt+arrows change note and gate; right-click to clear, repeat or transpose."));
             return;
         }
-        wxString tip=wxString::FromUTF8(esx::patternStepRowName(h.row))+wxString::Format(wxS(" · battuta %d · step %d"),page_+1,h.step+1);
+        wxString tip=wxString::FromUTF8(esx::patternStepRowName(h.row))+wxString::Format(wxS(" · bar %d · step %d"),page_+1,h.step+1);
         if(esx::patternRowHasGates(h.row)) {
             const auto step=doc_->patternStep(std::size_t(*pattern_),h.row,page_*esx::patternStepsPerPage+h.step);
-            if(step.note>=0) tip+=wxString::FromUTF8(" · "+esx::patternNoteName(step.note)+(step.on?"":" (step spento)"));
+            if(step.note>=0) tip+=wxString::FromUTF8(" · "+esx::patternNoteName(step.note)+(step.on?"":" (step off)"));
             tip+=wxString::FromUTF8(" · gate "+esx::patternGateLabel(step.gate));
-            tip+=wxString::FromUTF8("\nClic su uno step attivo per selezionarlo, di nuovo per spegnerlo.");
-            tip+=wxString::FromUTF8(step.note>=0?"\nAlt+↑/↓: semitono, Alt+Maiusc+↑/↓: ottava, Alt+←/→: gate.":"\nAlt+←/→: gate.");
+            tip+=wxString::FromUTF8("\nClick an active step to select it, again to turn it off.");
+            tip+=wxString::FromUTF8(step.note>=0?"\nAlt+↑/↓: semitone, Alt+Shift+↑/↓: octave, Alt+←/→: gate.":"\nAlt+←/→: gate.");
         }
-        if(page_>=length()) tip+=wxString::FromUTF8("\nOltre la Lunghezza del pattern: mascherato sulla ESX-1, conservato nel file.");
-        else if(h.step>=lastStep()) tip+=wxString::FromUTF8("\nOltre il Last step: mascherato sulla ESX-1, conservato nel file.");
-        if(h.row==15) tip+=wxString::FromUTF8("\nAccent: step attivo = colpo forte.");
-        tip+=wxString::FromUTF8("\nMaiusc+trascina o Maiusc+frecce: seleziona un blocco; Alt+clic: destinazione senza modifiche. Cmd/Ctrl+C/X/V: appunti; Esc: deseleziona.");
+        if(page_>=length()) tip+=wxString::FromUTF8("\nBeyond the pattern Length: masked on the ESX-1, kept in the file.");
+        else if(h.step>=lastStep()) tip+=wxString::FromUTF8("\nBeyond the Last Step: masked on the ESX-1, kept in the file.");
+        if(h.row==15) tip+=wxString::FromUTF8("\nAccent: active step = strong hit.");
+        tip+=wxString::FromUTF8("\nShift+drag or Shift+arrows: select a block; Alt+click: set the destination without editing. Cmd/Ctrl+C/X/V: clipboard; Esc: deselect.");
         SetToolTip(tip);
     }
     void onPaint(wxPaintEvent&) {
@@ -274,7 +274,7 @@ private:
         // Page strip.
         dc.SetTextForeground(gray);
         const int box=pageBoxWidth();
-        dc.DrawText("Battuta",FromDIP(2),(stripHeight()-dc.GetCharHeight())/2-FromDIP(1));
+        dc.DrawText("Bar",FromDIP(2),(stripHeight()-dc.GetCharHeight())/2-FromDIP(1));
         for(int p=0;p<8;++p) {
             wxRect r(left+p*box+pad,pad,box-2*pad,stripHeight()-3*pad);
             const bool current=p==page_,beyond=p>=length();
@@ -287,7 +287,7 @@ private:
                 dc.SetPen(wxPen(wxColour(175,133,240),FromDIP(2)));dc.DrawLine(r.x+FromDIP(3),r.GetBottom()-FromDIP(2),r.GetRight()-FromDIP(3),r.GetBottom()-FromDIP(2));
             }
         }
-        if(!valid()) {dc.SetTextForeground(gray);dc.DrawText("Nessun pattern selezionato",left,gridTop()+FromDIP(8));return;}
+        if(!valid()) {dc.SetTextForeground(gray);dc.DrawText("No pattern selected",left,gridTop()+FromDIP(8));return;}
         // Column headers: status flags, then step numbers with beat groups of 4 steps (3 in triplets).
         const int group=triplet()?3:4;const bool soloMode=solo();
         auto small=font;small.SetPointSize(std::max(7,font.GetPointSize()-2));dc.SetFont(small);
@@ -348,7 +348,7 @@ private:
         const auto m=motion();
         if(!m) {
             dc.SetTextForeground(gray);
-            const auto message=valid() && doc_->patternMotions(std::size_t(*pattern_)).empty()?wxString::FromUTF8("Nessuna motion sequence registrata in questo pattern"):wxString::FromUTF8("Scegli una motion sequence");
+            const auto message=valid() && doc_->patternMotions(std::size_t(*pattern_)).empty()?wxString::FromUTF8("No motion sequence recorded in this pattern"):wxString::FromUTF8("Choose a motion sequence");
             dc.DrawText(message,left+FromDIP(10),top+(height-dc.GetCharHeight())/2);return;
         }
         // Centre line for values centred on 64 (pitch, pan, EG int., depth).
@@ -369,7 +369,7 @@ private:
         }
         if(!played) {
             dc.SetTextForeground(gray);
-            dc.DrawText(wxString::FromUTF8("Motion disattivata: la ESX-1 non la riproduce"),left+FromDIP(10),top+FromDIP(3));
+            dc.DrawText(wxString::FromUTF8("Motion off: the ESX-1 does not play it"),left+FromDIP(10),top+FromDIP(3));
         }
     }
     void applyMotion(const std::vector<esx::PatternMotionEdit>& edits,const std::string& message) {
@@ -397,7 +397,7 @@ private:
         motionDragging_=false;if(HasCapture()) ReleaseMouse();
         if(apply) {
             const auto edits=motionDiff(motionDrag_);
-            if(!edits.empty()) applyMotion(edits,motionName(motion()->operation)+": "+std::to_string(edits.size())+(motionClearing_?" valori cancellati.":" valori disegnati."));
+            if(!edits.empty()) applyMotion(edits,motionName(motion()->operation)+": "+std::to_string(edits.size())+(motionClearing_?" values erased.":" values drawn."));
         }
         Refresh();
     }
@@ -411,7 +411,7 @@ private:
     void clearFocusedMotion() {
         const auto m=motion();const int index=page_*esx::patternStepsPerPage+focusStep_;
         if(!m || masked(page_,focusStep_) || m->values[std::size_t(index)]<0) {wxBell();return;}
-        applyMotion({{index,-1}},motionName(m->operation)+": step "+std::to_string(index+1)+" cancellato.");
+        applyMotion({{index,-1}},motionName(m->operation)+": step "+std::to_string(index+1)+" erased.");
     }
     // Gate bars along the bottom of the row: one step wide for gate 1,00, so a
     // bar reaching the next note means legato. Notes from earlier pages that
@@ -594,14 +594,14 @@ private:
         const int base=page_*esx::patternStepsPerPage,bar=page_+1;const bool notes=esx::patternRowHasNotes(row),gates=esx::patternRowHasGates(row);
         wxMenu menu;
         const int copyBlock=wxWindow::NewControlId(),cutBlock=wxWindow::NewControlId(),pasteBlock=wxWindow::NewControlId(),eraseBlock=wxWindow::NewControlId(),selectBar=wxWindow::NewControlId(),selectPattern=wxWindow::NewControlId(),deselect=wxWindow::NewControlId();
-        menu.Append(copyBlock,"Copia blocco di step");menu.Append(cutBlock,"Taglia blocco di step");menu.Append(pasteBlock,"Incolla blocco di step");menu.Append(eraseBlock,"Cancella step selezionati");
+        menu.Append(copyBlock,"Copy step block");menu.Append(cutBlock,"Cut step block");menu.Append(pasteBlock,"Paste step block");menu.Append(eraseBlock,"Clear selected steps");
         menu.Enable(copyBlock,canCopyStepBlock());menu.Enable(cutBlock,canCopyStepBlock());menu.Enable(pasteBlock,canPasteStepBlock());menu.Enable(eraseBlock,canCopyStepBlock());
-        menu.AppendSeparator();menu.Append(selectBar,"Seleziona la battuta (tutte le parti)");menu.Append(selectPattern,"Seleziona tutti gli step");menu.Append(deselect,"Deseleziona");
+        menu.AppendSeparator();menu.Append(selectBar,"Select the bar (all parts)");menu.Append(selectPattern,"Select all steps");menu.Append(deselect,"Deselect");
         menu.Enable(selectBar,page_<length());menu.Enable(deselect,blockSelected_);menu.AppendSeparator();
         const int clearPage=wxWindow::NewControlId(),clearAll=wxWindow::NewControlId(),repeat=wxWindow::NewControlId();
-        menu.Append(clearPage,wxString::Format(wxS("Svuota %s nella battuta %d"),wxString::FromUTF8(name),bar));
-        menu.Append(clearAll,wxString::Format(wxS("Svuota tutti gli step di %s"),wxString::FromUTF8(name)));
-        menu.Append(repeat,wxString::Format(gates?wxS("Ripeti la battuta %d di %s (con note e gate) in tutte le battute"):wxS("Ripeti la battuta %d di %s in tutte le battute"),bar,wxString::FromUTF8(name)));
+        menu.Append(clearPage,wxString::Format(wxS("Clear %s in bar %d"),wxString::FromUTF8(name),bar));
+        menu.Append(clearAll,wxString::Format(wxS("Clear all steps of %s"),wxString::FromUTF8(name)));
+        menu.Append(repeat,wxString::Format(gates?wxS("Repeat bar %d of %s (with notes and gates) in all bars"):wxS("Repeat bar %d of %s in all bars"),bar,wxString::FromUTF8(name)));
         bool pageHasSteps=false;for(int s=0;s<esx::patternStepsPerPage;++s) pageHasSteps|=current[base+s];
         menu.Enable(clearPage,pageHasSteps);menu.Enable(clearAll,current.any());menu.Enable(repeat,length()>1 && page_<length());
         // Transposition: bar or whole part, semitone and octave steps.
@@ -610,12 +610,12 @@ private:
             menu.AppendSeparator();
             for(int scope=0;scope<2;++scope) {
                 auto* sub=new wxMenu;const int from=scope?0:base,to=scope?esx::patternStepCount:base+esx::patternStepsPerPage;
-                const std::string what=scope?"tutta la parte":"battuta "+std::to_string(bar);
-                for(const auto& [delta,label]:std::vector<std::pair<int,const char*>>{{1,"+1 semitono"},{-1,"−1 semitono"},{12,"+1 ottava"},{-12,"−1 ottava"}}) {
+                const std::string what=scope?"whole part":"bar "+std::to_string(bar);
+                for(const auto& [delta,label]:std::vector<std::pair<int,const char*>>{{1,"+1 semitone"},{-1,"−1 semitone"},{12,"+1 octave"},{-12,"−1 octave"}}) {
                     const int id=wxWindow::NewControlId();sub->Append(id,wxString::FromUTF8(label));sub->Enable(id,!transposition(row,from,to,delta).empty());
                     shifts.push_back({id,from,to,delta,what});
                 }
-                menu.AppendSubMenu(sub,scope?wxString::Format(wxS("Trasponi tutta la parte %s"),wxString::FromUTF8(name)):wxString::Format(wxS("Trasponi la battuta %d"),bar));
+                menu.AppendSubMenu(sub,scope?wxString::Format(wxS("Transpose the whole %s part"),wxString::FromUTF8(name)):wxString::Format(wxS("Transpose bar %d"),bar));
             }
         }
         const int chosen=GetPopupMenuSelectionFromUser(menu,pos);
@@ -627,10 +627,10 @@ private:
         if(chosen==selectPattern) {selectAllStepBlocks();return;}
         if(chosen==deselect) {clearBlockSelection();Refresh();focusChanged();return;}
         auto next=current;
-        if(chosen==clearPage) {for(int s=0;s<esx::patternStepsPerPage;++s) next[base+s]=false;apply(row,next,name+": battuta "+std::to_string(bar)+" svuotata.");}
-        else if(chosen==clearAll) apply(row,esx::PatternSteps{},name+": tutti gli step svuotati.");
+        if(chosen==clearPage) {for(int s=0;s<esx::patternStepsPerPage;++s) next[base+s]=false;apply(row,next,name+": bar "+std::to_string(bar)+" cleared.");}
+        else if(chosen==clearAll) apply(row,esx::PatternSteps{},name+": all steps cleared.");
         else if(chosen==repeat) {
-            const auto message=name+": battuta "+std::to_string(bar)+" ripetuta in "+std::to_string(length())+" battute.";
+            const auto message=name+": bar "+std::to_string(bar)+" repeated in "+std::to_string(length())+" bars.";
             if(gates) {
                 std::vector<esx::PatternStepEdit> edits;
                 for(int p=0;p<length();++p) if(p!=page_) for(int s=0;s<esx::patternStepsPerPage;++s) {
@@ -646,25 +646,25 @@ private:
         }
         else for(const auto& shift:shifts) if(chosen==shift.id) {
             const auto edits=transposition(row,shift.from,shift.to,shift.delta);
-            const auto amount=std::abs(shift.delta)==12?(shift.delta>0?"+1 ottava":"−1 ottava"):(shift.delta>0?"+1 semitono":"−1 semitono");
-            if(!edits.empty()) applyNotes(row,edits,name+": "+shift.what+" trasposta di "+amount+".");
+            const auto amount=std::abs(shift.delta)==12?(shift.delta>0?"+1 octave":"−1 octave"):(shift.delta>0?"+1 semitone":"−1 semitone");
+            if(!edits.empty()) applyNotes(row,edits,name+": "+shift.what+" transposed by "+amount+".");
         }
     }
     void motionContext(wxPoint pos) {
         const auto m=motion();if(!m) return;
         const int base=page_*esx::patternStepsPerPage,bar=page_+1;const auto name=motionName(m->operation);
         wxMenu menu;const int clearPage=wxWindow::NewControlId(),clearAll=wxWindow::NewControlId(),repeat=wxWindow::NewControlId();
-        menu.Append(clearPage,wxString::Format(wxS("Cancella i valori della battuta %d"),bar));
-        menu.Append(clearAll,wxString::FromUTF8("Cancella tutti i valori di ")+wxString::FromUTF8(name));
-        menu.Append(repeat,wxString::Format(wxS("Ripeti la battuta %d in tutte le battute"),bar));
+        menu.Append(clearPage,wxString::Format(wxS("Erase the values of bar %d"),bar));
+        menu.Append(clearAll,wxString::FromUTF8("Erase all values of ")+wxString::FromUTF8(name));
+        menu.Append(repeat,wxString::Format(wxS("Repeat bar %d in all bars"),bar));
         bool pageHas=false,any=false;for(int s=0;s<esx::patternStepCount;++s) {const bool has=m->values[std::size_t(s)]>=0;any|=has;if(s>=base && s<base+esx::patternStepsPerPage) pageHas|=has;}
         menu.Enable(clearPage,pageHas);menu.Enable(clearAll,any);menu.Enable(repeat,length()>1 && page_<length());
         const int chosen=GetPopupMenuSelectionFromUser(menu,pos);auto next=m->values;
-        if(chosen==clearPage) {for(int s=0;s<esx::patternStepsPerPage;++s) next[std::size_t(base+s)]=-1;applyMotion(motionDiff(next),name+": battuta "+std::to_string(bar)+" cancellata.");}
-        else if(chosen==clearAll) {next.fill(-1);applyMotion(motionDiff(next),name+": tutti i valori cancellati.");}
+        if(chosen==clearPage) {for(int s=0;s<esx::patternStepsPerPage;++s) next[std::size_t(base+s)]=-1;applyMotion(motionDiff(next),name+": bar "+std::to_string(bar)+" erased.");}
+        else if(chosen==clearAll) {next.fill(-1);applyMotion(motionDiff(next),name+": all values erased.");}
         else if(chosen==repeat) {
             for(int p=0;p<length();++p) for(int s=0;s<esx::patternStepsPerPage;++s) next[std::size_t(p*esx::patternStepsPerPage+s)]=m->values[std::size_t(base+s)];
-            applyMotion(motionDiff(next),name+": battuta "+std::to_string(bar)+" ripetuta in "+std::to_string(length())+" battute.");
+            applyMotion(motionDiff(next),name+": bar "+std::to_string(bar)+" repeated in "+std::to_string(length())+" bars.");
         }
     }
     void updateMinSize() {
@@ -684,7 +684,7 @@ public:
         // The background style must be chosen before the native window exists.
         transparent_=IsTransparentBackgroundSupported();SetBackgroundStyle(transparent_?wxBG_STYLE_TRANSPARENT:wxBG_STYLE_PAINT);
         Create(parent,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxWANTS_CHARS|wxFULL_REPAINT_ON_RESIZE);
-        SetName("Griglia step del pattern");rowHeight_=FromDIP(26);updateMinSize();
+        SetName("Pattern step grid");rowHeight_=FromDIP(26);updateMinSize();
         Bind(wxEVT_PAINT,&StepGrid::onPaint,this);
         Bind(wxEVT_LEFT_DOWN,&StepGrid::onDown,this);
         Bind(wxEVT_LEFT_DCLICK,&StepGrid::onDown,this);
@@ -760,7 +760,7 @@ public:
             auto copy=doc_->copyPatternStepBlock(std::size_t(*pattern_),blockRegion());
             if(cut && (!clearBlock_ || !clearBlock_(blockRegion()))) return false;
             stepClipboard_=std::move(copy);
-            blockActivity(std::string(cut?"Blocco tagliato: ":"Blocco copiato: ")+std::to_string(stepClipboard_->rows.size())+" righe × "+std::to_string(stepClipboard_->width())+" step.");
+            blockActivity(std::string(cut?"Block cut: ":"Block copied: ")+std::to_string(stepClipboard_->rows.size())+" rows × "+std::to_string(stepClipboard_->width())+" steps.");
             Refresh();focusChanged();return true;
         }catch(const std::exception& e) {blockFailure(e.what());return false;}
     }
@@ -777,7 +777,7 @@ public:
         int end=r.firstStep,count=0;
         for(int s=r.firstStep;s<128 && count<stepClipboard_->width();++s) if(activeIndex(s)) {end=s;++count;}
         selectBlock(r.firstRow,r.firstStep,r.firstRow+int(stepClipboard_->rows.size())-1,end);
-        blockActivity("Blocco incollato. Un solo Annulla ripristina gli step precedenti.");return true;
+        blockActivity("Block pasted. A single Undo restores the previous steps.");return true;
     }
     int page() const {return page_;}
     void setPage(int page) {

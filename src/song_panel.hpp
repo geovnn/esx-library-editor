@@ -27,7 +27,7 @@ class SongPanel final : public wxPanel {
     std::function<void(const std::string&)> error_,activity_;
     std::function<bool(const wxString&)> confirm_;
     static wxString text(const std::string& value) {return wxString::From8BitData(value.data(),value.size());}
-    static wxString bpm(double value) {auto s=wxString::Format(wxS("%.1f"),value);s.Replace(".",",");return s;}
+    static wxString bpm(double value) {auto s=wxString::Format(wxS("%.1f"),value);return s;}
     static wxString offsetText(int value) {return value>0?wxString::Format(wxS("+%d"),value):value<0?wxString::FromUTF8("−")+wxString::Format(wxS("%d"),-value):wxString("0");}
     static wxStaticText* label(wxWindow* parent,const wxString& value,bool bold=false,bool muted=false) {
         auto* l=new wxStaticText(parent,wxID_ANY,value);
@@ -52,8 +52,8 @@ class SongPanel final : public wxPanel {
     }
     bool confirm(const wxString& message) {
         if(confirm_) return confirm_(message);
-        wxMessageDialog dialog(this,message,"Elimina posizione",wxYES_NO|wxNO_DEFAULT|wxICON_WARNING);
-        dialog.SetYesNoLabels("Elimina","Annulla");
+        wxMessageDialog dialog(this,message,"Delete position",wxYES_NO|wxNO_DEFAULT|wxICON_WARNING);
+        dialog.SetYesNoLabels("Delete","Cancel");
         return dialog.ShowModal()==wxID_YES;
     }
     // Runs one document edit; refreshes and notifies when something changed.
@@ -62,7 +62,7 @@ class SongPanel final : public wxPanel {
         try {
             if(!edit()) {update();return false;}
             update();if(changed_) changed_();
-            notifyActivity(message+wxString::FromUTF8(" Salva una copia ESX per conservare la modifica."));
+            notifyActivity(message+wxString::FromUTF8(" Save an ESX copy to keep the change."));
             return true;
         } catch(const std::exception& e) {report(e.what());update();return false;}
     }
@@ -108,7 +108,7 @@ class SongPanel final : public wxPanel {
         tempoLock_->SetValue(song.tempoLock);muteHold_->SetValue(song.muteHold);
         std::vector<int> nextValues{0};wxArrayString nextLabels;nextLabels.Add("Off");
         for(int i=1;i<=esx::songCount;++i) {nextValues.push_back(i);nextLabels.Add(songLabel(i-1));}
-        if(song.nextSong>esx::songCount) {nextValues.push_back(song.nextSong);nextLabels.Add(wxString::Format(wxS("Valore esistente (%d)"),song.nextSong));}
+        if(song.nextSong>esx::songCount) {nextValues.push_back(song.nextSong);nextLabels.Add(wxString::Format(wxS("Existing value (%d)"),song.nextSong));}
         bool sameNext=nextValues==nextValues_ && next_->GetCount()==nextLabels.size();
         for(unsigned i=0;sameNext && i<nextLabels.size();++i) sameNext=next_->GetString(i)==nextLabels[i];
         if(!sameNext) {next_->Set(nextLabels);nextValues_=nextValues;}
@@ -125,12 +125,12 @@ class SongPanel final : public wxPanel {
         // A short line; the details are in the tooltip, so the note never needs wrapping.
         wxString note,tip;
         if(song.events>0 && !problem.empty()) {
-            note=wxString::FromUTF8("Eventi non riconosciuti: posizioni bloccate");
-            tip=wxString::FromUTF8(problem+" Pattern e trasposizione restano modificabili; inserire, eliminare o spostare posizioni è disattivato.");
+            note=wxString::FromUTF8("Unrecognized events: positions locked");
+            tip=wxString::FromUTF8(problem+" Pattern and transpose stay editable; inserting, deleting or moving positions is disabled.");
         } else if(song.events>0) {
-            note=wxString::Format(wxString::FromUTF8("%d eventi registrati: seguono le posizioni"),song.events);
-            tip=wxString::FromUTF8("Eventi registrati sulla ESX-1 (mute, parametri, note, tempo). Inserendo, eliminando o spostando una posizione restano sulla loro posizione; eliminando una posizione si eliminano anche i suoi eventi.");
-        } else {note=wxString::FromUTF8("Nessun evento registrato");tip=note+".";}
+            note=wxString::Format(wxString::FromUTF8("%d recorded events: they follow their positions"),song.events);
+            tip=wxString::FromUTF8("Events recorded on the ESX-1 (mutes, parameters, notes, tempo). Inserting, deleting or moving a position keeps them on their position; deleting a position also deletes its events.");
+        } else {note=wxString::FromUTF8("No recorded events");tip=note+".";}
         if(eventNote_->GetLabel()!=note) {eventNote_->SetLabel(note);Layout();}
         eventNote_->SetToolTip(tip);
         updating_=false;
@@ -146,13 +146,13 @@ class SongPanel final : public wxPanel {
         if(updating_ || !doc_ || pattern_->GetSelection()<0 || offset_->GetSelection()<0) return;
         const esx::SongPosition value{pattern_->GetSelection(),offset_->GetSelection()-24};
         apply([&]{return doc_->setSongPosition(std::size_t(selected_),position_,value);},
-              wxString::Format(wxS("Song %s, posizione %d: %s, trasposizione %s."),text(doc_->songs()[std::size_t(selected_)].slot()),position_+1,patternLabel(value.pattern),offsetText(value.noteOffset)));
+              wxString::Format(wxS("Song %s, position %d: %s, transpose %s."),text(doc_->songs()[std::size_t(selected_)].slot()),position_+1,patternLabel(value.pattern),offsetText(value.noteOffset)));
     }
     void changeSwitch(esx::SongParameter parameter,wxCheckBox* box) {
         if(updating_ || !doc_) return;
         const bool on=box->GetValue();
         apply([&]{return doc_->setSongParameter(std::size_t(selected_),parameter,on?1:0);},
-              wxString::Format(wxS("Song %s: %s %s."),text(doc_->songs()[std::size_t(selected_)].slot()),parameter==esx::SongParameter::TempoLock?"Tempo lock":"Mute hold",on?"attivo":"disattivato"));
+              wxString::Format(wxS("Song %s: %s %s."),text(doc_->songs()[std::size_t(selected_)].slot()),parameter==esx::SongParameter::TempoLock?"Tempo Lock":"Mute Hold",on?"on":"off"));
     }
     void changeNext() {
         if(updating_ || !doc_) return;
@@ -161,15 +161,15 @@ class SongPanel final : public wxPanel {
         const int value=nextValues_[std::size_t(item)];
         if(value>esx::songCount) {update();return;} // existing out-of-range value kept
         apply([&]{return doc_->setSongParameter(std::size_t(selected_),esx::SongParameter::NextSong,value);},
-              wxString::Format(wxS("Song %s: song successiva %s."),text(doc_->songs()[std::size_t(selected_)].slot()),value?text(doc_->songs()[std::size_t(value-1)].slot()):wxString("Off")));
+              wxString::Format(wxS("Song %s: next song %s."),text(doc_->songs()[std::size_t(selected_)].slot()),value?text(doc_->songs()[std::size_t(value-1)].slot()):wxString("Off")));
     }
 public:
     explicit SongPanel(wxWindow* parent):wxPanel(parent,wxID_ANY) {
         SetName("Song");
         auto* main=new wxBoxSizer(wxHORIZONTAL);
         auto* browser=new wxPanel(this);auto* left=new wxBoxSizer(wxVERTICAL);
-        list_=new wxDataViewListCtrl(browser,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_SINGLE|wxDV_ROW_LINES|wxBORDER_THEME);list_->SetName("Elenco song");
-        for(const auto& [title,width]:std::vector<std::pair<const char*,int>>{{"Slot",48},{"Nome",100},{"BPM",64},{"Pos.",44},{"Eventi",56}})
+        list_=new wxDataViewListCtrl(browser,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_SINGLE|wxDV_ROW_LINES|wxBORDER_THEME);list_->SetName("Song list");
+        for(const auto& [title,width]:std::vector<std::pair<const char*,int>>{{"Slot",48},{"Name",100},{"BPM",64},{"Pos.",44},{"Events",56}})
             list_->AppendTextColumn(wxString::FromUTF8(title),wxDATAVIEW_CELL_INERT,FromDIP(width));
         list_->SetMinSize(wxSize(FromDIP(200),FromDIP(120)));
         left->Add(list_,1,wxEXPAND);browser->SetSizer(left);main->Add(browser,1,wxEXPAND|wxRIGHT,14);
@@ -177,48 +177,48 @@ public:
         auto* right=new wxBoxSizer(wxVERTICAL);
         auto* title=new wxBoxSizer(wxHORIZONTAL);
         slot_=label(inspector,"",true);title->Add(slot_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,8);
-        name_=new wxTextCtrl(inspector,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,wxTE_PROCESS_ENTER|wxBORDER_NONE);name_->SetMaxLength(8);name_->SetName("Nome song");
+        name_=new wxTextCtrl(inspector,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,wxTE_PROCESS_ENTER|wxBORDER_NONE);name_->SetMaxLength(8);name_->SetName("Song name");
         name_->SetFont(name_->GetFont().Bold().MakeLarger());name_->SetMinSize(wxSize(0,-1));
-        name_->SetToolTip(wxString::FromUTF8("Nome della song: fino a 8 caratteri stampabili senza accenti; vuoto per una song senza nome. Invio o cambio focus confermano; Esc annulla."));
+        name_->SetToolTip(wxString::FromUTF8("Song name: up to 8 printable characters without accents; empty for an unnamed song. Return or leaving the field confirms; Esc cancels."));
         title->Add(name_,1,wxALIGN_CENTER_VERTICAL);right->Add(title,0,wxEXPAND|wxBOTTOM,10);
         auto* grid=new wxFlexGridSizer(2,6,10);grid->AddGrowableCol(1);
         auto add=[&](const char* caption,wxWindow* control,const char* tip,int flags=wxEXPAND) {
             auto* l=label(inspector,wxString::FromUTF8(caption));l->SetToolTip(wxString::FromUTF8(tip));control->SetToolTip(wxString::FromUTF8(tip));
             grid->Add(l,0,wxALIGN_CENTER_VERTICAL);grid->Add(control,1,flags|wxALIGN_CENTER_VERTICAL);
         };
-        tempo_=new wxTextCtrl(inspector,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(80,-1)),wxTE_PROCESS_ENTER);tempo_->SetName("Tempo song");
-        add("BPM",tempo_,"Tempo della song, 20,0–300,0 BPM con un decimale. Invio o cambio focus confermano; Esc annulla.",0);
-        tempoLock_=new wxCheckBox(inspector,wxID_ANY,"");tempoLock_->SetName("Tempo lock");
-        add("Tempo lock",tempoLock_,"Attivo: la song suona sempre al suo tempo. Disattivo: ogni pattern usa il proprio tempo.",0);
-        muteHold_=new wxCheckBox(inspector,wxID_ANY,"");muteHold_->SetName("Mute hold");
-        add("Mute hold",muteHold_,"Attivo: lo stato di mute resta da un pattern al successivo invece di tornare a quello salvato nel pattern.",0);
-        next_=new wxChoice(inspector,wxID_ANY);next_->SetName("Song successiva");next_->SetMinSize(wxSize(0,-1));
-        add("Song successiva",next_,"Song che parte al termine di questa, oppure Off.");
+        tempo_=new wxTextCtrl(inspector,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(80,-1)),wxTE_PROCESS_ENTER);tempo_->SetName("Song tempo");
+        add("BPM",tempo_,"Song tempo, 20.0–300.0 BPM with one decimal place. Return or leaving the field confirms; Esc cancels.",0);
+        tempoLock_=new wxCheckBox(inspector,wxID_ANY,"");tempoLock_->SetName("Tempo Lock");
+        add("Tempo Lock",tempoLock_,"On: the song always plays at its own tempo. Off: each pattern uses its own tempo.",0);
+        muteHold_=new wxCheckBox(inspector,wxID_ANY,"");muteHold_->SetName("Mute Hold");
+        add("Mute Hold",muteHold_,"On: the mute state carries over from one pattern to the next instead of returning to the one saved in the pattern.",0);
+        next_=new wxChoice(inspector,wxID_ANY);next_->SetName("Next song");next_->SetMinSize(wxSize(0,-1));
+        add("Next song",next_,"Song that starts when this one ends, or Off.");
         right->Add(grid,0,wxEXPAND|wxBOTTOM,10);
-        right->Add(label(inspector,"Posizioni",true),0,wxBOTTOM,3);
-        eventNote_=label(inspector,"",false,true);eventNote_->SetName("Eventi della song");eventNote_->SetWindowVariant(wxWINDOW_VARIANT_SMALL);right->Add(eventNote_,0,wxEXPAND|wxBOTTOM,6);
-        positions_=new wxDataViewListCtrl(inspector,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_SINGLE|wxDV_ROW_LINES|wxBORDER_THEME);positions_->SetName("Posizioni della song");
-        for(const auto& [caption,width]:std::vector<std::pair<const char*,int>>{{"Pos.",44},{"Pattern",160},{"Trasp.",56},{"Eventi",56}})
+        right->Add(label(inspector,"Positions",true),0,wxBOTTOM,3);
+        eventNote_=label(inspector,"",false,true);eventNote_->SetName("Song events");eventNote_->SetWindowVariant(wxWINDOW_VARIANT_SMALL);right->Add(eventNote_,0,wxEXPAND|wxBOTTOM,6);
+        positions_=new wxDataViewListCtrl(inspector,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxDV_SINGLE|wxDV_ROW_LINES|wxBORDER_THEME);positions_->SetName("Song positions");
+        for(const auto& [caption,width]:std::vector<std::pair<const char*,int>>{{"Pos.",44},{"Pattern",160},{"Transp.",56},{"Events",56}})
             positions_->AppendTextColumn(wxString::FromUTF8(caption),wxDATAVIEW_CELL_INERT,FromDIP(width));
         positions_->SetMinSize(wxSize(-1,FromDIP(90)));right->Add(positions_,1,wxEXPAND|wxBOTTOM,8);
         auto* edit=new wxFlexGridSizer(2,6,10);edit->AddGrowableCol(1);
-        pattern_=new wxChoice(inspector,wxID_ANY);pattern_->SetName("Pattern della posizione");pattern_->SetMinSize(wxSize(0,-1));
-        pattern_->SetToolTip(wxString::FromUTF8("Pattern suonato nella posizione selezionata."));
-        offset_=new wxChoice(inspector,wxID_ANY);offset_->SetName("Trasposizione della posizione");
-        offset_->SetToolTip(wxString::FromUTF8("Trasposizione delle parti Keyboard nella posizione selezionata, da −24 a +24 semitoni."));
+        pattern_=new wxChoice(inspector,wxID_ANY);pattern_->SetName("Position pattern");pattern_->SetMinSize(wxSize(0,-1));
+        pattern_->SetToolTip(wxString::FromUTF8("Pattern played at the selected position."));
+        offset_=new wxChoice(inspector,wxID_ANY);offset_->SetName("Position transpose");
+        offset_->SetToolTip(wxString::FromUTF8("Transpose of the Keyboard parts at the selected position, from −24 to +24 semitones."));
         for(int v=-24;v<=24;++v) offset_->Append(offsetText(v));
         edit->Add(label(inspector,"Pattern"),0,wxALIGN_CENTER_VERTICAL);edit->Add(pattern_,1,wxEXPAND);
-        edit->Add(label(inspector,"Trasposizione"),0,wxALIGN_CENTER_VERTICAL);edit->Add(offset_,0);
+        edit->Add(label(inspector,"Transpose"),0,wxALIGN_CENTER_VERTICAL);edit->Add(offset_,0);
         right->Add(edit,0,wxEXPAND|wxBOTTOM,8);
         auto* buttons=new wxBoxSizer(wxHORIZONTAL);
-        insert_=new wxButton(inspector,wxID_ANY,"Inserisci");insert_->SetName("Inserisci posizione");
-        insert_->SetToolTip(wxString::FromUTF8("Inserisce dopo la posizione selezionata una copia del suo pattern e della trasposizione, senza eventi."));
-        remove_=new wxButton(inspector,wxID_ANY,"Elimina");remove_->SetName("Elimina posizione");
-        remove_->SetToolTip(wxString::FromUTF8("Elimina la posizione selezionata con i suoi eventi registrati (Canc)."));
-        up_=new wxButton(inspector,wxID_ANY,wxString::FromUTF8("↑"),wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);up_->SetName("Sposta posizione su");
-        up_->SetToolTip(wxString::FromUTF8("Sposta la posizione selezionata, con i suoi eventi, prima della precedente."));
-        down_=new wxButton(inspector,wxID_ANY,wxString::FromUTF8("↓"),wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);down_->SetName("Sposta posizione giù");
-        down_->SetToolTip(wxString::FromUTF8("Sposta la posizione selezionata, con i suoi eventi, dopo la successiva."));
+        insert_=new wxButton(inspector,wxID_ANY,"Insert");insert_->SetName("Insert position");
+        insert_->SetToolTip(wxString::FromUTF8("Inserts after the selected position a copy of its pattern and transpose, without events."));
+        remove_=new wxButton(inspector,wxID_ANY,"Delete");remove_->SetName("Delete position");
+        remove_->SetToolTip(wxString::FromUTF8("Deletes the selected position with its recorded events (Delete)."));
+        up_=new wxButton(inspector,wxID_ANY,wxString::FromUTF8("↑"),wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);up_->SetName("Move position up");
+        up_->SetToolTip(wxString::FromUTF8("Moves the selected position, with its events, before the previous one."));
+        down_=new wxButton(inspector,wxID_ANY,wxString::FromUTF8("↓"),wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);down_->SetName("Move position down");
+        down_->SetToolTip(wxString::FromUTF8("Moves the selected position, with its events, after the next one."));
         buttons->Add(insert_,0,wxRIGHT,6);buttons->Add(remove_,0,wxRIGHT,12);buttons->Add(up_,0,wxRIGHT,6);buttons->Add(down_,0);
         right->Add(buttons,0);
         inspector->SetSizer(right);main->Add(inspector,0,wxEXPAND);
@@ -283,14 +283,14 @@ public:
             if(tempoDirty_) {
                 auto input=tempo_->GetValue();input.Trim(true).Trim(false);input.Replace(",",".");double value=0;
                 if(!input.ToCDouble(&value) || !std::isfinite(value) || value<20 || value>300 || std::abs(value*10-std::round(value*10))>.00001)
-                    throw std::runtime_error("Tempo della song: da 20,0 a 300,0 BPM, con un solo decimale.");
+                    throw std::runtime_error("Song tempo: 20.0 to 300.0 BPM, with one decimal place.");
                 tenths=static_cast<int>(std::lround(value*10));
             }
             bool changed=false;
             if(nameDirty_) {auto value=name_->GetValue().utf8_string();while(!value.empty() && value.back()==' ') value.pop_back();changed=doc_->renameSong(std::size_t(selected_),value);}
             if(tempoDirty_) changed=doc_->setSongTempo(std::size_t(selected_),tenths)||changed;
             nameDirty_=tempoDirty_=false;committing_=false;update();
-            if(changed) {if(changed_) changed_();notifyActivity(wxString::Format(wxS("Song %s aggiornata. Salva una copia ESX per conservare la modifica."),text(previous.slot())));}
+            if(changed) {if(changed_) changed_();notifyActivity(wxString::Format(wxS("Song %s updated. Save an ESX copy to keep the change."),text(previous.slot())));}
             return true;
         } catch(const std::exception& e) {
             nameDirty_=tempoDirty_=false;name_->ChangeValue(text(previous.name));tempo_->ChangeValue(bpm(previous.tempo));committing_=false;report(e.what());return false;
@@ -301,7 +301,7 @@ public:
         if(!doc_) return false;
         const auto song=doc_->songs()[std::size_t(selected_)];const auto value=song.positions[std::size_t(position_)];const int at=position_+1;
         const bool done=apply([&]{return doc_->insertSongPosition(std::size_t(selected_),at,value);},
-                              wxString::Format(wxS("Song %s: posizione %d inserita con %s."),text(song.slot()),at+1,patternLabel(value.pattern)));
+                              wxString::Format(wxS("Song %s: position %d inserted with %s."),text(song.slot()),at+1,patternLabel(value.pattern)));
         if(done) {position_=at;update();}
         return done;
     }
@@ -309,16 +309,16 @@ public:
         if(!doc_) return false;
         const auto song=doc_->songs()[std::size_t(selected_)];const int at=position_;
         const int events=doc_->songPositionEvents(std::size_t(selected_))[std::size_t(at)];
-        if(events>0 && !confirm(wxString::Format(wxString::FromUTF8("La posizione %d ha %d eventi registrati, che verranno eliminati con la posizione. Continuare?"),at+1,events))) return false;
+        if(events>0 && !confirm(wxString::Format(wxString::FromUTF8("Position %d has %d recorded events, which will be deleted with the position. Continue?"),at+1,events))) return false;
         return apply([&]{return doc_->removeSongPosition(std::size_t(selected_),at);},
-                     events?wxString::Format(wxS("Song %s: posizione %d eliminata con %d eventi."),text(song.slot()),at+1,events):wxString::Format(wxS("Song %s: posizione %d eliminata."),text(song.slot()),at+1));
+                     events?wxString::Format(wxS("Song %s: position %d deleted with %d events."),text(song.slot()),at+1,events):wxString::Format(wxS("Song %s: position %d deleted."),text(song.slot()),at+1));
     }
     bool movePosition(int delta) {
         if(!doc_) return false;
         const auto song=doc_->songs()[std::size_t(selected_)];const int from=position_,to=position_+delta;
         if(to<0 || to>=song.length) return false;
         const bool done=apply([&]{return doc_->moveSongPosition(std::size_t(selected_),from,to);},
-                              wxString::Format(wxS("Song %s: posizione %d spostata in %d."),text(song.slot()),from+1,to+1));
+                              wxString::Format(wxS("Song %s: position %d moved to %d."),text(song.slot()),from+1,to+1));
         if(done) {position_=to;update();}
         return done;
     }

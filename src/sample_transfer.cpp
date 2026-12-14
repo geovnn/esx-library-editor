@@ -23,18 +23,18 @@ std::string slotText(int number) {
 }
 TransferPreview Document::previewTransfer(int source,int destination,bool move) const {
     auto found=std::find_if(samples_.begin(),samples_.end(),[source](const auto& s){return s.number==source;});
-    if(found==samples_.end()) throw std::runtime_error("Lo slot di origine non contiene un campione.");
+    if(found==samples_.end()) throw std::runtime_error("The source slot does not contain a sample.");
     if(destination<0 || destination>=384 || (destination<256?1:2)!=found->channels)
-        throw std::runtime_error("Scegli uno slot dello stesso banco mono o stereo.");
+        throw std::runtime_error("Choose a slot in the same mono or stereo bank.");
     if(std::any_of(samples_.begin(),samples_.end(),[destination](const auto& s){return s.number==destination;}))
-        throw std::runtime_error("La destinazione deve essere uno slot libero diverso dall'origine.");
+        throw std::runtime_error("The destination must be a free slot other than the source.");
     TransferPreview p; p.source=source; p.destination=destination; p.move=move;
     p.audioBytesBefore=audioBytes(); p.audioBytesAfter=p.audioBytesBefore+(move?0:std::size_t(found->frames)*found->channels*2);
     p.sourcePatterns=found->patterns;
     for(const auto& sample:samples_) p.storageBytesAfter+=storage(sample);
     if(!move) p.storageBytesAfter+=storage(*found);
     if(p.audioBytesAfter>maxAudioBytes || p.storageBytesAfter>maxAudioBytes)
-        throw std::runtime_error("Memoria ESX insufficiente per duplicare il campione, incluse intestazioni e padding.");
+        throw std::runtime_error("Not enough ESX memory to duplicate the sample, including headers and padding.");
     for(const auto& pattern:patterns_) {
         if(std::find(pattern.samples.begin(),pattern.samples.end(),destination)!=pattern.samples.end()) p.destinationPatterns.push_back(pattern.number);
         if(move) p.assignmentsToUpdate+=std::count(pattern.assignments.begin(),pattern.assignments.end(),source);
@@ -44,7 +44,7 @@ TransferPreview Document::previewTransfer(int source,int destination,bool move) 
 bool Document::transferSample(int source,int destination,bool move,bool allowAssignedDestination) {
     auto preview=previewTransfer(source,destination,move);
     if(!allowAssignedDestination && !preview.destinationPatterns.empty())
-        throw std::runtime_error("Conferma la destinazione: alcuni pattern sono già assegnati a questo slot vuoto e useranno il nuovo suono.");
+        throw std::runtime_error("Confirm the destination: some patterns are already assigned to this empty slot and will use the new sound.");
     const auto& sample=*std::find_if(samples_.begin(),samples_.end(),[source](const auto& s){return s.number==source;});
     // Snapshot the effective on-disk representation, including prior edits.
     // This preserves raw names, tuning, loop/stretch/slice, reserved fields,
@@ -56,7 +56,7 @@ bool Document::transferSample(int source,int destination,bool move,bool allowAss
     for(int ch=0;ch<sample.channels;++ch) {
         auto start=audioBase+read32(bytes,h+8+ch*8);
         auto length=16+std::size_t(sample.frames)*2+(sample.frames%2?2:4);
-        if(start>bytes.size() || length>bytes.size()-start) throw std::runtime_error("Blocco audio di origine fuori dal file.");
+        if(start>bytes.size() || length>bytes.size()-start) throw std::runtime_error("Source audio block lies outside the file.");
         copy->blocks[ch].assign(bytes.begin()+start,bytes.begin()+start+length);
     }
     HistoryEntry change;
@@ -90,7 +90,7 @@ bool Document::transferSample(int source,int destination,bool move,bool allowAss
 }
 std::shared_ptr<const Document::StoredSample> Document::snapshotSample(int number,const std::vector<std::uint8_t>& bytes) const {
     auto found=std::find_if(samples_.begin(),samples_.end(),[number](const auto& s){return s.number==number;});
-    if(found==samples_.end()) throw std::runtime_error("Lo slot "+slotText(number)+" non contiene un campione.");
+    if(found==samples_.end()) throw std::runtime_error("Slot "+slotText(number)+" does not contain a sample.");
     const auto& sample=*found; auto h=headerOffset(number);
     // Snapshot the effective on-disk representation, including prior edits.
     auto copy=std::make_shared<StoredSample>(); copy->metadata=sample;
@@ -99,7 +99,7 @@ std::shared_ptr<const Document::StoredSample> Document::snapshotSample(int numbe
     for(int ch=0;ch<sample.channels;++ch) {
         auto start=audioBase+read32(bytes,h+8+ch*8);
         auto length=16+std::size_t(sample.frames)*2+(sample.frames%2?2:4);
-        if(start>bytes.size() || length>bytes.size()-start) throw std::runtime_error("Blocco audio di origine fuori dal file.");
+        if(start>bytes.size() || length>bytes.size()-start) throw std::runtime_error("Source audio block lies outside the file.");
         copy->blocks[ch].assign(bytes.begin()+start,bytes.begin()+start+length);
     }
     return copy;
@@ -115,7 +115,7 @@ SampleBatchPreview Document::previewLayout(const std::map<int,std::shared_ptr<co
         p.storageBytesAfter+=storage(*entry.second);
     }
     if(p.audioBytesAfter>maxAudioBytes || p.storageBytesAfter>maxAudioBytes)
-        throw std::runtime_error("Memoria ESX insufficiente per questa operazione, incluse intestazioni e padding.");
+        throw std::runtime_error("Not enough ESX memory for this operation, including headers and padding.");
     std::set<int> destinations;
     for(const auto& pattern:patterns_) for(auto value:pattern.assignments) {
         if(remap.count(value)) ++p.assignmentsToUpdate;
@@ -166,10 +166,10 @@ bool Document::commitLayout(const std::map<int,std::shared_ptr<const StoredSampl
 }
 std::vector<std::pair<int,int>> Document::planSampleTransfer(const std::vector<int>& input,int first) const {
     std::set<int> sources(input.begin(),input.end());
-    if(sources.empty()) throw std::runtime_error("Seleziona almeno un campione.");
+    if(sources.empty()) throw std::runtime_error("Select at least one sample.");
     const int channels=bankChannels(*sources.begin());
-    if(bankChannels(*sources.rbegin())!=channels) throw std::runtime_error("Seleziona campioni dello stesso tipo: soltanto mono oppure soltanto stereo.");
-    if(bankChannels(first)!=channels || first<0 || first>=384) throw std::runtime_error("Il primo slot di destinazione deve essere nello stesso banco dei campioni.");
+    if(bankChannels(*sources.rbegin())!=channels) throw std::runtime_error("Select samples of the same type: mono only or stereo only.");
+    if(bankChannels(first)!=channels || first<0 || first>=384) throw std::runtime_error("The first destination slot must be in the same bank as the samples.");
     std::vector<std::pair<int,int>> plan; auto slots=freeSlots(channels); auto source=sources.begin();
     for(int slot:slots) {
         if(slot<first) continue;
@@ -177,32 +177,32 @@ std::vector<std::pair<int,int>> Document::planSampleTransfer(const std::vector<i
         plan.emplace_back(*source++,slot);
     }
     if(source!=sources.end())
-        throw std::runtime_error("Dopo lo slot "+slotText(first)+" ci sono soltanto "+std::to_string(plan.size())+" slot liberi per "+std::to_string(sources.size())+" campioni.");
+        throw std::runtime_error("After slot "+slotText(first)+" there are only "+std::to_string(plan.size())+" free slots for "+std::to_string(sources.size())+" samples.");
     return plan;
 }
 SampleBatchPreview Document::previewSampleBatch(const std::vector<std::pair<int,int>>& plan,SampleTransferMode mode) const {
-    if(plan.empty()) throw std::runtime_error("Nessun campione da trasferire.");
+    if(plan.empty()) throw std::runtime_error("No samples to transfer.");
     auto occupied=[this](int n){return std::any_of(samples_.begin(),samples_.end(),[n](const auto& s){return s.number==n;});};
     std::set<int> sources,destinations;
     for(const auto& item:plan) {
-        if(!occupied(item.first)) throw std::runtime_error("Lo slot di origine "+slotText(item.first)+" non contiene un campione.");
+        if(!occupied(item.first)) throw std::runtime_error("Source slot "+slotText(item.first)+" does not contain a sample.");
         if(item.second<0 || item.second>=384 || bankChannels(item.second)!=bankChannels(item.first))
-            throw std::runtime_error("Scegli destinazioni nello stesso banco mono o stereo dell'origine.");
-        if(item.first==item.second) throw std::runtime_error("Origine e destinazione devono essere diverse.");
+            throw std::runtime_error("Choose destinations in the same mono or stereo bank as the source.");
+        if(item.first==item.second) throw std::runtime_error("Source and destination must differ.");
         if(!sources.insert(item.first).second || !destinations.insert(item.second).second)
-            throw std::runtime_error("Ogni slot può comparire una sola volta come origine e come destinazione.");
+            throw std::runtime_error("Each slot may appear only once as a source and once as a destination.");
     }
     std::map<int,std::shared_ptr<const StoredSample>> placed; std::set<int> vacated; std::map<int,int> remap;
     auto metadata=[this](int n){auto c=std::make_shared<StoredSample>(); c->metadata=*std::find_if(samples_.begin(),samples_.end(),[n](const auto& s){return s.number==n;}); return c;};
     if(mode==SampleTransferMode::Swap) {
-        if(plan.size()!=1) throw std::runtime_error("Lo scambio riguarda esattamente due campioni.");
+        if(plan.size()!=1) throw std::runtime_error("A swap involves exactly two samples.");
         const auto [a,b]=plan.front();
-        if(!occupied(b)) throw std::runtime_error("Lo scambio richiede due slot occupati; per uno slot libero usa Sposta.");
+        if(!occupied(b)) throw std::runtime_error("A swap needs two occupied slots; for a free slot use Move.");
         placed[b]=metadata(a); placed[a]=metadata(b); remap={{a,b},{b,a}};
     } else {
         for(const auto& item:plan) {
             if(occupied(item.second) && !(mode==SampleTransferMode::Move && sources.count(item.second)))
-                throw std::runtime_error("La destinazione "+slotText(item.second)+" è occupata. Usa uno slot libero oppure Scambia.");
+                throw std::runtime_error("Destination "+slotText(item.second)+" is occupied. Use a free slot or Swap.");
             placed[item.second]=metadata(item.first);
             if(mode==SampleTransferMode::Move) {vacated.insert(item.first); remap[item.first]=item.second;}
         }
@@ -216,7 +216,7 @@ SampleBatchPreview Document::previewSampleBatch(const std::vector<std::pair<int,
 bool Document::transferSamples(const std::vector<std::pair<int,int>>& plan,SampleTransferMode mode,bool allowAssigned) {
     auto preview=previewSampleBatch(plan,mode);
     if(!allowAssigned && !preview.destinationPatterns.empty())
-        throw std::runtime_error("Conferma le destinazioni: alcuni pattern sono già assegnati a slot vuoti di destinazione e useranno i nuovi suoni.");
+        throw std::runtime_error("Confirm the destinations: some patterns are already assigned to empty destination slots and will use the new sounds.");
     auto bytes=serialize();
     std::map<int,std::shared_ptr<const StoredSample>> placed; std::set<int> vacated; std::map<int,int> remap;
     if(mode==SampleTransferMode::Swap) {
@@ -235,7 +235,7 @@ std::vector<int> Document::planPaste(const std::vector<SampleClip>& clips,int st
     std::vector<int> result; std::set<int> taken;
     for(const auto& clip:clips) {
         const int channels=clip.metadata.channels;
-        if(channels!=1 && channels!=2) throw std::runtime_error("Campione negli appunti non valido.");
+        if(channels!=1 && channels!=2) throw std::runtime_error("Invalid sample on the clipboard.");
         const int low=channels==1?0:256,high=channels==1?256:384;
         const int begin=start>=low && start<high?start:low;
         auto slots=freeSlots(channels); int chosen=-1;
@@ -243,7 +243,7 @@ std::vector<int> Document::planPaste(const std::vector<SampleClip>& clips,int st
             int n=low+(begin-low+i)%(high-low);
             if(!taken.count(n) && std::binary_search(slots.begin(),slots.end(),n) && assignmentCount(n)==0) chosen=n;
         }
-        if(chosen<0) throw std::runtime_error(std::string("Nessuno slot ")+(channels==1?"mono":"stereo")+" libero e senza assegnazioni per incollare tutti i campioni.");
+        if(chosen<0) throw std::runtime_error(std::string("No free, unassigned ")+(channels==1?"mono":"stereo")+" slot to paste all the samples.");
         taken.insert(chosen); result.push_back(chosen);
     }
     return result;
@@ -252,22 +252,22 @@ namespace {
 void validateClip(const SampleClip& clip,int destination) {
     const auto& m=clip.metadata; auto length=16+std::size_t(m.frames)*2+(m.frames%2?2:4);
     if(m.channels!=bankChannels(destination) || destination<0 || destination>=384)
-        throw std::runtime_error("Incolla i campioni mono negli slot mono e quelli stereo negli slot stereo.");
+        throw std::runtime_error("Paste mono samples into mono slots and stereo samples into stereo slots.");
     if(clip.header.size()!=(m.channels==1?40u:44u) || clip.slice.size()!=(m.channels==1?2048u:0u))
-        throw std::runtime_error("Campione negli appunti non valido.");
+        throw std::runtime_error("Invalid sample on the clipboard.");
     for(int ch=0;ch<2;++ch)
-        if(clip.blocks[ch].size()!=(ch<m.channels?length:0)) throw std::runtime_error("Audio del campione negli appunti non valido.");
+        if(clip.blocks[ch].size()!=(ch<m.channels?length:0)) throw std::runtime_error("Invalid sample audio on the clipboard.");
 }
 }
 SampleBatchPreview Document::previewPaste(const std::vector<SampleClip>& clips,const std::vector<int>& destinations) const {
-    if(clips.empty()) throw std::runtime_error("Gli appunti non contengono campioni.");
-    if(clips.size()!=destinations.size()) throw std::runtime_error("Indica una destinazione per ogni campione da incollare.");
+    if(clips.empty()) throw std::runtime_error("The clipboard contains no samples.");
+    if(clips.size()!=destinations.size()) throw std::runtime_error("Give a destination for every sample to paste.");
     std::map<int,std::shared_ptr<const StoredSample>> placed;
     for(std::size_t i=0;i<clips.size();++i) {
         int d=destinations[i]; validateClip(clips[i],d);
         if(std::any_of(samples_.begin(),samples_.end(),[d](const auto& s){return s.number==d;}))
-            throw std::runtime_error("La destinazione "+slotText(d)+" è occupata.");
-        if(!placed.emplace(d,std::make_shared<StoredSample>(clips[i])).second) throw std::runtime_error("Destinazioni ripetute.");
+            throw std::runtime_error("Destination "+slotText(d)+" is occupied.");
+        if(!placed.emplace(d,std::make_shared<StoredSample>(clips[i])).second) throw std::runtime_error("Repeated destinations.");
     }
     auto p=previewLayout(placed,{},{});
     for(std::size_t i=0;i<clips.size();++i) p.plan.emplace_back(static_cast<int>(i),destinations[i]);
@@ -276,7 +276,7 @@ SampleBatchPreview Document::previewPaste(const std::vector<SampleClip>& clips,c
 bool Document::pasteSamples(const std::vector<SampleClip>& clips,const std::vector<int>& destinations,bool allowAssigned) {
     auto preview=previewPaste(clips,destinations);
     if(!allowAssigned && !preview.destinationPatterns.empty())
-        throw std::runtime_error("Conferma le destinazioni: alcuni pattern sono già assegnati a slot vuoti di destinazione e useranno i nuovi suoni.");
+        throw std::runtime_error("Confirm the destinations: some patterns are already assigned to empty destination slots and will use the new sounds.");
     std::map<int,std::shared_ptr<const StoredSample>> placed;
     for(std::size_t i=0;i<clips.size();++i) placed[destinations[i]]=std::make_shared<StoredSample>(clips[i]);
     return commitLayout(placed,{},{});

@@ -60,7 +60,7 @@ NSError* documentError(NSString* message) {
 - (BOOL)writeToURL:(NSURL*)url ofType:(NSString*)type forSaveOperation:(NSSaveOperationType)operation
     originalContentsURL:(NSURL*)original error:(NSError**)error {
     if(operation!=NSAutosaveInPlaceOperation) {
-        if(error) *error=documentError(@"Per conservare le modifiche usa File → Salva copia ESX…");
+        if(error) *error=documentError(@"To keep your changes, use File → Save ESX Copy…");
         return NO;
     }
     // Let AppKit apply the native popover's pending tags/metadata to its
@@ -77,7 +77,7 @@ NSError* documentError(NSString* message) {
         return;
     }
     if(!url.isFileURL || ![url.pathExtension.lowercaseString isEqualToString:@"esx"]) {
-        if(completion) completion(documentError(@"Il nome della libreria deve mantenere l’estensione .esx."));
+        if(completion) completion(documentError(@"The library name must keep the .esx extension."));
         return;
     }
     NSURL* source=self.fileURL;

@@ -30,11 +30,11 @@ class TestApp final : public wxApp {
         const auto snapshot=doc_->serialize(),pcm=doc_->wav(doc_->samples()[0]),preview=doc_->previewWav(doc_->samples()[0]);
         const auto loop=doc_->samples()[0].previewLoopStart();
         check(!scrollbar_->IsEnabled() && plus_->IsEnabled() && !minus_->IsEnabled() && !fit_->IsEnabled(),"Whole-sample controls must have correct enabled states");
-        check(selection_->GetLabel().Contains("8064 frame"),"Selection readout must count inclusive endpoints");
+        check(selection_->GetLabel().Contains("8064 frames"),"Selection readout must count inclusive endpoints");
         wxMouseEvent wheel(wxEVT_MOUSEWHEEL);wheel.SetPosition(wxPoint(160,130));wheel.m_wheelRotation=120;wheel.m_wheelDelta=120;wheel.SetControlDown(true);
         wave_->GetEventHandler()->ProcessEvent(wheel);
         check(scrollbar_->IsEnabled() && scrollbar_->GetThumbPosition()>0 && scrollbar_->GetThumbSize()<scrollbar_->GetRange(),"Pointer zoom event must expose a movable viewport");
-        check(zoom_->GetLabel().Contains("1,4x") && minus_->IsEnabled() && fit_->IsEnabled(),"Zoom readout and controls must reflect wheel zoom");
+        check(zoom_->GetLabel().Contains("1.4x") && minus_->IsEnabled() && fit_->IsEnabled(),"Zoom readout and controls must reflect wheel zoom");
         button(plus_);const auto zoom=zoom_->GetLabel();const auto beforePan=scrollbar_->GetThumbPosition();
         mouse(wxEVT_LEFT_DOWN,160,130);mouse(wxEVT_MOTION,100,130);mouse(wxEVT_LEFT_UP,100,130);
         check(scrollbar_->GetThumbPosition()>beforePan && plays_==0,"Dragging audio must pan right without toggling playback");
@@ -68,7 +68,7 @@ class TestApp final : public wxApp {
         key(WXK_DOWN);key(WXK_RIGHT);check(doc_->samples()[0].loop==513,"Down must select Loop and right must nudge Loop");
         check(doc_->undo(),"Keyboard marker edit must be undoable");refresh();check(doc_->samples()[0].loop==512 && zoom_->GetLabel()==zoom,"Undo refresh must restore Loop without resetting zoom");
         check(doc_->redo(),"Keyboard marker edit must be redoable");refresh();check(doc_->samples()[0].loop==513 && zoom_->GetLabel()==zoom,"Redo refresh must restore Loop without resetting zoom");
-        button(fit_);check(!scrollbar_->IsEnabled() && zoom_->GetLabel()=="1,0x","Tutto must restore the whole sample");
+        button(fit_);check(!scrollbar_->IsEnabled() && zoom_->GetLabel()=="1.0x","All must restore the whole sample");
         button(plus_);key(WXK_HOME);check(!scrollbar_->IsEnabled(),"Home must restore the whole sample");
         button(plus_);key('0');check(!scrollbar_->IsEnabled(),"Zero must restore the whole sample");
         button(plus_);scroll(wxEVT_SCROLL_BOTTOM);const auto thumb=scrollbar_->GetThumbPosition();key(WXK_PAGEUP);
@@ -105,8 +105,8 @@ public:
             box->Add(wave_,0,wxEXPAND);box->Add(wave_->navigation(frame_),0,wxEXPAND);frame_->SetSizer(box);
             for(auto* child:frame_->GetChildren()) {
                 if(auto* s=dynamic_cast<wxScrollBar*>(child)) scrollbar_=s;
-                if(auto* b=dynamic_cast<wxButton*>(child)) {if(b->GetLabel()=="+") plus_=b;else if(b->GetLabel()=="Tutto") fit_=b;else minus_=b;}
-                if(auto* s=dynamic_cast<wxStaticText*>(child)) {if(s->GetName()=="Ingrandimento della forma d'onda") zoom_=s;else selection_=s;}
+                if(auto* b=dynamic_cast<wxButton*>(child)) {if(b->GetLabel()=="+") plus_=b;else if(b->GetLabel()=="All") fit_=b;else minus_=b;}
+                if(auto* s=dynamic_cast<wxStaticText*>(child)) {if(s->GetName()=="Waveform zoom") zoom_=s;else selection_=s;}
             }
             refresh();frame_->Show();
             CallAfter([this]{try {run();}catch(const std::exception& e){std::cerr<<e.what()<<'\n';result_=1;}frame_->Destroy();});
