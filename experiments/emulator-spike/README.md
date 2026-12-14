@@ -1,5 +1,13 @@
 # Spike: backend emulatore esterno
 
+**Esperimento archiviato — decisione dell’utente del 14 dicembre 2026.**
+Mantenere il renderer interno e non integrare questo backend nell’app, nemmeno
+come opzione. Il codice resta sul branch separato come riferimento storico;
+NewTribe-SX viene usato esclusivamente per documentare informazioni sconosciute.
+Le istruzioni seguenti descrivono lo spike già eseguito, non una funzionalità
+prevista per il prodotto. La decisione corrente è documentata in main, commit
+`22454d3`, in `docs/emulator-research.md` e `HANDOFF.md`.
+
 Branch `spike/emulator-backend`, basato su main `5700e89` e sull'esperimento
 `research/emulator-benchmark`. Prima integrazione verificata su macOS / Apple M2.
 
