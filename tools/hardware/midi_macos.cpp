@@ -174,6 +174,18 @@ void MidiLink::send(const Bytes& message) {
     }
 }
 
+void MidiLink::sendAt(const Bytes& message, std::uint64_t hostTime) {
+    auto& s = *state_;
+    Byte buffer[256];
+    if (message.empty() || message.size() > 64) throw std::runtime_error("Messaggio MIDI temporizzato troppo lungo.");
+    auto* list = reinterpret_cast<MIDIPacketList*>(buffer);
+    auto* packet = MIDIPacketListInit(list);
+    packet = MIDIPacketListAdd(list, sizeof buffer, packet, hostTime, message.size(), message.data());
+    if (!packet) throw std::runtime_error("Pacchetto MIDI troppo grande.");
+    if (s.virtualSource) require(MIDIReceived(s.virtualSource, list), "Invio sulla porta virtuale non riuscito");
+    else require(MIDISend(s.output, s.destination, list), "Invio MIDI non riuscito");
+}
+
 std::optional<Bytes> MidiLink::receive(std::chrono::milliseconds first, std::chrono::milliseconds idle) {
     auto& s = *state_;
     const auto start = std::chrono::steady_clock::now();

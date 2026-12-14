@@ -1,0 +1,143 @@
+// Recording comparison for the hardware tests, on synthetic signals whose
+// delay, gain, timing errors, levels and pitches are known by construction.
+#include "audio_compare.hpp"
+
+#include <cmath>
+#include <iostream>
+#include <random>
+#include <stdexcept>
+#include <string>
+
+namespace {
+int checks = 0;
+void check(bool value, const std::string& why) { ++checks; if (!value) throw std::runtime_error(why); }
+bool near(double a, double b, double tolerance) { return std::fabs(a - b) <= tolerance; }
+
+using esx::hw::Signal;
+
+// A decaying sine burst of `hz` at `time`, with the given left and right gains.
+void burst(Signal& s, double time, double hz, double left, double right, double decay = 0.03, double length = 0.2) {
+    const auto first = std::size_t(std::llround(time * s.rate));
+    for (std::size_t i = 0; i < std::size_t(length * s.rate) && first + i < s.frames(); ++i) {
+        const double t = double(i) / s.rate;
+        const double v = std::sin(2 * M_PI * hz * t) * std::exp(-t / decay);
+        s.samples[(first + i) * 2] += float(v * left);
+        s.samples[(first + i) * 2 + 1] += float(v * right);
+    }
+}
+
+Signal silence(double seconds, double rate) {
+    Signal s{{}, 2, rate};
+    s.samples.assign(std::size_t(seconds * rate) * 2, 0.f);
+    return s;
+}
+
+struct Event { double time, hz, left, right, decay; };
+
+// The recording: `pre` seconds of noise, then the events `latency` later,
+// `gainDb` louder, with the extra timing error of each event.
+Signal recording(const std::vector<Event>& events, double length, double rate, double pre, double latency, double gainDb,
+                 const std::vector<double>& errors = {}, double noise = 1e-4) {
+    auto s = silence(pre + length + 0.5, rate);
+    const double g = std::pow(10.0, gainDb / 20);
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        const auto& e = events[i];
+        burst(s, pre + latency + e.time + (i < errors.size() ? errors[i] : 0), e.hz, e.left * g, e.right * g, e.decay);
+    }
+    std::mt19937 random(7);
+    std::normal_distribution<float> n(0.f, float(noise));
+    for (auto& v : s.samples) v += n(random);
+    return s;
+}
+
+Signal expectedOf(const std::vector<Event>& events, double length) {
+    auto s = silence(length, 48000);
+    for (const auto& e : events) burst(s, e.time, e.hz, e.left, e.right, e.decay);
+    return s;
+}
+
+void timingAndGain() {
+    const std::vector<Event> events{{0, 1000, 0.5, 0.5, 0.01}, {0.5, 1000, 0.5, 0.5, 0.01}, {1.0, 1000, 0.5, 0.5, 0.01}, {1.5, 1000, 0.5, 0.5, 0.01}};
+    const auto expected = expectedOf(events, 2);
+    const auto onsets = esx::hw::findOnsets(expected);
+    check(onsets.size() == 4, "four onsets in the expected audio");
+    for (std::size_t i = 0; i < 4; ++i) check(near(double(onsets[i]), double(i) * 24000, 2), "onset at the burst start");
+
+    // 7.3 ms late, 14 dB quieter, the third hit 1 ms late, recorded at 44.1 kHz.
+    const auto rec = recording(events, 2, 44100, 0.4, 0.0073, -14, {0, 0, 0.001, 0});
+    const auto c = esx::hw::compareRecording(expected, rec, 0.4);
+    check(near(c.latencyMs, 7.3, 0.1), "latency " + std::to_string(c.latencyMs));
+    check(near(c.gainDb, -14, 0.3), "gain " + std::to_string(c.gainDb));
+    check(c.events.size() == 4 && c.missing == 0, "all events found");
+    check(near(c.events[2].shiftMs, 1.0, 0.1), "late hit " + std::to_string(c.events[2].shiftMs));
+    for (std::size_t i : {0u, 1u, 3u}) check(near(c.events[i].shiftMs, 0, 0.1), "hit on time");
+    for (const auto& e : c.events) {
+        check(near(e.recordedLeft, e.expectedLeft, 0.5) && near(e.recordedRight, e.expectedRight, 0.5), "levels after gain");
+        check(near(e.recordedDecayMs, e.expectedDecayMs, 6), "decay");
+    }
+    check(c.envelopeCorrelation > 0.9, "same loudness shape");
+    check(near(c.noiseDb, -80, 1.5), "noise floor " + std::to_string(c.noiseDb));
+    check(near(c.recordedPeakDb, 20 * std::log10(0.5) - 14, 1), "recorded peak");
+}
+
+void levelsAndPan() {
+    // Hard left, centre, hard right, and a quieter hit.
+    const std::vector<Event> events{{0, 800, 0.6, 0, 0.02}, {0.25, 800, 0.42, 0.42, 0.02}, {0.5, 800, 0, 0.6, 0.02}, {0.75, 800, 0.15, 0.15, 0.02}};
+    const auto expected = expectedOf(events, 1);
+    // The device pans differently: its centre is 3 dB louder.
+    auto other = events;
+    other[1].left = other[1].right = 0.6;
+    const auto c = esx::hw::compareRecording(expected, recording(other, 1, 48000, 0.3, 0.004, 0), 0.3);
+    check(c.events.size() == 4, "four events");
+    check(c.events[0].expectedRight < -150 && c.events[2].expectedLeft < -150, "silent side of a hard pan");
+    check(c.events[0].recordedRight < -60, "silent side recorded as noise");
+    const double centre = (c.events[1].recordedLeft - c.events[1].expectedLeft) - (c.events[0].recordedLeft - c.events[0].expectedLeft);
+    check(near(centre, 3.1, 0.3), "centre difference " + std::to_string(centre));
+    check(c.events[3].expectedLeft < c.events[1].expectedLeft - 8, "quieter hit");
+}
+
+void pitchAndSpectrum() {
+    // Sustained notes one octave apart; the recording plays the last one sharp.
+    const std::vector<Event> events{{0, 130.81, 0.5, 0.5, 0.5}, {0.6, 261.63, 0.5, 0.5, 0.5}, {1.2, 523.25, 0.5, 0.5, 0.5}};
+    const auto expected = expectedOf(events, 1.8);
+    auto sharp = events;
+    sharp[2].hz *= std::pow(2.0, 0.5 / 12);   // half a semitone
+    const auto c = esx::hw::compareRecording(expected, recording(sharp, 1.8, 48000, 0.2, 0.01, -6), 0.2);
+    check(c.events.size() == 3, "three notes " + std::to_string(c.events.size()));
+    check(near(c.events[0].expectedPitch, 130.81, 0.3) && near(c.events[1].expectedPitch, 261.63, 0.5), "expected pitches");
+    check(near(c.events[1].recordedPitch, 261.63, 0.5), "recorded pitch");
+    const double cents = 1200 * std::log2(c.events[2].recordedPitch / c.events[2].expectedPitch);
+    check(near(cents, 50, 3), "sharp note " + std::to_string(cents));
+    check(c.events[0].expectedCentroid < c.events[1].expectedCentroid && c.events[1].expectedCentroid < c.events[2].expectedCentroid, "centroid rises");
+    check(near(c.events[0].recordedCentroid / c.events[0].expectedCentroid, 1, 0.1), "same centroid");
+    check(std::isnan(esx::hw::fundamental(std::vector<float>(8192, 0.f), 48000)), "silence has no pitch");
+}
+
+void missingAndMute() {
+    const std::vector<Event> events{{0, 1000, 0.5, 0.5, 0.01}, {0.5, 1000, 0.5, 0.5, 0.01}};
+    const auto expected = expectedOf(events, 1);
+    const auto c = esx::hw::compareRecording(expected, recording({events[0]}, 1, 48000, 0.2, 0.005, 0), 0.2);
+    check(c.events.size() == 2 && c.missing == 1 && std::isnan(c.events[1].shiftMs), "second hit missing");
+    bool refused = false;
+    try {
+        esx::hw::compareRecording(expected, silence(2, 48000), 0.2);
+    } catch (const std::exception&) {
+        refused = true;
+    }
+    check(refused, "silent recording refused");
+}
+}  // namespace
+
+int main() {
+    try {
+        timingAndGain();
+        levelsAndPan();
+        pitchAndSpectrum();
+        missingAndMute();
+    } catch (const std::exception& e) {
+        std::cerr << "FAIL after " << checks << " checks: " << e.what() << '\n';
+        return 1;
+    }
+    std::cout << checks << " audio comparison checks passed\n";
+    return 0;
+}

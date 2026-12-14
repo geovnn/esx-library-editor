@@ -51,6 +51,9 @@ public:
     // Returns when the message has left (to a real interface at 2800
     // bytes/s: a pattern takes about 2 s).
     void send(const Bytes& message) override;
+    // A short message (clock, start, stop) leaving at `hostTime`
+    // (mach_absolute_time): CoreMIDI holds it until then.
+    void sendAt(const Bytes& message, std::uint64_t hostTime);
     std::optional<Bytes> receive(std::chrono::milliseconds first, std::chrono::milliseconds idle) override;
     std::size_t received() const override;
     std::size_t pending() const override;

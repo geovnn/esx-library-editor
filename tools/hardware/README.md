@@ -18,9 +18,11 @@ cmake --build build-hw --target esx-hw
 5. `esx-hw compare LIBRERIA.esx CARTELLA` confronta la copia con il file salvato su scheda.
 6. `esx-hw current-pattern FILE --port NOME --library LIBRERIA.esx` salva il pattern in modifica e dice a quale pattern della libreria è identico (sola lettura).
 7. Solo dopo, se concordato: `esx-hw send-pattern LIBRERIA.esx A.01 --backup CARTELLA --port NOME` sostituisce il pattern in modifica e lo rilegge.
+8. Confronto audio: `esx-hw play-tests CARTELLA-PROVE CODICE[,CODICE...]|tutti --backup CARTELLA --port NOME --audio NOME --out CARTELLA`. Richiede MIDI Clock su Esterno o Auto (lo legge dalle impostazioni globali), L/R della ESX negli ingressi della scheda e il permesso del microfono per il terminale. Per ogni prova invia il pattern in modifica, lo avvia con il clock MIDI, registra e confronta; alla fine rimanda il pattern in modifica di prima. Scrive `NN-CODICE-registrato.wav`, `NN-CODICE-inizio.txt` (posizione dello Start nella registrazione) e `confronto.txt`. `esx-hw audio-inputs` elenca gli ingressi audio.
 
 ## Senza strumento
 
+- `esx-hw reanalyze CARTELLA-PROVE CARTELLA-REGISTRAZIONI` ripete il confronto sulle registrazioni già fatte.
 - `esx-hw make-tests LIBRERIA.esx CARTELLA` crea i pattern di prova per il confronto audio: una copia della libreria con i pattern in D.53–D.64 (solo come sorgente per `send-pattern`, da non caricare sulla ESX), l'audio atteso dall'app per ciascuno e `prove.txt` con cosa misurare.
 
 - `esx-hw selftest` prova client ed emulatore collegati in memoria (test CTest `esx_hw_selftest`).

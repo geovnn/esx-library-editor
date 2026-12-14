@@ -2,6 +2,8 @@
 // Not part of the application. It reads the instrument's memory over MIDI
 // and can replace only the pattern being edited, never stored data: it
 // does not send write requests nor bank, song or global dumps.
+#include "audio_compare.hpp"
+#include "audio_input.hpp"
 #include "esx.hpp"
 #include "midi.hpp"
 #include "sysex.hpp"
@@ -622,6 +624,201 @@ int selftest(const Options& o) {
     return 0;
 }
 
+// ------------------------------------------------------------- audio tests
+// Phase 3: each test pattern replaces the pattern in edit, the Mac starts
+// it with MIDI clock (the ESX-1 on Clock Esterno or Auto) while recording
+// the audio input, and the recording is compared with the expected audio.
+
+struct TestFolder {
+    Bytes library;
+    std::vector<TestPattern> tests;
+};
+
+// The folder written by make-tests. The patterns are built again from its
+// library and must equal the stored ones, so the expected audio matches.
+TestFolder loadTests(const fs::path& dir) {
+    TestFolder f{esxFile(dir / "pattern-di-prova.esx"), {}};
+    f.tests = makeTestPatterns(esx::Document::parse(f.library));
+    for (std::size_t i = 0; i < f.tests.size(); ++i)
+        if (patternFromFile(f.library, 244 + int(i)) != f.tests[i].pattern)
+            throw std::runtime_error("Il pattern " + patternName(244 + int(i)) + " della cartella non è quello di prova " + f.tests[i].code +
+                                     ": rigenera la cartella con make-tests.");
+    return f;
+}
+
+double patternBpm(const Bytes& pattern) {
+    const int v = (pattern[8] << 8) | pattern[9];
+    return double(v >> 7) + double(v & 0x0f) / 10;
+}
+
+std::string number(double v, int decimals, int width) {
+    std::ostringstream s;
+    if (std::isnan(v)) s << std::setw(width) << "-";
+    else if (v < -150) s << std::setw(width) << "muto";
+    else s << std::fixed << std::setprecision(decimals) << std::setw(width) << v;
+    return s.str();
+}
+
+std::string comparisonText(const TestPattern& t, const Comparison& c) {
+    std::ostringstream s;
+    s << t.code << ": " << t.what << "\n  Misura: " << t.measure << "\n  Ritardo " << std::fixed << std::setprecision(2) << c.latencyMs
+      << " ms, livello registrato " << std::setprecision(1) << c.gainDb << " dB rispetto all'atteso, picco " << c.recordedPeakDb << " dBFS, rumore "
+      << c.noiseDb << " dBFS, somiglianza dell'inviluppo " << std::setprecision(3) << c.envelopeCorrelation << ", eventi " << c.events.size() - c.missing
+      << '/' << c.events.size() << "\n";
+    s << "  Livelli registrati corretti del livello complessivo; per ogni colonna: atteso / registrato.\n"
+      << "     tempo  scarto    sinistra dB      destra dB   decadim. ms      centroide Hz         altezza Hz\n";
+    for (const auto& e : c.events)
+        s << number(e.time, 3, 10) << number(e.shiftMs, 2, 8) << number(e.expectedLeft, 1, 8) << number(e.recordedLeft, 1, 7) << number(e.expectedRight, 1, 8)
+          << number(e.recordedRight, 1, 7) << number(e.expectedDecayMs, 0, 7) << number(e.recordedDecayMs, 0, 7) << number(e.expectedCentroid, 0, 9)
+          << number(e.recordedCentroid, 0, 9) << number(e.expectedPitch, 1, 9) << number(e.recordedPitch, 1, 9) << '\n';
+    return s.str();
+}
+
+void writeWav(const fs::path& path, const std::vector<float>& samples, int channels, double rate) {
+    esx::WavAudio wav{std::uint32_t(std::lround(rate)), channels, {}};
+    wav.pcm.reserve(samples.size());
+    for (float v : samples) wav.pcm.push_back(std::int16_t(std::lround(std::clamp(v, -1.f, 1.f) * 32767)));
+    writeNewFile(path, wav.encode());
+}
+
+// Starts the pattern in edit with MIDI clock and records it. Returns the
+// recording and where in it the pattern started (seconds).
+Signal playAndRecord(MidiLink& link, const std::string& audio, const TestPattern& t, int cycles, double& start) {
+    const double bpm = patternBpm(t.pattern), period = 60 / (bpm * 24);
+    const double ticksPerCycle = t.cycleSeconds / period;
+    if (std::fabs(ticksPerCycle - std::round(ticksPerCycle)) > 0.01) throw std::runtime_error("Il giro del pattern non è un numero intero di clock.");
+    const int ticks = int(std::lround(ticksPerCycle)) * cycles;
+    AudioRecorder recorder(audio);
+    recorder.start();
+    const auto t0 = hostNow() + std::uint64_t(secondsToHost(1.0));
+    // One beat of clock while stopped (the tempo), Start just before the
+    // first counted clock, the pattern's clocks, then Stop where the next
+    // pass would begin.
+    std::vector<std::pair<double, Bytes>> events;
+    for (int i = 24; i > 0; --i) events.push_back({-i * period, {0xf8}});
+    events.push_back({-0.001, {0xfa}});
+    for (int i = 0; i < ticks; ++i) events.push_back({i * period, {0xf8}});
+    events.push_back({ticks * period, {0xfc}});
+    const auto at = [&](double seconds) { return std::uint64_t(std::int64_t(t0) + secondsToHost(seconds)); };
+    for (const auto& [time, message] : events) {
+        if (stopRequested) {
+            link.sendAt({0xfc}, 0);
+            throw std::runtime_error("Interrotto: inviato Stop.");
+        }
+        const auto wake = std::int64_t(at(time - 0.03)) - std::int64_t(hostNow());
+        if (wake > 0) std::this_thread::sleep_for(std::chrono::duration<double>(hostToSeconds(wake)));
+        link.sendAt(message, at(time));
+    }
+    const auto rest = std::int64_t(at(ticks * period + 1.5)) - std::int64_t(hostNow());
+    if (rest > 0) std::this_thread::sleep_for(std::chrono::duration<double>(hostToSeconds(rest)));
+    recorder.stop();
+    if (!recorder.firstHostTime()) throw std::runtime_error("La registrazione non ha un riferimento temporale.");
+    if (recorder.gaps()) throw std::runtime_error("La registrazione ha " + std::to_string(recorder.gaps()) + " interruzioni.");
+    const auto& samples = recorder.samples();
+    if (std::all_of(samples.begin(), samples.end(), [](float v) { return v == 0.f; }))
+        throw std::runtime_error("Registrazione a zero: macOS probabilmente non concede il microfono a questo programma "
+                                 "(Impostazioni di Sistema > Privacy e sicurezza > Microfono).");
+    start = hostToSeconds(std::int64_t(t0) - std::int64_t(recorder.firstHostTime()));
+    return Signal{samples, recorder.channels(), recorder.device().rate};
+}
+
+// Compares again the recordings of a play-tests folder, without the
+// instrument (after a change to the comparison).
+int reanalyze(const fs::path& folder, const fs::path& recordings) {
+    const auto f = loadTests(folder);
+    int compared = 0;
+    for (std::size_t i = 0; i < f.tests.size(); ++i) {
+        const auto& t = f.tests[i];
+        char base[64];
+        std::snprintf(base, sizeof base, "%02d-%s", int(i + 1), t.code.c_str());
+        const auto wavPath = recordings / (std::string(base) + "-registrato.wav");
+        if (!fs::exists(wavPath)) continue;
+        std::ifstream startFile(recordings / (std::string(base) + "-inizio.txt"));
+        double start = 0;
+        if (!(startFile >> start)) throw std::runtime_error("Manca " + std::string(base) + "-inizio.txt in " + recordings.string() + ".");
+        const auto wav = esx::WavAudio::load(wavPath);
+        Signal recorded{{}, wav.channels, double(wav.rate)};
+        recorded.samples.reserve(wav.pcm.size());
+        for (auto v : wav.pcm) recorded.samples.push_back(float(v) / 32767.f);
+        std::cout << comparisonText(t, compareRecording(Signal{t.expected, 2, double(t.rate)}, recorded, start)) << '\n';
+        ++compared;
+    }
+    if (!compared) throw std::runtime_error("Nessuna registrazione in " + recordings.string() + ".");
+    return 0;
+}
+
+int playTests(Client& client, MidiLink& link, const Options& o) {
+    const fs::path folder = o.words[1], out = o.get("--out");
+    const auto audio = o.get("--audio");
+    if (fs::exists(out)) throw std::runtime_error("La cartella esiste già: " + out.string() + ".");
+    requireFreshBackup(o.get("--backup"));
+    const auto f = loadTests(folder);
+    std::vector<std::size_t> chosen;
+    std::string codes = o.words[2] + ",";
+    for (std::size_t at = 0, comma; (comma = codes.find(',', at)) != std::string::npos; at = comma + 1) {
+        const auto code = codes.substr(at, comma - at);
+        if (code.empty()) continue;
+        bool known = false;
+        for (std::size_t i = 0; i < f.tests.size(); ++i)
+            if (code == "tutti" || code == f.tests[i].code) { chosen.push_back(i); known = true; }
+        if (!known) throw std::runtime_error("Pattern di prova sconosciuto: " + code + ".");
+    }
+    { AudioRecorder probe(audio); std::cout << "Audio: " << probe.device().name << ", " << probe.device().rate << " Hz, " << probe.channels() << " canali\n"; }
+    identify(client, channelOption(o));
+    const auto global = client.dumpOf(Function::GlobalRequest, Function::Global, {}, "impostazioni globali");
+    static const char* clocks[] = {"Interno", "Esterno", "Auto"};
+    const int clock = global.data[4];
+    std::cout << "MIDI Clock della ESX-1: " << (clock < 3 ? clocks[clock] : "?") << '\n';
+    if (clock != 1 && clock != 2) throw std::runtime_error("Imposta MIDI Clock su Esterno (o Auto) nelle impostazioni globali della ESX-1.");
+
+    fs::create_directories(out);
+    const auto before = client.dumpOf(Function::CurrentPatternRequest, Function::CurrentPattern, {}, "pattern in modifica");
+    writeNewFile(out / "pattern-in-modifica-prima.syx", client.lastRaw);
+    writeNewFile(out / "pattern-in-modifica-prima.bin", before.data);
+    std::ostringstream report;
+    report << "Confronto audio ESX-1 / app (esx-hw play-tests), " << now() << "\nPattern di prova: " << folder.string() << "\nAudio: " << audio
+           << "\nMIDI Clock: " << (clock < 3 ? clocks[clock] : "?") << "\n\n";
+    std::signal(SIGINT, onSignal);
+    int failures = 0;
+    try {
+        for (auto i : chosen) {
+            const auto& t = f.tests[i];
+            char base[64];
+            std::snprintf(base, sizeof base, "%02d-%s", int(i + 1), t.code.c_str());
+            std::cout << "\n== " << t.code << " ==\n";
+            if (sendPattern(client, t.pattern, t.code)) throw std::runtime_error("Il pattern riletto è diverso da quello inviato.");
+            double start = 0;
+            const auto recorded = playAndRecord(link, audio, t, 2, start);
+            writeWav(out / (std::string(base) + "-registrato.wav"), recorded.samples, recorded.channels, recorded.rate);
+            {
+                std::ostringstream at;
+                at << std::setprecision(9) << start << '\n';
+                const auto text = at.str();
+                writeNewFile(out / (std::string(base) + "-inizio.txt"), Bytes(text.begin(), text.end()));
+            }
+            std::string text;
+            try {
+                text = comparisonText(t, compareRecording(Signal{t.expected, 2, double(t.rate)}, recorded, start));
+            } catch (const std::exception& e) {
+                ++failures;
+                text = t.code + ": confronto non riuscito: " + e.what() + "\n";
+            }
+            std::cout << text;
+            report << text << "  Inizio del pattern nella registrazione: " << std::fixed << std::setprecision(4) << start << " s\n\n";
+        }
+    } catch (...) {
+        std::cout << "\nRipristino del pattern in modifica di prima.\n";
+        try { sendPattern(client, before.data, "il pattern in modifica di prima"); } catch (const std::exception& e) { std::cerr << "Errore: " << e.what() << '\n'; }
+        throw;
+    }
+    std::cout << "\nRipristino del pattern in modifica di prima.\n";
+    const auto restored = sendPattern(client, before.data, "il pattern in modifica di prima");
+    const auto text = report.str();
+    writeNewFile(out / "confronto.txt", Bytes(text.begin(), text.end()));
+    std::cout << "Registrazioni e confronto in " << out.string() << '\n';
+    return failures || restored ? 1 : 0;
+}
+
 void usage() {
     std::cout <<
         "esx-hw — prove con la ESX-1 via MIDI (solo per i test, non fa parte dell'app)\n\n"
@@ -632,6 +829,9 @@ void usage() {
         "  esx-hw current-pattern USCITA --port NOME [--library FILE.esx]\n"
         "  esx-hw send-pattern FILE.esx A.01 --backup CARTELLA --port NOME [--channel 1-16]\n"
         "  esx-hw make-tests LIBRERIA.esx CARTELLA     (pattern di prova e audio atteso)\n"
+        "  esx-hw audio-inputs\n"
+        "  esx-hw reanalyze CARTELLA-PROVE CARTELLA-REGISTRAZIONI\n"
+        "  esx-hw play-tests CARTELLA-PROVE CODICE[,CODICE...]|tutti --backup CARTELLA --port NOME --audio NOME --out CARTELLA\n"
         "  esx-hw emulate FILE.esx [--name NOME] [--channel 1-16] [--verbose]\n"
         "  esx-hw selftest [FILE.esx] [--midi [--emulator PROGRAMMA]]\n\n"
         "Il canale, se omesso, è quello che la ESX-1 dichiara nella risposta di identità.\n"
@@ -651,6 +851,14 @@ int main(int argc, char** argv) {
             for (const auto& n : midiSources()) std::cout << "  " << n << '\n';
             std::cout << "Uscite:\n";
             for (const auto& n : midiDestinations()) std::cout << "  " << n << '\n';
+            return 0;
+        }
+        if (command == "reanalyze") {
+            if (o.words.size() != 3) { usage(); return 2; }
+            return reanalyze(o.words[1], o.words[2]);
+        }
+        if (command == "audio-inputs") {
+            for (const auto& d : audioInputs()) std::cout << "  " << d.name << " (" << d.inputs << " ingressi, " << d.rate << " Hz)\n";
             return 0;
         }
         if (command == "compare") {
@@ -752,6 +960,10 @@ int main(int argc, char** argv) {
                 std::cout << '\n';
             }
             return 0;
+        }
+        if (command == "play-tests") {
+            if (o.words.size() != 3 || !o.has("--backup") || !o.has("--audio") || !o.has("--out")) { usage(); return 2; }
+            return playTests(client, *link, o);
         }
         if (command == "send-pattern") {
             if (o.words.size() != 3 || !o.has("--backup")) { usage(); return 2; }
