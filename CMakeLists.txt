@@ -135,4 +135,8 @@ if(ESX_BUILD_GUI)
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
     MACOSX_BUNDLE_BUNDLE_VERSION "1"
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Info.plist.in")
+  if(UNIX AND NOT APPLE)
+    # Linux convention: lowercase executable name without spaces.
+    set_target_properties(ESXLibraryEditor PROPERTIES OUTPUT_NAME "esx-library-editor")
+  endif()
 endif()
