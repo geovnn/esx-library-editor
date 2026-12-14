@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Recalculate slice tail metadata when splitting, merging, creating or changing bounds, preserving the selected bounds, PCM and untouched records.
+
 ## 0.1.0 — 14 December 2026
 
 First release of ESX Library Editor, a native editor for Korg ESX-1 and ESX-1SD

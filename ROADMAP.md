@@ -1,13 +1,11 @@
 # Stato e prossimi passi
 
-> **Branch `release` — ESX Library Editor 0.1.0.** Questo branch contiene la prima
-> release: editor di campioni (con slice), pattern, song e impostazioni globali,
-> con il solo ascolto dei campioni. Il codice di riproduzione di pattern e song
-> (`pattern_playback.*`, `pattern_effects.*`, `song_playback.*`,
-> `pattern_audio_*`, `song_audio_*` e relativi test) è stato rimosso qui e
-> continua su `main`. Le parti di questo documento che descrivono il playback si
-> riferiscono a `main`. Non riportare commit di playback su `release`; le
-> correzioni degli editor vanno portate da `main` con cherry-pick mirati.
+> **Branch `main` — ESX Library Editor, base 0.1.0.** Il branch `release` è
+> stato integrato in `main` e rimosso; la cronologia pubblica GitHub è stata
+> riconciliata senza force push. Il prodotto include gli editor e l’ascolto dei
+> campioni. Le sezioni sul playback di pattern e Song descrivono lavoro storico,
+> ora nei branch `feature/playback-simulator` e `feature/playback-emulator`;
+> non sono funzionalità della versione attuale di `main`.
 
 Aggiornato il 14 dicembre 2026.
 
@@ -543,3 +541,67 @@ Verifiche macOS: build Release e **5390 controlli in 14 suite CTest**, di cui 67
 Fixture factory: preparate tutte le 64 Song; renderizzato un giro della catena ciclica 01→02→03→04→01 (56 posizioni, 831 segmenti, 817,358 secondi), a 8 kHz e 48 kHz, con eventi e cambi di tempo. Solo campioni finiti, picco d’uscita 0,9366 a 8 kHz e 1,0 a 48 kHz (il renderer limita l’uscita; non è una prova di assenza di saturazione). SHA-256 dell’originale invariato: `754d7cc0cbe88becdaa8f3d5c353f20b104d0d525167bd43d781a0e8dd20a445`. Test core includono tutti i 64×256 posti, cache condivisa, timing con frazioni di frame, confini dei gate estesi, priorità e Smooth, gate tenuti attraverso cambi tempo, code FX anche attraverso una nuova catena, rendering indipendente dal blocco e zero allocazioni/deallocazioni durante transizioni e loop. Report e app nel `build/` del worktree. Nessun ascolto soggettivo, collaudo hardware o VM.
 
 Integrazione di `633e85c` in `main`: merge senza conflitti; build Release della directory principale completata, 14 suite CTest passate (5390 controlli), 57 controlli nativi Song e 160 Pattern, test del dispositivo audio per Song e Pattern, avvio completo in locale C. Fixture originale invariata. App e report in `build/` della directory principale.
+
+## Ricalcolo dei metadati delle slice — 14 dicembre 2026
+
+Sviluppo su `feature/slice-tail-metadata`, base `bdbd68d`, worktree
+`<worktrees>/slice-tail`; main e il worktree
+hardware `claude` non modificati.
+
+Split ricalcola +4 e +12 di entrambe le metà, merge quelli della regione
+risultante, modifica dei confini quelli della sola regione cambiata; anche la
+prima creazione inizializza valori calcolati dal PCM. I confini utente restano
+esatti. Sotto 1320 frame: L=N, G=65536. Per regioni lunghe: ricerca di 264
+candidati con bilanciamento di 88 frame per lato e pareggio all’ultimo candidato;
+rapporto Q16 fra picco degli ultimi 264 frame e picco della coda. Silenzio
+completo gestito con coefficiente unitario. Nessuna lettura oltre la regione,
+nessuna modifica del PCM o della memoria audio. Regioni non coinvolte e byte
+inutilizzati sono conservati. Una conferma degli stessi estremi non normalizza
+metadati originali. Ricalcolo e riferimenti Pattern condividono il passo di
+Annulla esistente.
+
+Questa è una regola per l’editor a confini fissi derivata dalla ricerca,
+**non** il produttore firmware completo: omette la ricerca che sposta la fine
+e adatta la finestra del picco finale. Rimane l’interpretazione legacy di +8
+come lunghezza. Nessuna integrazione dell’emulatore o modifica al renderer;
+la coda hardware non è ancora simulata. Dettagli, formula e limiti in
+[docs/slice-fields.md](docs/slice-fields.md#ricalcolo-nelleditor-con-confini-fissi).
+
+Verifiche macOS: build Release; **5426 controlli in 14 suite CTest**, di cui
+356 slice (36 nuovi). Prova factory: **1067 controlli**, 53 campioni slice / 638
+regioni lette, modifiche del primo record di ciascun campione, split/merge,
+riferimenti, serializzazione, tutti i 256 pattern preparati e salvataggio su
+copia con riapertura, undo/redo oltre il salvataggio. **412 controlli nativi UI**
+(50 slice, 160 Pattern, 57 Song, 85 blocchi, 20 Globali, 40 forma d’onda).
+`tests/check_slices.py` ora calcola indipendentemente i metadati dei due record
+divisi con somme dirette sul PCM e confronta l’intera copia UI: 27 byte cambiati,
+nessuna modifica inattesa. Passati anche i sette verificatori binari preesistenti,
+i test del dispositivo audio per Pattern/Song e l’avvio completo in locale C.
+Tutte le 14 suite e la prova factory con salvataggio/riapertura (1067 controlli)
+passano anche con AddressSanitizer/UndefinedBehaviorSanitizer.
+Originale factory con SHA-256 invariato. Report e app nel `build/` del worktree.
+Nessun ascolto soggettivo, nuova misura fisica o prova nelle VM.
+
+## Integrazione dei metadati slice in main — 14 dicembre 2026
+
+Integrato `3d37a27` nel `main` basato sulla release 0.1.0, conservando
+interfaccia inglese, nome del prodotto e assenza del playback Pattern/Song.
+Risolti i conflitti nelle traduzioni e nella documentazione; aggiornati guida
+utente e changelog. Nessuna dipendenza dall’emulatore.
+
+Verifiche sulla versione integrata: build Release completa dell’app e dei test
+nativi; **12/12 suite CTest passate**, **811 controlli slice** su fixture
+factory (53 campioni / 638 regioni, salvataggio, riapertura, Annulla/Ripristina),
+**50 controlli nativi dell’interfaccia slice**. Il verificatore Python indipendente
+conferma esattamente i 27 byte attesi nella copia UI, compresi i metadati
+ricalcolati e due riferimenti Pattern rimappati; PCM e altri byte invariati.
+SHA-256 della fixture originale invariato:
+`754d7cc0cbe88becdaa8f3d5c353f20b104d0d525167bd43d781a0e8dd20a445`.
+Il numero di suite e controlli è inferiore alle prove storiche del branch perché
+`main` non contiene più i test del playback.
+
+Build e report locali in `build-slice-tail-integration/`, inclusi
+`integration-validation.json`, `ctest.log`, `slice-factory.log`, `slice-ui.log`
+e `slice-ui-check.json`. Conservati i report storici prima della rimozione
+del worktree. Nessuna nuova prova hardware o nelle VM; i test UI usano eventi
+automatici, non un collaudo manuale.

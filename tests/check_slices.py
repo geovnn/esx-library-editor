@@ -38,12 +38,34 @@ for pattern in range(256):
         if assigned == number and selection == 1:
             expected[offset + 2] = 2
             remapped += 1
-# Copy opaque metadata with complete records, then write only known words.
+# Shift untouched records exactly, then recalculate only the split halves.
 expected[table + 32:table + 48] = raw[table + 16:table + 32]
 expected[table + 16:table + 32] = raw[table:table + 16]
 struct.pack_into('>I', expected, table + 8, point - start)
 struct.pack_into('>I', expected, table + 16, point)
 struct.pack_into('>I', expected, table + 24, start + length - point)
+# Independent implementation: evaluate every neighbourhood directly (the native
+# implementation uses a sliding sum). All PCM reads are inside the region.
+audio_start, audio_end = struct.unpack_from('>2I', raw, header + 8)
+pcm = struct.unpack_from(f'>{(audio_end - audio_start - 16) // 2}h', raw,
+                         0x250000 + audio_start + 16)
+metadata = []
+for region in range(2):
+    offset = table + region * 16
+    first_frame, _, extent, _ = struct.unpack_from('>4I', expected, offset)
+    values = pcm[first_frame:first_frame + extent]
+    loop, gain = extent, 65536
+    if extent >= 1320:
+        first = extent - min(8192, max(528, extent // 2))
+        scores = [(abs(sum(values[i-88:i]) - sum(values[i+1:i+89])), -i)
+                  for i in range(first, first + 264)]
+        loop = -min(scores)[1]
+        tail_peak = max(map(abs, values[-264:]))
+        peak = max(tail_peak, max(map(abs, values[loop:])))
+        gain = tail_peak * 65536 // peak if peak else 65536
+    struct.pack_into('>I', expected, offset + 4, loop)
+    struct.pack_into('>I', expected, offset + 12, gain)
+    metadata.append(dict(loop=loop, length=extent, gain_q16=gain))
 expected[header + 37] = 3
 expected[header + 39] = 32
 assert actual == expected, 'Native saved copy differs from independent expected bytes'
@@ -51,7 +73,7 @@ assert actual[0x250000:] == raw[0x250000:], 'Audio section changed'
 assert args.fixture.read_bytes() == raw, 'Source fixture changed'
 report = dict(status='passed', source_sha256=hashlib.sha256(raw).hexdigest(),
               edited_sha256=hashlib.sha256(actual).hexdigest(),
-              remapped_references=remapped, split_frame=point,
+              remapped_references=remapped, split_frame=point, tail_metadata=metadata,
               changed_bytes=sum(a != b for a, b in zip(raw, actual)),
               pcm_and_unrelated_bytes_preserved=True)
 if args.report:

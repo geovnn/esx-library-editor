@@ -3,8 +3,9 @@
 14 dicembre 2026. **Stato: lettura del firmware stock SD ed evidenze riproducibili
 nell'emulatore; nessuna nuova conferma su ESX fisica per questi campi.**
 
-Il progetto mantiene il motore interno. Questo studio aggiunge documentazione
-e strumenti di ricerca separati, senza cambiare editor, serializer o renderer.
+Il progetto mantiene il motore interno. Lo studio iniziale ha aggiunto documentazione
+e strumenti separati. Il successivo ricalcolo nell’editor è descritto nella
+[sezione dedicata](#ricalcolo-nelleditor-con-confini-fissi); il renderer rimane invariato.
 
 ## Risultato
 
@@ -178,13 +179,13 @@ eseguite nuove registrazioni hardware. Il worktree dell'altro agente è rimasto
 intatto. Questa nota riferisce la documentazione delle sue misure, senza
 pretendere di averne rianalizzato le registrazioni raw.
 
-## Conseguenze per l'editor, senza modifiche in questa tappa
+## Conseguenze dello studio iniziale per l'editor
 
 - Preservare i valori esistenti resta necessario: non sono semplice padding.
 - Cambiare un confine, dividere o unire una slice può richiedere un nuovo L e un
   nuovo G. Copiare gli stessi valori nella regione destra o accorciare E senza
   aggiornare L può produrre L oltre la nuova fine oppure una coda non coerente.
-- La creazione attuale inizializza L e G a zero. Questo non riproduce i valori
+- La creazione precedente inizializzava L e G a zero. Questo non riproduce i valori
   generati dalla routine stock e richiede una verifica dedicata prima di
   considerare musicalmente equivalente una slice creata nell'editor.
 - L'API attuale interpreta E come numero di frame. Il percorso firmware studiato
@@ -193,6 +194,55 @@ pretendere di averne rianalizzato le registrazioni raw.
 - Il renderer interno non riproduce ancora questi metadati della coda. Un suo
   eventuale miglioramento dovrà essere un'implementazione C++ indipendente,
   con verifiche proprie e confronto hardware; nessun backend emulatore.
+
+## Ricalcolo nell’editor con confini fissi
+
+Implementato in `Document::recalculateSliceTail`, C++ indipendente in
+`src/sample_slices.cpp`. Non aggiunge dipendenze dal firmware o dall’emulatore.
+Il calcolo usa il PCM effettivo, anche dopo importazione, copia o spostamento;
+Play level, marker esterni alla regione e mixer non entrano nel calcolo.
+
+La modifica manuale conserva esattamente S e la lunghezza N scelta nell’API
+esistente. Non esegue la ricerca stock della fine: spostare automaticamente
+il confine contraddirebbe la modifica richiesta. Anche l’interpretazione legacy
+di +8 come lunghezza resta invariata; il possibile scarto di un frame con
+il firmware richiede ancora una verifica separata.
+
+Per N < 1320: L = N, G = 65536. Per N ≥ 1320:
+
+1. Primo candidato C = N − clamp(floor(N/2), 528, 8192).
+2. Si esaminano i 264 punti da C a C + 263. Per ogni punto i si minimizza
+   `abs(sum(PCM[i−88:i]) − sum(PCM[i+1:i+89]))`, escludendo il centro.
+   A parità si sceglie il candidato successivo, come nella ricerca documentata.
+   Tutti i frame letti sono interni alla regione selezionata.
+3. Il picco di riferimento è il massimo assoluto negli **ultimi 264 frame
+   selezionati**. Il picco della coda è quello di PCM[L:N]. Si scrive
+   `floor(65536 × picco_finale / max(picco_finale, picco_coda))`.
+4. Se entrambi i picchi sono zero, si usa G = 65536. Se soltanto il picco
+   finale è zero, G = 0. Il PCM −32768 è trattato correttamente come modulo
+   32768; accumulatore e prodotto Q16 usano aritmetica a 64 bit.
+
+**La finestra finale è un adattamento per l’editing a confini fissi.** Non è la
+finestra di ricerca della fine automatica stock; non si rivendica identità
+con l’intero produttore firmware né la rigenerazione dei record factory.
+La scelta su silenzio completo è una regola esplicita dell’editor: il relativo
+comportamento originale non è stato misurato.
+
+Split ricalcola entrambe le metà; merge ricalcola la regione risultante,
+compreso l’eventuale spazio fra le due slice. La prima creazione ricalcola
+anche la nuova regione. Confini invariati e cambi della sola durata in step
+non normalizzano i record. Le regioni non interessate conservano tutti i byte;
+il record finale liberato da merge resta inutilizzato e intatto.
+Confini, coda e rimappatura dei riferimenti entrano nello stesso passo di
+Annulla. Aprire, salvare o copiare una libreria non avvia ricalcoli globali.
+
+Verifica: casi sintetici con risultati fissati per soglie, pareggi, bilanciamento,
+polarità, silenzio, fondo scala, rapporto Q16, limiti della regione, copie e
+spostamenti; test factory e salvataggio/riapertura/cronologia; confronto binario
+indipendente Python della copia prodotta dalla UI. Quest’ultimo valuta ogni
+finestra direttamente, mentre il codice nativo aggiorna una somma scorrevole.
+Il renderer continua a suonare le regioni one-shot: questa modifica riguarda
+il contenuto ESX salvato, non aggiunge una simulazione della coda hardware.
 
 ## Riproducibilità e limiti
 

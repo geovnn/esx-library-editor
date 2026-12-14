@@ -34,9 +34,10 @@ struct Sample {
     std::string slot() const;
 };
 // One entry of the mono slice table (0x1b4200, 2048 bytes per sample, 16
-// bytes per slice). Inferred from the factory data, not from Korg: bytes 0-3
-// start frame, 8-11 frames to play; bytes 4-7 and 12-15 are not understood.
-// In all 638 factory slices start+length stays below the next slice start.
+// bytes per slice). The editor retains its existing start/length convention
+// for words +0/+8. Word +4 is the relative tail loop point; +12 is a Q16
+// amplitude ratio (see docs/slice-fields.md). Tail metadata is recalculated
+// only for regions changed by an edit; untouched records retain all bytes.
 // step: the step of the slice sample (0..slice steps-1) the slice sounds on in
 // the Slice part, nearest to its start (-1 without slice steps). Also
 // inferred: with it, 89.6% of the factory Slice part steps land on a slice.
@@ -511,6 +512,7 @@ private:
     void captureSliceChange(Edit& change,std::shared_ptr<const SliceData> after={});
     SliceData sliceData(int number) const;
     bool commitSlices(int number,SliceData data,const std::vector<SliceReference>& remap={});
+    void recalculateSliceTail(const Sample& sample,SliceData& data,int slice) const;
     bool commitParameters(const Sample& sample, SampleParameters parameters);
     std::shared_ptr<const StoredSample> snapshotSample(int number, const std::vector<std::uint8_t>& bytes) const;
     SampleBatchPreview previewLayout(const std::map<int,std::shared_ptr<const StoredSample>>& placed, const std::set<int>& vacated, const std::map<int,int>& remap) const;

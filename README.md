@@ -21,7 +21,7 @@ The apps are not notarized or code-signed. On macOS, right-click the app the fir
 ## Features
 
 - **Samples** — browse, search and filter; waveform with zoom; Start/End/Loop markers, Stretch Step and Play Level; import/export 16-bit WAV; replace, delete, copy, move and swap, also between libraries.
-- **Slices** — manual slice editor (bounds, split, merge, length in steps) that keeps pattern references in sync.
+- **Slices** — manual slice editor (bounds, split, merge, length in steps) that keeps pattern references in sync and recalculates tail metadata for edited regions.
 - **Patterns** — name, BPM and parameters; step sequencer with notes, gates and Accent; part parameters, FX1–FX3 and motion sequences; copy/paste of patterns, parts and step blocks.
 - **Songs** — name, BPM, Tempo Lock, Mute Hold, next Song and the position chain; recorded events follow their positions.
 - **Global settings** — MIDI, arpeggiator, Audio In, part notes, control change map and Pattern Set.
