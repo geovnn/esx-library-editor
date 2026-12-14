@@ -24,7 +24,7 @@ bool Document::setSampleStretch(std::size_t index,int steps) {
 }
 bool Document::setSamplePlayLevel(std::size_t index,int decibels) {
     if(index>=samples_.size()) throw std::runtime_error("Sample not found.");
-    if(decibels!=0 && decibels!=12) throw std::runtime_error("Play level deve essere 0 dB oppure +12 dB.");
+    if(decibels!=0 && decibels!=12) throw std::runtime_error("Play Level must be 0 dB or +12 dB.");
     const auto& sample=samples_[index]; const auto raw=static_cast<std::uint8_t>(decibels==12?1:0);
     if(sample.level==raw) return false;
     auto existing=parameters_.find(sample.number);
