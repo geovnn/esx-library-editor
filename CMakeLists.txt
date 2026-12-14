@@ -125,6 +125,13 @@ if(ESX_BUILD_GUI)
       target_compile_options(esx-global-panel-tests PRIVATE /utf-8)
     endif()
     set_target_properties(esx-global-panel-tests PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER "local.esxlibraryeditor.editor.globaltests")
+    if(WIN32)
+      # Without the Common Controls v6 manifest wxMSW shows a blocking warning dialog.
+      foreach(gui_test esx-slice-panel-tests esx-step-block-panel-tests esx-wave-view-tests
+                       esx-pattern-panel-tests esx-song-panel-tests esx-global-panel-tests)
+        target_sources(${gui_test} PRIVATE packaging/windows.rc)
+      endforeach()
+    endif()
   endif()
   if(MSVC)
     target_compile_options(ESXLibraryEditor PRIVATE /utf-8)
