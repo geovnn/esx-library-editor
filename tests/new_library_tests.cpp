@@ -60,7 +60,7 @@ int main() {
         auto unknown=a;unknown[12]^=1;
         check(!esx::Document::parse(unknown).format(),"An unknown signature has no format");
         // Saved, reloaded, then filled: the audio memory layout accepts imports.
-        const auto folder=std::filesystem::temp_directory_path()/("open-electribe-new-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        const auto folder=std::filesystem::temp_directory_path()/("esx-library-editor-new-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(folder);
         struct Cleanup {std::filesystem::path p;~Cleanup(){std::error_code e;std::filesystem::remove_all(p,e);}} cleanup{folder};
         esx::Document::blank(esx::LibraryFormat::Esx1Sd).saveCopy(folder/"new.esx");

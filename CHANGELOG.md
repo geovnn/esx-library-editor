@@ -2,7 +2,7 @@
 
 ## 0.1.0 — 14 December 2026
 
-First release of Open Electribe, a native editor for Korg ESX-1 and ESX-1SD
+First release of ESX Library Editor, a native editor for Korg ESX-1 and ESX-1SD
 libraries. It includes the sample, pattern, Song and global settings editors,
 with sample playback. Pattern and Song playback are not included.
 

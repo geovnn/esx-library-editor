@@ -22,3 +22,4 @@ __pycache__/
 # Librerie e audio personali
 *.esx
 *.wav
+/HANDOFF.local.md

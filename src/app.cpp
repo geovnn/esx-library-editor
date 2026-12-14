@@ -119,7 +119,7 @@ class Editor final : public wxFrame {
     bool fileDialogPending_=false;
     bool closing_=false;
 public:
-    Editor():wxFrame(nullptr,wxID_ANY,"Open Electribe",wxDefaultPosition,wxDefaultSize),timer_(this) {
+    Editor():wxFrame(nullptr,wxID_ANY,"ESX Library Editor",wxDefaultPosition,wxDefaultSize),timer_(this) {
         SetMinSize(FromDIP(wxSize(760,520)));
         auto* menu=new wxMenuBar;
         auto* file=new wxMenu;
@@ -172,7 +172,7 @@ public:
         patternMenu->Append(idSwapPart,wxString::FromUTF8("Swap Part With…"));
         patternMenu->Append(idResetPart,"Initialize Part");
         menu->Append(patternMenu,"Pattern");
-        auto* help=new wxMenu; help->Append(wxID_ABOUT,"About Open Electribe"); menu->Append(help,"Help");
+        auto* help=new wxMenu; help->Append(wxID_ABOUT,"About ESX Library Editor"); menu->Append(help,"Help");
         SetMenuBar(menu);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){newLibrary();},wxID_NEW);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){queueFileDialog(FilePurpose::OpenEsx);},wxID_OPEN);
@@ -276,7 +276,7 @@ public:
         for(int id:{idExportWav,idRenameSample,idReplaceWav,idSwapSample}) Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && tabs_ && tabs_->GetSelection()==0 && bool(selected_));},id);
         Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(!fileDialogPending_ && !closing_ && tabs_ && tabs_->GetSelection()==0 && !selectedNumbers().empty());},idDeleteSamples);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){Close();},wxID_EXIT);
-        Bind(wxEVT_MENU,[this](wxCommandEvent&){wxMessageBox(wxString::FromUTF8("Open Electribe 0.1.0\nC++ and wxWidgets\n\nSample, slice, pattern, song and global settings editor for Korg ESX-1 libraries.\nSample playback; pattern and song playback are not included in this version.\nUndo/redo and saving ESX copies.\nNot yet tested on ESX-1 hardware."),"Open Electribe",wxOK|wxICON_INFORMATION,this);},wxID_ABOUT);
+        Bind(wxEVT_MENU,[this](wxCommandEvent&){wxMessageBox(wxString::FromUTF8("ESX Library Editor 0.1.0\nC++ and wxWidgets\n\nSample, slice, pattern, song and global settings editor for Korg ESX-1 libraries.\nSample playback; pattern and song playback are not included in this version.\nUndo/redo and saving ESX copies.\nNot yet tested on ESX-1 hardware."),"ESX Library Editor",wxOK|wxICON_INFORMATION,this);},wxID_ABOUT);
         Bind(wxEVT_TIMER,&Editor::tick,this);
         Bind(wxEVT_CLOSE_WINDOW,[this](wxCloseEvent& e){
             if(!e.CanVeto()) { stop(); cleanup(); Destroy(); return; }
@@ -291,7 +291,7 @@ public:
 
         auto* root=new wxPanel(this); auto* box=new wxBoxSizer(wxVERTICAL); root->SetSizer(box);
         auto* header=new wxPanel(root); auto* hs=new wxBoxSizer(wxHORIZONTAL); auto* titles=new wxBoxSizer(wxVERTICAL);
-        titles->Add(label(header,"Open Electribe",22,true),0,wxBOTTOM,3);
+        titles->Add(label(header,"ESX Library Editor",22,true),0,wxBOTTOM,3);
         titles->Add(label(header,"Libraries and samples for the Korg ESX-1",0,false,true)); hs->Add(titles,1,wxALIGN_CENTER_VERTICAL);
         header->SetSizer(hs); box->Add(header,0,wxEXPAND|wxALL,20);
         tabs_=new wxNotebook(root,wxID_ANY); makeSamples(); makePatterns(); makeSongs(); makeGlobals();
@@ -811,7 +811,7 @@ private:
             },[this]{queueFileDialog(FilePurpose::SaveEsx);});
         documentWindow_->update(pathOf(file.GetFullPath()),dirty);
 #else
-        SetTitle((dirty?"* ":"")+wxString::FromUTF8("Open Electribe — ")+file.GetFullName());
+        SetTitle((dirty?"* ":"")+wxString::FromUTF8("ESX Library Editor — ")+file.GetFullName());
 #endif
         refreshFooterTooltip();
     }
@@ -1339,7 +1339,7 @@ public:
     }
     bool OnInit() override {
         if(!wxApp::OnInit()) return false;
-        SetAppName("Open Electribe"); frame_=new Editor; frame_->Show(); SetTopWindow(frame_);
+        SetAppName("ESX Library Editor"); frame_=new Editor; frame_->Show(); SetTopWindow(frame_);
         if(!startup_.empty()) CallAfter([this]{frame_->load(startup_);});
         return true;
     }

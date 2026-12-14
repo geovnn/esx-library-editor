@@ -153,7 +153,7 @@ void editingChecks() {
     rejected([&]{parsed.relocateOrigin(movedAgain);},"A memory-only document must not acquire an unrelated origin");
     bool temporaryFound=false;
     for(const auto& item:std::filesystem::directory_iterator(box.path))
-        if(item.path().filename().string().find(".open-electribe-")==0) temporaryFound=true;
+        if(item.path().filename().string().find(".esx-library-editor-")==0) temporaryFound=true;
     check(!temporaryFound,"Temporary save files must be removed after completion");
 }
 }

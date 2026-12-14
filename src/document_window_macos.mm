@@ -5,7 +5,7 @@
 
 namespace {
 NSError* documentError(NSString* message) {
-    return [NSError errorWithDomain:@"OpenElectribe.Document" code:1
+    return [NSError errorWithDomain:@"ESXLibraryEditor.Document" code:1
         userInfo:@{NSLocalizedDescriptionKey:message}];
 }
 }
@@ -24,7 +24,7 @@ NSError* documentError(NSString* message) {
 + (BOOL)autosavesInPlace { return YES; }
 + (BOOL)autosavesDrafts { return NO; }
 + (NSSet<NSString*>*)keyPathsForValuesAffectingDocumentEdited { return [NSSet setWithObject:@"contentEdited"]; }
-+ (NSArray<NSString*>*)readableTypes { return @[@"local.openelectribe.esx"]; }
++ (NSArray<NSString*>*)readableTypes { return @[@"local.esxlibraryeditor.esx"]; }
 + (NSArray<NSString*>*)writableTypes { return [self readableTypes]; }
 - (NSString*)fileNameExtensionForType:(NSString*)type saveOperation:(NSSaveOperationType)operation { return @"esx"; }
 - (NSString*)autosavingFileType { return self.fileType; }
@@ -128,7 +128,7 @@ public:
         frame_=frame;
         NSView* view=frame->GetHandle(); window_=view.window;
         NSURL* url=[NSURL fileURLWithPath:[NSString stringWithUTF8String:file.u8string().c_str()]];
-        document_=[[ESXTitleDocument alloc] initWithContentsOfURL:url ofType:@"local.openelectribe.esx" error:nil];
+        document_=[[ESXTitleDocument alloc] initWithContentsOfURL:url ofType:@"local.esxlibraryeditor.esx" error:nil];
         document_.available=^BOOL { return available(); };
         document_.relocated=^(NSURL* url) { relocated(std::filesystem::u8path(url.path.UTF8String)); };
         document_.saveCopy=^{saveCopy();};

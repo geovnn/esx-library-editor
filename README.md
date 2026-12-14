@@ -1,4 +1,4 @@
-# Open Electribe · 0.1.0
+# ESX Library Editor · 0.1.0
 
 A C++ editor with a native wxWidgets interface for Korg ESX-1 and ESX-1SD libraries.
 
@@ -109,7 +109,7 @@ The sequencer uses compact controls to show all 16 rows in a normal window; the 
 
 On macOS the title shows the file’s name and native icon: the arrow next to the title opens the AppKit panel with name, Finder tags and location, as in TextEdit. Cmd+click on the title opens the path menu. “File → Rename Library…” and “File → Move Library…” give access to the corresponding operations. The name must keep the .esx extension; moving never replaces an existing destination.
 
-Name and location act on the file associated with the window; tags are Finder metadata of the same file. These operations keep the ESX data and the history: sample changes stay in memory until “Save ESX Copy”. AppKit may save its own metadata by writing back to the file the same bytes already on disk, without serializing the sample changes. Pending metadata are completed before closing, changing library or saving a copy. After “Save ESX Copy” the panel represents the saved copy. On Windows and Linux the title stays “Open Electribe — name.esx” with an asterisk for pending changes.
+Name and location act on the file associated with the window; tags are Finder metadata of the same file. These operations keep the ESX data and the history: sample changes stay in memory until “Save ESX Copy”. AppKit may save its own metadata by writing back to the file the same bytes already on disk, without serializing the sample changes. Pending metadata are completed before closing, changing library or saving a copy. After “Save ESX Copy” the panel represents the saved copy. On Windows and Linux the title stays “ESX Library Editor — name.esx” with an asterisk for pending changes.
 
 To rename: edit the sample title directly, above the waveform. The slot stays separate and cannot be edited. Return or a focus change confirms, Esc discards unconfirmed text. The name accepts 1 to 8 printable ASCII characters, not only spaces; an invalid name restores the previous one with a message. “Rename Sample…”, a double-click on the row and F2 activate the same editable title. Renaming supports Undo/Redo; the save commands also confirm text still being edited. “Save ESX Copy…” (Cmd/Ctrl+S) opens the destination dialog; an earlier copy can be replaced only after confirming in the dialog. Saving keeps the undo/redo history.
 

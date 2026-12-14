@@ -40,14 +40,14 @@ public:
 #ifdef _WIN32
         std::random_device random;
         for(int i=0;i<32;++i) {
-            path=folder/(L".open-electribe-"+std::to_wstring(random())+L".tmp");
+            path=folder/(L".esx-library-editor-"+std::to_wstring(random())+L".tmp");
             handle=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
             if(handle!=INVALID_HANDLE_VALUE) return;
             if(GetLastError()!=ERROR_FILE_EXISTS) ioError("Cannot create the temporary file");
         }
         ioError("Cannot create the temporary file");
 #else
-        auto pattern=(folder/".open-electribe-XXXXXX").string();
+        auto pattern=(folder/".esx-library-editor-XXXXXX").string();
         std::vector<char> chars(pattern.begin(),pattern.end()); chars.push_back(0);
         handle=mkstemp(chars.data());
         if(handle<0) ioError("Cannot create the temporary file");

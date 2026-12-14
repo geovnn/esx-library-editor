@@ -1,6 +1,6 @@
 # Stato e prossimi passi
 
-> **Branch `release` — Open Electribe 0.1.0.** Questo branch contiene la prima
+> **Branch `release` — ESX Library Editor 0.1.0.** Questo branch contiene la prima
 > release: editor di campioni (con slice), pattern, song e impostazioni globali,
 > con il solo ascolto dei campioni. Il codice di riproduzione di pattern e song
 > (`pattern_playback.*`, `pattern_effects.*`, `song_playback.*`,
@@ -96,7 +96,7 @@ Sono passati 126 controlli automatici del motore. Il confronto indipendente sul 
 
 ## Collaudo UI 0.4
 
-Completato il 9 dicembre 2026 con la build arm64 e identificatore distinto `local.openelectribe.editor.preview04`, per evitare conflitti con le altre versioni locali.
+Completato il 9 dicembre 2026 con la build arm64 e identificatore distinto `local.esxlibraryeditor.editor.preview04`, per evitare conflitti con le altre versioni locali.
 
 - Mono: sostituito lo slot 000 BD-1 (32000 Hz, 8488 frame) con un WAV mono a 22050 Hz di 22050 frame. Conservati nome, livello, conteggio di 200 campioni e 134 assegnazioni; verificati annulla/ripristina e titolo modificato. La copia salvata dalla UI è stata riaperta; un secondo salvataggio dalla UI è identico byte per byte. Il verificatore indipendente conferma i 199 altri campioni invariati.
 - Stereo: aperta dalla UI la copia 0.3 da 201 campioni; un WAV mono per 000S è stato rifiutato senza modifiche. Sostituito DEMO-ST con un WAV stereo a 32000 Hz, 40000 frame (1,25 s). Verificati ascolti del confronto e stop senza errori, annulla/ripristina, conteggi e nome, salvataggio, riapertura dal pannello Apri ed export. Il PCM esportato coincide con l’ingresso e i 200 altri campioni sono invariati. Annulla nel confronto mantiene lo stato salvato.
@@ -106,7 +106,7 @@ Nel passaggio confronto→salvataggio i pannelli come sheet hanno impedito l’a
 
 ## Collaudo UI 0.5
 
-Completato il 9 dicembre 2026 con identificatore Preview distinto `local.openelectribe.editor.preview05`. Selezionati gli slot 000 e 001 con Maiusc+freccia: anteprima di 0,100 MiB audio e 102,64 KiB nel file, con 145 pattern unici coinvolti. Il pulsante Elimina resta disabilitato finché non viene confermata la permanenza dei riferimenti a slot vuoti. Annulla mantiene libreria e selezione; applicare passa da 200 a 198 campioni, con slot iniziale 002. Un solo annulla/ripristina recupera o rimuove entrambi i campioni e ripristina lo stato modificato corretto. La copia ESX salvata si riapre dalla UI con 198 campioni, tutti verificati indipendentemente.
+Completato il 9 dicembre 2026 con identificatore Preview distinto `local.esxlibraryeditor.editor.preview05`. Selezionati gli slot 000 e 001 con Maiusc+freccia: anteprima di 0,100 MiB audio e 102,64 KiB nel file, con 145 pattern unici coinvolti. Il pulsante Elimina resta disabilitato finché non viene confermata la permanenza dei riferimenti a slot vuoti. Annulla mantiene libreria e selezione; applicare passa da 200 a 198 campioni, con slot iniziale 002. Un solo annulla/ripristina recupera o rimuove entrambi i campioni e ripristina lo stato modificato corretto. La copia ESX salvata si riapre dalla UI con 198 campioni, tutti verificati indipendentemente.
 
 Verificati eliminazione singola di 011 senza assegnazioni e relativo Annulla; ricerca BD- con Seleziona visibili limitato ai 19 risultati; selezione di tutti i 198 campioni, eliminazione totale, memoria zero e comandi di campione disabilitati; recupero dell’intera libreria con un solo Annulla. Sulla build finale verificati anche eliminazione stereo di 000S da una copia a 201 campioni, annulla/ripristina e salvataggio su un nuovo file a 200 campioni. Il verificatore indipendente conferma 200 sopravvissuti invariati, 160040 byte recuperati e i metadati dello slot eliminato vuoti.
 
@@ -491,7 +491,7 @@ Verifiche macOS: 4845 controlli in 10 suite CTest. I 21 nuovi controlli del play
 
 ## Selezione e appunti dei blocchi di step — 13 dicembre 2026
 
-Sviluppo isolato sul branch `feature/step-blocks`, nel worktree `/Users/giovanni/orca/workspaces/open-electribe/step-blocks`, base `3a55954`, senza modificare il worktree e la build dell’agente impegnato sul timestretch.
+Sviluppo isolato sul branch `feature/step-blocks`, nel worktree `<worktrees>/step-blocks`, base `3a55954`, senza modificare il worktree e la build dell’agente impegnato sul timestretch.
 
 Motore: `src/step_block.cpp`, tipi `StepBlockRegion`/`StepBlock` e API `copyPatternStepBlock`, `clearPatternStepBlock`, `patternStepBlockPasteProblem`, `pastePatternStepBlock`. Rettangoli fino a 16 righe × 128 step; colonne musicali che saltano Last step, limiti entro Length, compatibilità per formato della riga (trigger, Keyboard, Audio In), snapshot indipendente dal documento sorgente. Paste/Clear atomici tramite la cronologia comune e scrittura dei soli bit/byte previsti. Clear/Taglia conservano nota e gate; Incolla conserva anche i dati degli step spenti. Incolla sovrapposto corretto, nessun troncamento, nessuna modifica a PCM, assegnazioni, parametri o motion.
 
@@ -504,7 +504,7 @@ Integrazione in `main` con lo stretch di `06be303`: conflitto limitato alle sezi
 
 ## Editor manuale delle slice — 13 dicembre 2026
 
-Sviluppato su `feature/slice-editor`, base `10aa420`, worktree `/Users/giovanni/orca/workspaces/open-electribe/slice-editor`; main e i worktree del timestretch e dei blocchi non modificati.
+Sviluppato su `feature/slice-editor`, base `10aa420`, worktree `<worktrees>/slice-editor`; main e i worktree del timestretch e dei blocchi non modificati.
 
 `src/sample_slices.cpp` aggiunge override di soli metadati (3 byte dell’intestazione e tabella mono da 2048 byte), composti dopo i repack audio. La cronologia registra questi override insieme ai byte dei riferimenti Drum/Keyboard. Confini inclusivi, divisione interna, unione della successiva anche attraverso un intervallo vuoto, creazione manuale su mono e durata 1–128 step; limite 128 regioni, rifiuto atomico di sovrapposizioni, regioni vuote e fuori audio. Trasferimenti, appunti, sostituzione, eliminazione e punto di salvataggio compongono i nuovi override e li ripristinano con Annulla. PCM e header audio non riscritti per le sole slice.
 
@@ -528,7 +528,7 @@ Integrazione con l’editor delle slice (`147300e`): conflitti solo nelle righe 
 
 ## Playback delle Song — 13 dicembre 2026
 
-Sviluppo isolato su `feature/song-playback`, base `84e7fb9`, worktree `/Users/giovanni/orca/workspaces/open-electribe/song-playback`. Main e gli altri worktree non modificati.
+Sviluppo isolato su `feature/song-playback`, base `84e7fb9`, worktree `<worktrees>/song-playback`. Main e gli altri worktree non modificati.
 
 `src/song_playback.*`: preparazione di tutte le posizioni raggiungibili, rilevamento dei cicli Next Song, cache delle istantanee e PCM condiviso, segmenti ai confini degli eventi di controllo/tempo/mute. Tempo lock, mantenimento del tempo sui pattern ripetuti, trasposizione solo Keyboard, Mute hold, Solo e reset dei controlli quando cambia pattern. Eventi letti dai byte effettivi con `Document::songEvents`, ora API pubblica in sola lettura. Supportate note registrate (ordine delle parti della TABLE18/19 convertito in righe del renderer), gate a 16 bit, Accent, controlli delle parti e FX, Motion status/SW, FX Chain, mute/solo e tempo. Priorità sugli step/motion del pattern e interpolazione Smooth dei controlli; ultimo valore mantenuto, senza ritorno al primo al termine della posizione. Dati mascherati conservati e ignorati nell’ascolto. Nessuna modifica a Document, cronologia o PCM. Limite di 256 MiB ai metadati preparati.
 

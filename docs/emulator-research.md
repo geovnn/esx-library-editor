@@ -1,6 +1,6 @@
 # Emulatore come strumento di ricerca
 
-Decisione dell’utente del 14 dicembre 2026: Open Electribe resta un editor di
+Decisione dell’utente del 14 dicembre 2026: ESX Library Editor resta un editor di
 libreria ESX-1 con editor Pattern e motore audio interno C++. NewTribe-SX viene
 usato esclusivamente per documentare informazioni ancora sconosciute.
 
