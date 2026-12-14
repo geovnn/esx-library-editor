@@ -208,6 +208,70 @@ double fundamental(const std::vector<float>& x, double rate) {
     return nan;
 }
 
+std::vector<double> harmonicLevels(const Signal& s, double from, double seconds, double f0, double maxHz) {
+    std::size_t n = 1;
+    while (double(n) < seconds * s.rate) n <<= 1;
+    n >>= 1;   // the largest power of two inside the stretch
+    const auto first = std::ptrdiff_t(from * s.rate);
+    std::vector<std::complex<double>> a(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto f = first + std::ptrdiff_t(i);
+        double x = 0;
+        if (f >= 0 && std::size_t(f) < s.frames())
+            for (int c = 0; c < s.channels; ++c) x += s.samples[std::size_t(f) * std::size_t(s.channels) + std::size_t(c)] / double(s.channels);
+        a[i] = x * (0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(n)));
+    }
+    fft(a);
+    const double binHz = s.rate / double(n);
+    auto magnitude = [&](double hz, double reach) {
+        const auto centre = std::ptrdiff_t(std::llround(hz / binHz)), r = std::ptrdiff_t(std::ceil(reach / binHz));
+        double m = 0;
+        for (auto k = std::max<std::ptrdiff_t>(1, centre - r); k <= centre + r && std::size_t(k) < n / 2; ++k) m = std::max(m, std::abs(a[std::size_t(k)]));
+        return m;
+    };
+    std::vector<double> out;
+    for (int h = 1; h * f0 <= maxHz && h * f0 < s.rate / 2 - f0; ++h) {
+        const double level = magnitude(h * f0, std::max({2 * binHz, f0 * 0.02, h * f0 * 0.002}));   // f0 known to ~3 cents
+        const double between = std::max(magnitude((h + 0.5) * f0, f0 * 0.1), magnitude((h - 0.5) * f0, f0 * 0.1));
+        out.push_back(level > 0 && level > between * std::pow(10.0, 0.5) ? 20 * std::log10(level) : nan);
+    }
+    return out;
+}
+
+FilterShape lowPassShape(const std::vector<double>& r, double f0) {
+    FilterShape shape{nan, nan, nan, nan};
+    std::size_t peak = r.size();
+    for (std::size_t i = 0; i < r.size(); ++i)
+        if (!std::isnan(r[i]) && (peak == r.size() || r[i] > r[peak])) peak = i;
+    if (peak == r.size()) return shape;
+    shape.peakDb = r[peak];
+    shape.peakHz = double(peak + 1) * f0;
+    // First fall below -3 dB after the peak, between valid harmonics.
+    std::size_t last = peak;
+    for (std::size_t i = peak + 1; i < r.size(); ++i) {
+        if (std::isnan(r[i])) continue;
+        if (r[i] < -3 && r[last] >= -3) {
+            const double t = (r[last] + 3) / (r[last] - r[i]);
+            shape.cutoffHz = f0 * std::exp(std::log(double(last + 1)) + t * (std::log(double(i + 1)) - std::log(double(last + 1))));
+            break;
+        }
+        last = i;
+    }
+    double mx = 0, my = 0, count = 0;
+    std::vector<std::pair<double, double>> points;
+    for (std::size_t i = peak + 1; i < r.size(); ++i)
+        if (!std::isnan(r[i]) && r[i] <= -6 && r[i] >= -40) points.emplace_back(std::log2(double(i + 1) * f0), r[i]);
+    for (const auto& [x, y] : points) { mx += x; my += y; ++count; }
+    if (count >= 3) {
+        mx /= count;
+        my /= count;
+        double xy = 0, xx = 0;
+        for (const auto& [x, y] : points) { xy += (x - mx) * (y - my); xx += (x - mx) * (x - mx); }
+        if (xx > 0) shape.slope = xy / xx;
+    }
+    return shape;
+}
+
 Comparison compareRecording(const Signal& expectedIn, const Signal& recordedIn, double start, double maxLatency) {
     const double rate = expectedIn.rate;
     const auto expected = stereoAt(expectedIn, rate);

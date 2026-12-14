@@ -50,8 +50,16 @@ void valveForceCurve(double gain,double& l,double& r) noexcept {
         *x+=(y-*x)*wet;
     }
 }
-double filterCutoffHz(double knob) {return 20.*std::exp2(std::clamp(knob,0.,127.)/127.*10.);}
-double filterDamping(int resonance) {return 2./std::pow(30.,std::clamp(resonance,0,127)/127.);}
+FilterCoefficients filterCoefficients(double cutoff,double resonance) {
+    // Fitted on the ESX-1's response to a Saw, harmonic by harmonic, at 50
+    // cutoff, resonance and type settings (0.6 dB rms): f grows with the
+    // square of Cutoff up to 1.02 (7.5 kHz, reached at about 115); Resonance
+    // narrows the filter, raises its frequency up to 1.77 times and lowers
+    // the input by up to 11 dB.
+    const double c=std::clamp(cutoff,0.,127.),r=std::clamp(resonance,0.,127.)/127.;
+    const double f0=std::min(7.667e-5*c*c,1.0177);
+    return {f0*(1.+0.7736*r),std::max((1.8212-0.7978*f0)*std::pow(1.-r,2.0982),0.012),1.-0.7803*r};
+}
 double modulationHz(int speed) {return 0.1*std::pow(300.,std::clamp(speed,0,127)/127.);}
 double modulationSyncNotes(int speed) {
     static constexpr double notes[]={8,6,4,3,2,1.5,1,0.75,0.5,0.375,1./3,0.25,0.1875,1./6,0.125,1./12,0.0625,1./24,1./32,1./64};
@@ -116,7 +124,7 @@ PatternPlayback::Part makePart(const PatternPlayback::Part& shell,const Raw& raw
     part.holdFrames=keyboard?std::numeric_limits<double>::infinity():gateEgSeconds(value(P::EgTime))*rate;
     const int filterType=value(P::FilterType),cutoff=std::clamp(value(P::Cutoff),0,127);
     part.filterEg=std::clamp(value(P::EgIntensity),1,127)-64;
-    part.cutoff=cutoff;part.damping=filterDamping(value(P::Resonance));
+    part.cutoff=cutoff;part.resonance=std::clamp(value(P::Resonance),0,127);
     // Modulation; Mod Type 5..7 and Mod Dest 4..7 aren't defined.
     part.modType=value(P::ModType);part.modDest=value(P::ModDest);
     part.modEnabled=part.modType>=0 && part.modType<=4 && part.modDest>=0 && part.modDest<=3;
@@ -126,10 +134,11 @@ PatternPlayback::Part makePart(const PatternPlayback::Part& shell,const Raw& raw
     const int speed=value(P::ModSpeed);
     part.modFrames=part.bpmSync?modulationSyncNotes(speed)*part.wholeFrames:rate/modulationHz(speed);
     part.glideFrames=keyboard?glideSteps(value(P::Glide))*stepFrames:0.;
-    // Filter: a fully open LPF (127) or HPF (0) without EG, cutoff
-    // modulation or a Smooth filter motion leaves the sound unchanged and
-    // is skipped.
-    const bool open=!smoothFilter && part.filterEg==0 && !(part.modDest==1 && part.modDepth!=0) && ((filterType==0 && cutoff==127) || (filterType==1 && cutoff==0));
+    // Filter: a fully open LPF (127, flat within 1 dB) or HPF (0) without
+    // resonance, EG, cutoff modulation or a Smooth filter motion leaves
+    // the sound unchanged and is skipped.
+    const bool open=!smoothFilter && part.resonance==0 && part.filterEg==0 && !(part.modDest==1 && part.modDepth!=0) &&
+                    ((filterType==0 && cutoff==127) || (filterType==1 && cutoff==0));
     part.filter=filterType>=0 && filterType<=3 && !open?filterType:-1;
     part.fxSend=lr && value(P::FxSend)>0?std::clamp(value(P::FxSelect),0,2):-1;
     part.individual=!lr;
@@ -335,7 +344,7 @@ void PatternRenderer::validate(const PatternPlayback& data) {
         if(p.sample.start>p.sample.end || p.sample.end>=p.audio->frames() || !std::isfinite(p.gain) || !std::isfinite(p.pan) || !(p.egFrames>0) || !(p.holdFrames>0) || (p.stereo && p.audio->channels!=2) ||
             (p.sample.loop && (*p.sample.loop<p.sample.start || *p.sample.loop>=p.sample.end)))
             throw std::runtime_error("Campione del playback non valido.");
-        if(p.filter<-1 || p.filter>3 || !(p.cutoff>=0 && p.cutoff<=127) || !(p.damping>0 && p.damping<=2) || !(p.filterEg>=-63 && p.filterEg<=63))
+        if(p.filter<-1 || p.filter>3 || !(p.cutoff>=0 && p.cutoff<=127) || !(p.resonance>=0 && p.resonance<=127) || !(p.filterEg>=-63 && p.filterEg<=63))
             throw std::runtime_error("Filtro del playback non valido.");
         if(p.modType<0 || p.modType>4 || p.modDest<0 || p.modDest>3 || !(p.modDepth>=-63 && p.modDepth<=63) || !(p.modFrames>=1) || !std::isfinite(p.modFrames) ||
             !(p.glideFrames>=0) || !std::isfinite(p.glideFrames))
@@ -447,7 +456,7 @@ double curveAt(const std::array<float,patternStepCount>& values,const PatternPla
 }
 }
 PatternRenderer::Live PatternRenderer::live(const PatternPlayback& data,const PatternPlayback::Part& p,std::size_t part,double local) const noexcept {
-    Live live{p.gain,p.pan,p.pitch,p.cutoff,p.damping,p.filterEg,p.egFrames,p.modDepth,p.modFrames,p.holdFrames};
+    Live live{p.gain,p.pan,p.pitch,p.cutoff,p.resonance,p.filterEg,p.egFrames,p.modDepth,p.modFrames,p.holdFrames};
     using P=PartParameter;
     for(const auto& c:data.curves) {
         if(std::size_t(c.part)!=part) continue;
@@ -457,7 +466,7 @@ PatternRenderer::Live PatternRenderer::live(const PatternPlayback& data,const Pa
             case P::Pan: live.pan=value<64?(value-64)/64.:(value-64)/63.;break;
             case P::Pitch: if(part!=9 && part!=10) live.pitch=drumPitch(value);break;
             case P::Cutoff: live.cutoff=value;break;
-            case P::Resonance: live.damping=2./std::pow(30.,value/127.);break;
+            case P::Resonance: live.resonance=value;break;
             case P::EgIntensity: live.filterEg=std::max(1.,value)-64.;break;
             case P::EgTime:
                 live.egFrames=ampEgSeconds(int(std::lround(value)))*data.rate;
@@ -646,18 +655,23 @@ void PatternRenderer::filter(Voice& v,const PatternPlayback::Part& p,const Live&
     // 127 holds the offset. Curve and range are estimates.
     double knob=L.cutoff+offset;
     if(L.filterEg!=0) knob+=L.filterEg*2.*(std::isfinite(L.egFrames)?std::exp(-4.60517*double(v.age)/L.egFrames):1.);
-    const double rate=current().rate,hz=std::min(filterCutoffHz(knob),0.45*rate);
-    // Trapezoidal state variable filter: stable while the cutoff moves.
-    const double g=std::tan(3.14159265358979323846*hz/rate),k=L.damping;
-    const double a1=1./(1.+g*(g+k)),a2=g*a1,a3=g*a2;
+    // Chamberlin state variable filter, as on the ESX-1 (at 44.1 kHz); at
+    // other rates f is moved to the same frequency. s1 = band, s2 = low.
+    const auto k=filterCoefficients(knob,L.resonance);
+    const double rate=current().rate,pi=3.14159265358979323846;
+    double f=k.f;
+    if(rate!=44100) f=2.*std::sin(pi*std::min(44100./pi*std::asin(std::min(f,1.99)/2.),0.45*rate)/rate);
+    const double q=std::min(k.q,0.9*(2./f-f/2.));   // stable at any rate
     auto run=[&](double x,int c) {
-        const double v3=x-v.s2[c],band=a1*v.s1[c]+a2*v3,low=v.s2[c]+a2*v.s1[c]+a3*v3;
-        v.s1[c]=2.*band-v.s1[c];v.s2[c]=2.*low-v.s2[c];
+        x*=k.gain;
+        v.s2[c]+=f*v.s1[c];
+        const double high=x-v.s2[c]-q*v.s1[c];
+        v.s1[c]+=f*high;
         switch(p.filter) {
-            case 0: return low;
-            case 1: return x-k*band-low;
-            case 2: return k*band; // unity gain at the cutoff
-            default: return x+band; // BPF+: the band added to the dry sound
+            case 0: return v.s2[c];
+            case 1: return high;
+            case 2: return v.s1[c];
+            default: return x+v.s1[c]; // BPF+: the band added to the dry sound
         }
     };
     l=run(l,0);r=p.stereo?run(r,1):l;

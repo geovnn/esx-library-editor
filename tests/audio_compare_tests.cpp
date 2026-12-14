@@ -150,6 +150,38 @@ void decaySlopes() {
     check(near(c.events[2].expectedDecayRate, 0, 0.1) && near(c.events[2].recordedDecayRate, 0, 0.3), "held tone");
 }
 
+void filterResponse() {
+    // A 100 Hz saw, open and through a known response: one-pole-like
+    // shape with -3 dB at 1 kHz and -12 dB/octave above, plus a +6 dB peak.
+    const double f0 = 100;
+    auto tone = [&](auto gain) {
+        auto s = silence(1.5, 48000);
+        for (int h = 1; h * f0 < 20000; ++h)
+            for (std::size_t i = 0; i < s.frames(); ++i) {
+                const double v = gain(h * f0) / h * 0.3 * std::sin(2 * M_PI * h * f0 * double(i) / 48000);
+                s.samples[i * 2] += float(v);
+                s.samples[i * 2 + 1] += float(v);
+            }
+        return s;
+    };
+    auto response = [](double hz) {
+        const double x = hz / 1000;
+        return 1 / std::sqrt(1 + x * x * x * x) * (1 + std::exp(-std::pow(std::log2(hz / 700), 2) * 8));   // second order, bump near 700 Hz
+    };
+    const auto open = esx::hw::harmonicLevels(tone([](double) { return 1.0; }), 0.2, 1.0, f0, 16000);
+    const auto filtered = esx::hw::harmonicLevels(tone(response), 0.2, 1.0, f0, 16000);
+    check(open.size() == filtered.size() && open.size() >= 150, "harmonics up to 16 kHz");
+    std::vector<double> r(open.size());
+    for (std::size_t i = 0; i < r.size(); ++i) r[i] = filtered[i] - open[i];
+    check(near(r[0], 20 * std::log10(response(100)), 0.1) && near(r[49], 20 * std::log10(response(5000)), 0.3), "response read at the harmonics");
+    const auto shape = esx::hw::lowPassShape(r, f0);
+    double expectedCut = 0;
+    for (double hz = 700; hz < 5000; hz += 1) if (20 * std::log10(response(hz)) < -3) { expectedCut = hz; break; }
+    check(near(shape.cutoffHz, expectedCut, expectedCut * 0.03), "cutoff " + std::to_string(shape.cutoffHz) + " / " + std::to_string(expectedCut));
+    check(near(shape.peakHz, 700, 1) && near(shape.peakDb, 20 * std::log10(response(700)), 0.2), "resonance peak");
+    check(near(shape.slope, -12, 1.5), "slope " + std::to_string(shape.slope));
+}
+
 void missingAndMute() {
     const std::vector<Event> events{{0, 1000, 0.5, 0.5, 0.01}, {0.5, 1000, 0.5, 0.5, 0.01}};
     const auto expected = expectedOf(events, 1);
@@ -172,6 +204,7 @@ int main() {
         pitchAndSpectrum();
         heldLonger();
         decaySlopes();
+        filterResponse();
         missingAndMute();
     } catch (const std::exception& e) {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << '\n';

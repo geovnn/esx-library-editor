@@ -219,7 +219,8 @@ std::vector<TestPattern> makeTestPatterns(const Document& library, int rate, int
     // for 5 ms levels); two notes at 60 BPM, or one at 30 BPM for the slow
     // ones so their tails don't overlap the next note.
     const int c5 = 72;
-    for (auto [first, second] : {std::pair{0, 8}, std::pair{16, 24}, std::pair{40, 48}, std::pair{56, 72}, std::pair{80, 88}, std::pair{104, 112}}) {
+    for (const auto& pair : {std::pair{0, 8}, std::pair{16, 24}, std::pair{40, 48}, std::pair{56, 72}, std::pair{80, 88}, std::pair{104, 112}}) {
+        const int first = pair.first, second = pair.second;
         char code[16];
         std::snprintf(code, sizeof code, "EG%03d-%02d", first, second % 100);
         build(code, 600, "Keyboard 1 SynSin Amp EG EG Time " + std::to_string(first) + " sullo step 1, Keyboard 2 EG Time " + std::to_string(second) +
@@ -255,6 +256,34 @@ std::vector<TestPattern> makeTestPatterns(const Document& library, int rate, int
               param(drum1 + 1, PartParameter::EgTime, 80, "EG Time");
               for (int p : {drum1, drum1 + 1}) param(p, PartParameter::AmpEg, 1, "Amp EG");
           });
+    // Filter responses: Saw at C2 (harmonics every 65.4 Hz), two notes at
+    // 60 BPM (steps 1 and 9) held 1.75 s, compared harmonic by harmonic
+    // with the open filter (FLTREF, first note). Type 0..3 = LPF/HPF/BPF/BPF+.
+    auto filtered = [&](int part, int step, int type, int cutoff, int resonance) {
+        note(part, samples.saw, step, 36, gate7Steps);
+        param(part, PartParameter::FilterType, type, "tipo di filtro");
+        param(part, PartParameter::Cutoff, cutoff, "cutoff");
+        param(part, PartParameter::Resonance, resonance, "risonanza");
+    };
+    struct Filter { const char* code; int type1, cutoff1, res1, type2, cutoff2, res2; };
+    static const char* types[] = {"LPF", "HPF", "BPF", "BPF+"};
+    for (const auto& f : {Filter{"FLTREF", 0, 127, 0, 0, 0, 0}, Filter{"FLT16-32", 0, 16, 0, 0, 32, 0}, Filter{"FLT48-64", 0, 48, 0, 0, 64, 0},
+                          Filter{"FLT80-96", 0, 80, 0, 0, 96, 0}, Filter{"FLT104", 0, 104, 0, 0, 116, 0}, Filter{"RES0-40", 0, 64, 0, 0, 64, 40},
+                          Filter{"RES80-27", 0, 64, 80, 0, 64, 127}, Filter{"RESC3296", 0, 32, 110, 0, 96, 110}, Filter{"FTYPE1", 1, 64, 0, 2, 64, 0},
+                          Filter{"FTYPE2", 3, 64, 0, 1, 96, 0},
+                          Filter{"FLT4-8", 0, 4, 0, 0, 8, 0}, Filter{"FLT24-40", 0, 24, 0, 0, 40, 0}, Filter{"FLT56-72", 0, 56, 0, 0, 72, 0},
+                          Filter{"FLT88-12", 0, 88, 0, 0, 112, 0}, Filter{"RES20-60", 0, 64, 20, 0, 64, 60}, Filter{"RES100", 0, 64, 100, 0, 64, 120},
+                          Filter{"RESC1648", 0, 16, 110, 0, 48, 110}, Filter{"RESC8012", 0, 80, 110, 0, 112, 110}, Filter{"RES127C", 0, 32, 127, 0, 96, 127},
+                          Filter{"FTYPE3", 1, 32, 0, 2, 32, 0}, Filter{"FTYPE4", 3, 32, 0, 3, 96, 0}, Filter{"FTYPE5", 1, 64, 80, 2, 64, 80},
+                          Filter{"FTYPE6", 2, 96, 0, 1, 48, 0}, Filter{"FLT120-6", 0, 120, 0, 0, 126, 0}, Filter{"FLT124", 0, 124, 0, 0, 127, 100}}) {
+        std::string what = "Keyboard 1 Saw C2 " + std::string(types[f.type1]) + " Cutoff " + std::to_string(f.cutoff1) + " Resonance " + std::to_string(f.res1) +
+                           " sullo step 1, Keyboard 2 Saw C2 " + types[f.type2] + " Cutoff " + std::to_string(f.cutoff2) + " Resonance " + std::to_string(f.res2) +
+                           " sullo step 9; gate 7 step; 60 BPM.";
+        build(f.code, 600, what, "Risposta del filtro armonica per armonica, rispetto al filtro aperto (FLTREF).", [&, f] {
+            filtered(keyboard1, 0, f.type1, f.cutoff1, f.res1);
+            filtered(keyboard2, 8, f.type2, f.cutoff2, f.res2);
+        });
+    }
     return out;
 }
 

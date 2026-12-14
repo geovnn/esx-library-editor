@@ -25,11 +25,12 @@ double gateEgSeconds(int raw);
 // vacuum tubes). Above 0 small sounds get up to twice as loud and peaks are
 // rounded off; 0 returns the input.
 void valveForceCurve(double gain,double& l,double& r) noexcept;
-// Filter cutoff 0..127 (fractions allowed) in Hz: 20 Hz to about 20 kHz,
-// ten octaves on an exponential scale (estimate; not documented by Korg).
-double filterCutoffHz(double knob);
-// Damping (1/Q) of Resonance 0..127: Q from 0.5 to 15 (estimate).
-double filterDamping(int resonance);
+// Filter as measured on the ESX-1: a Chamberlin state variable filter
+// running at 44.1 kHz. Cutoff 0..127 (fractions allowed, for EG and
+// modulation) and Resonance 0..127 give its frequency coefficient f (on
+// the ESX-1's 44.1 kHz), damping q and the gain at the filter's input.
+struct FilterCoefficients {double f,q,gain;};
+FilterCoefficients filterCoefficients(double cutoff,double resonance);
 // Mod Speed 0..127 without BPM Sync in Hz: 0.1 to 30 Hz, exponential
 // (estimate). With BPM Sync: the cycle in whole notes, from 8/1 (0) to
 // 1/64 (127) in 20 equal ranges (estimate; the manual gives 8/1~1/64).
@@ -53,10 +54,10 @@ struct PatternPlayback {
         // which follow their gate, and for EG Time 127).
         double holdFrames=std::numeric_limits<double>::infinity();
         // Filter (TABLE6/7): 0..3 = LPF/HPF/BPF/BPF+, -1 = none (an open
-        // LPF or HPF without EG). cutoff 0..127; damping from
-        // filterDamping(); filterEg = EG Int -63..63.
+        // LPF or HPF without resonance or EG). cutoff and resonance
+        // 0..127 (filterCoefficients()); filterEg = EG Int -63..63.
         int filter=-1;
-        double cutoff=127,damping=2,filterEg=0;
+        double cutoff=127,resonance=0,filterEg=0;
         // Modulation (TABLE6/7): type 0..4 = Saw/Square/Triangle/S&H/EG,
         // dest 0..3 = Pitch/Cutoff/Amp/Pan, depth -63..63 (0 = none),
         // modFrames = one cycle (the EG's length). glideFrames: Keyboard
@@ -126,7 +127,7 @@ class PatternRenderer {
     // speed, half a grain apart (grain is the first one's window phase).
     struct Voice {double position=0,increment=1,gate=0,gain=0,s1[2]{},s2[2]{},phase=0,held=0,glide=0,glideStep=0,anchor=0,grains[2]{},grain=0;std::uint64_t age=0;std::uint32_t start=0,end=0,loop=0,random=1;int fade=-1,slot=0,sound=-1;bool active=false,looping=false;};
     // Parameters of a sounding voice after the Smooth motion curves.
-    struct Live {double gain,pan,pitch,cutoff,damping,filterEg,egFrames,modDepth,modFrames,holdFrames;};
+    struct Live {double gain,pan,pitch,cutoff,resonance,filterEg,egFrames,modDepth,modFrames,holdFrames;};
     // The current data and the previous one, which tails cut by replace()
     // may still be fading on.
     std::array<PatternPlayback,2> slots_{};

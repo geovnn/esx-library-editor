@@ -17,6 +17,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <csignal>
 #include <ctime>
 #include <filesystem>
@@ -782,6 +783,83 @@ void waitForSilence(const std::string& audio, double resting) {
     }
 }
 
+// Filter responses of the FLT, RES and FTYPE recordings: for each of the
+// two notes (0 and 2 s) the level of every harmonic of C2, relative to the
+// open filter (first note of FLTREF), in the app's audio and on the ESX-1.
+int filterResponse(const fs::path& folder, const fs::path& recordings) {
+    const auto f = loadTests(folder);
+    const double latency = 0.011, from = 0.3, length = 0.8, top = 16000;
+    struct Take { Signal app, esx; double appStart, esxStart; };
+    auto read = [&](std::size_t i) -> std::optional<Take> {
+        char base[64];
+        std::snprintf(base, sizeof base, "%02d-%s", int(i + 1), f.tests[i].code.c_str());
+        const auto wavPath = recordings / (std::string(base) + "-registrato.wav");
+        if (!fs::exists(wavPath)) return std::nullopt;
+        std::ifstream startFile(recordings / (std::string(base) + "-inizio.txt"));
+        double start = 0;
+        if (!(startFile >> start)) throw std::runtime_error("Manca " + std::string(base) + "-inizio.txt.");
+        const auto wav = esx::WavAudio::load(wavPath);
+        Take t{Signal{f.tests[i].expected, 2, double(f.tests[i].rate)}, Signal{{}, wav.channels, double(wav.rate)}, 0, start + latency};
+        for (auto v : wav.pcm) t.esx.samples.push_back(float(v) / 32767.f);
+        return t;
+    };
+    // Pitch of the open Saw, measured in each signal: the harmonics are
+    // looked up at multiples of it.
+    auto pitch = [&](const Signal& s, double at) {
+        std::vector<float> mono;
+        for (auto i = std::size_t((at + from) * s.rate), end = std::min(s.frames(), std::size_t((at + from + length) * s.rate)); i < end; ++i) {
+            float x = 0;
+            for (int c = 0; c < s.channels; ++c) x += s.samples[i * std::size_t(s.channels) + std::size_t(c)];
+            mono.push_back(x);
+        }
+        return fundamental(mono, s.rate);
+    };
+    std::optional<Take> reference;
+    for (std::size_t i = 0; i < f.tests.size() && !reference; ++i)
+        if (f.tests[i].code == "FLTREF") reference = read(i);
+    if (!reference) throw std::runtime_error("Manca la registrazione di FLTREF in " + recordings.string() + ".");
+    const double appF0 = pitch(reference->app, reference->appStart), esxF0 = pitch(reference->esx, reference->esxStart);
+    if (std::isnan(appF0) || std::isnan(esxF0)) throw std::runtime_error("Non trovo l'altezza della nota di FLTREF.");
+    const auto appRef = harmonicLevels(reference->app, reference->appStart + from, length, appF0, top),
+               esxRef = harmonicLevels(reference->esx, reference->esxStart + from, length, esxF0, top);
+    auto response = [](const std::vector<double>& x, const std::vector<double>& ref) {
+        std::vector<double> r(std::min(x.size(), ref.size()));
+        for (std::size_t k = 0; k < r.size(); ++k) r[k] = x[k] - ref[k];
+        return r;
+    };
+    std::cout << "Altezza della Saw aperta: app " << number(appF0, 2, 0) << " Hz, ESX-1 " << number(esxF0, 2, 0) << " Hz.\n"
+              << "Risposta in dB rispetto a FLTREF nota 1, app / ESX-1 (n = armonica non distinguibile dal rumore):\n";
+    const int probes[] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192};
+    std::ofstream csv(recordings / "risposta-filtro.csv");
+    csv << "prova;nota;armonica;Hz;app dB;ESX-1 dB\n";
+    for (std::size_t i = 0; i < f.tests.size(); ++i) {
+        const auto& code = f.tests[i].code;
+        if (code.rfind("FLT", 0) != 0 && code.rfind("RES", 0) != 0 && code.rfind("FTYPE", 0) != 0) continue;
+        const auto take = read(i);
+        if (!take) continue;
+        for (double t : {0.0, 2.0}) {
+            const auto app = response(harmonicLevels(take->app, take->appStart + t + from, length, appF0, top), appRef);
+            const auto esx = response(harmonicLevels(take->esx, take->esxStart + t + from, length, esxF0, top), esxRef);
+            const auto a = lowPassShape(app, appF0), e = lowPassShape(esx, esxF0);
+            for (std::size_t k = 0; k < std::max(app.size(), esx.size()); ++k)
+                csv << code << ';' << (t == 0 ? 1 : 2) << ';' << k + 1 << ';' << number(double(k + 1) * esxF0, 1, 0) << ';'
+                    << (k < app.size() ? number(app[k], 2, 0) : "-") << ';' << (k < esx.size() ? number(esx[k], 2, 0) : "-") << '\n';
+            std::cout << code << (t == 0 ? " nota 1" : " nota 2") << ": taglio -3 dB " << number(a.cutoffHz, 0, 0) << " / " << number(e.cutoffHz, 0, 0)
+                      << " Hz, picco " << number(a.peakDb, 1, 0) << " dB a " << number(a.peakHz, 0, 0) << " / " << number(e.peakDb, 1, 0) << " dB a "
+                      << number(e.peakHz, 0, 0) << " Hz, pendenza " << number(a.slope, 1, 0) << " / " << number(e.slope, 1, 0) << " dB/ottava\n   ";
+            for (int h : probes) {
+                const auto k = std::size_t(h - 1);
+                if (k >= app.size() && k >= esx.size()) break;
+                auto show = [](const std::vector<double>& r, std::size_t k) { return k < r.size() && !std::isnan(r[k]) ? number(r[k], 1, 0) : std::string("n"); };
+                std::cout << ' ' << std::lround(h * esxF0) << ':' << show(app, k) << '/' << show(esx, k);
+            }
+            std::cout << '\n';
+        }
+    }
+    std::cout << "Tutte le armoniche in " << (recordings / "risposta-filtro.csv").string() << ".\n";
+    return 0;
+}
+
 int playTests(Client& client, MidiLink& link, const Options& o) {
     const fs::path folder = o.words[1], out = o.get("--out");
     const auto audio = o.get("--audio");
@@ -871,6 +949,7 @@ void usage() {
         "  esx-hw make-tests LIBRERIA.esx CARTELLA     (pattern di prova e audio atteso)\n"
         "  esx-hw audio-inputs\n"
         "  esx-hw reanalyze CARTELLA-PROVE CARTELLA-REGISTRAZIONI\n"
+        "  esx-hw filter-response CARTELLA-PROVE CARTELLA-REGISTRAZIONI   (risposta dei filtri nelle prove FLT, RES e FTYPE)\n"
         "  esx-hw play-tests CARTELLA-PROVE CODICE[,CODICE...]|tutti --backup CARTELLA --port NOME --audio NOME --out CARTELLA\n"
         "  esx-hw emulate FILE.esx [--name NOME] [--channel 1-16] [--verbose]\n"
         "  esx-hw selftest [FILE.esx] [--midi [--emulator PROGRAMMA]]\n\n"
@@ -892,6 +971,10 @@ int main(int argc, char** argv) {
             std::cout << "Uscite:\n";
             for (const auto& n : midiDestinations()) std::cout << "  " << n << '\n';
             return 0;
+        }
+        if (command == "filter-response") {
+            if (o.words.size() != 3) { usage(); return 2; }
+            return filterResponse(o.words[1], o.words[2]);
         }
         if (command == "reanalyze") {
             if (o.words.size() != 3) { usage(); return 2; }
@@ -916,7 +999,7 @@ int main(int argc, char** argv) {
             if (fs::exists(dir)) throw std::runtime_error("La cartella esiste già: " + dir.string() + ".");
             auto bytes = esxFile(o.words[1]);
             const auto tests = makeTestPatterns(esx::Document::parse(bytes));
-            if (tests.size() > 32) throw std::runtime_error("Troppi pattern di prova per D.33-D.64.");
+            if (tests.size() > 64) throw std::runtime_error("Troppi pattern di prova per il banco D.");
             const int first = 256 - int(tests.size());
             fs::create_directories(dir);
             std::ostringstream text;

@@ -391,32 +391,42 @@ double rms(const std::vector<float>& mix,std::size_t from,std::size_t to,int cha
 }
 void filters() {
     using esx::PartParameter;
-    check(esx::filterCutoffHz(0)==20 && std::abs(esx::filterCutoffHz(127)-20480)<1e-9 && esx::filterCutoffHz(64)>esx::filterCutoffHz(63),"Cutoff curve: 20 Hz to 20.48 kHz, rising");
-    check(esx::filterDamping(0)==2 && std::abs(esx::filterDamping(127)-2./30)<1e-12,"Resonance: Q from 0.5 to 15");
+    // Coefficients against the ESX-1's measured filter (Chamberlin at 44.1 kHz).
+    const auto hz=[](double f) {return 44100/M_PI*std::asin(f/2);};
+    check(esx::filterCoefficients(0,0).f==0 && esx::filterCoefficients(64,0).f>esx::filterCoefficients(63,0).f,"Cutoff 0 closes the filter; the frequency rises with Cutoff");
+    check(std::abs(hz(esx::filterCoefficients(64,0).f)/2231-1)<0.03 && std::abs(hz(esx::filterCoefficients(32,0).f)/537-1)<0.03,"Cutoff 32 and 64 as measured (537 and 2231 Hz)");
+    check(esx::filterCoefficients(116,0).f==esx::filterCoefficients(127,0).f && std::abs(hz(esx::filterCoefficients(127,0).f)/7383-1)<0.03,"From about 115 the frequency stops at 7.4 kHz, as measured");
+    check(std::abs(esx::filterCoefficients(16,0).q-1.8)<0.1 && std::abs(esx::filterCoefficients(116,0).q-1.0)<0.05,"Damping at Resonance 0 as measured (1.8 low, 1.0 high)");
+    const auto res=esx::filterCoefficients(32,110);
+    check(std::abs(res.f/0.131-1)<0.05 && res.q<0.03 && std::abs(20*std::log10(res.gain)+9.7)<0.5,"Resonance 110 raises the frequency, narrows the filter and lowers the input by 9.7 dB, as measured");
     // Reading the part: an open LPF or HPF without EG is skipped.
     auto d=document();auto p=esx::PatternPlayback::prepare(d,0);
     check(p.parts[0].filter==-1,"The default open LPF must leave the sound untouched");
     d.setPatternPartParameter(0,0,PartParameter::Cutoff,60);d.setPatternPartParameter(0,0,PartParameter::Resonance,127);p=esx::PatternPlayback::prepare(d,0);
-    check(p.parts[0].filter==0 && p.parts[0].cutoff==60 && p.parts[0].damping==esx::filterDamping(127),"A closed LPF must be read with its cutoff and resonance");
+    check(p.parts[0].filter==0 && p.parts[0].cutoff==60 && p.parts[0].resonance==127,"A closed LPF must be read with its cutoff and resonance");
     d.setPatternPartParameter(0,0,PartParameter::FilterType,1);d.setPatternPartParameter(0,0,PartParameter::Cutoff,0);
-    check(esx::PatternPlayback::prepare(d,0).parts[0].filter==-1,"An HPF at 0 without EG is open");
+    check(esx::PatternPlayback::prepare(d,0).parts[0].filter==1,"Resonance acts on an HPF at 0 (it lowers the input, as measured at 127)");
+    d.setPatternPartParameter(0,0,PartParameter::Resonance,0);
+    check(esx::PatternPlayback::prepare(d,0).parts[0].filter==-1,"An HPF at 0 without resonance or EG is open");
     d.setPatternPartParameter(0,0,PartParameter::EgIntensity,70);p=esx::PatternPlayback::prepare(d,0);
     check(p.parts[0].filter==1 && p.parts[0].filterEg==6,"EG Int moves an open HPF");
     d.setPatternPartParameter(0,0,PartParameter::EgIntensity,0);d.setPatternPartParameter(0,0,PartParameter::FilterType,3);
     check(esx::PatternPlayback::prepare(d,0).parts[0].filterEg==-63,"EG Int 0 and 1 are both -63 (TABLE6)");
     // Rendering: a 6 kHz sine (8 frames per cycle).
     const double dry=rms(render(tone(8),false,4800),1000,2000);
-    auto low=tone(8);low.parts[0].filter=0;low.parts[0].cutoff=30;
+    auto low=tone(8);low.parts[0].filter=0;low.parts[0].cutoff=20;
     check(rms(render(low,false,4800),1000,2000)<dry*0.01,"A low LPF must remove a 6 kHz tone");
     auto high=low;high.parts[0].filter=1;
-    check(std::abs(rms(render(high,false,4800),1000,2000)/dry-1)<0.02,"A low HPF must pass a 6 kHz tone");
-    const double at6k=127*std::log2(6000./20)/10;
+    // (A Chamberlin HPF rises slightly toward the top, as on the ESX-1.)
+    check(std::abs(rms(render(high,false,4800),1000,2000)/dry-1)<0.05,"A low HPF must pass a 6 kHz tone");
+    // The band peaks at its frequency at about 1/q (-1.2 dB here).
+    const double at6k=std::sqrt(2*std::sin(M_PI*6000/44100)/7.667e-5);
     auto band=low;band.parts[0].filter=2;band.parts[0].cutoff=at6k;
-    check(std::abs(rms(render(band,false,4800),1000,2000)/dry-1)<0.02,"A BPF must pass its centre frequency at unity gain");
-    band.parts[0].cutoff=30;check(rms(render(band,false,4800),1000,2000)<dry*0.05,"A BPF must remove frequencies far from the centre");
+    check(std::abs(rms(render(band,false,4800),1000,2000)/dry*esx::filterCoefficients(at6k,0).q-1)<0.05,"A BPF must pass its centre frequency at about 1/q");
+    band.parts[0].cutoff=20;check(rms(render(band,false,4800),1000,2000)<dry*0.05,"A BPF must remove frequencies far from the centre");
     band.parts[0].filter=3;check(std::abs(rms(render(band,false,4800),1000,2000)/dry-1)<0.02,"BPF+ must keep the dry sound");
     // A stereo part filters each channel: an HPF removes the constant right side.
-    auto stereo=tone(8,4800,2);stereo.parts[0].filter=1;stereo.parts[0].cutoff=60;
+    auto stereo=tone(8,4800,2);stereo.parts[0].filter=1;stereo.parts[0].cutoff=30;
     auto mix=render(stereo,false,4800);
     check(rms(mix,1000,2000,0)>dry*0.98 && rms(mix,1000,2000,1)<1e-3,"Each stereo channel must be filtered on its own");
     // Filter EG: a closed LPF opened by EG Int +63 closes over EG Time.
@@ -435,13 +445,13 @@ void filters() {
     check(rms(render(keys,false,9600),2000,2150)>dry*0.5,"A new note restarts the filter EG");
     // A cutoff change while playing reaches the sounding voice without a restart.
     auto open=tone(8);open.parts[0].filter=0;open.parts[0].cutoff=126;
-    auto closed=open;closed.parts[0].cutoff=30;closed.parts[0].audio=open.parts[0].audio;
+    auto closed=open;closed.parts[0].cutoff=20;closed.parts[0].audio=open.parts[0].audio;
     mix=renderSwap(open,closed,false,2000,4800);
     check(rms(mix,1000,2000)>dry*0.9 && rms(mix,2500,3500)<dry*0.01,"A new cutoff must apply to the sounding voice");
     bool rejected=false;auto bad=tone(8);bad.parts[0].filter=4;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
     check(rejected,"An unknown filter type must be rejected");
-    rejected=false;bad.parts[0].filter=0;bad.parts[0].damping=0;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
-    check(rejected,"A filter without damping must be rejected");
+    rejected=false;bad.parts[0].filter=0;bad.parts[0].resonance=-1;try {esx::PatternRenderer::validate(bad);}catch(const std::runtime_error&) {rejected=true;}
+    check(rejected,"A resonance outside 0..127 must be rejected");
 }
 }
 int crossings(const std::vector<float>& mix,std::size_t from,std::size_t to) {

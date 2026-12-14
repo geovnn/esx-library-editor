@@ -577,3 +577,39 @@ Verifica a valori non usati per la tabella (EGCHK1 e EGCHK2), app contro ESX-1: 
 Drum su EG (EGCHK3, Strings su Drum 1 e 2, EG Time 48 e 80): non è un decadimento esponenziale. Rapportato al suono di Strings senza taglio (GATEDR3), il livello resta pieno per circa un quarto del tempo, poi l'ampiezza scende in linea retta fino a zero. Con EG Time 48 resta piena fino a circa 200 ms, perde 0,17 ogni 100 ms e arriva a zero a circa 780 ms; con 80 resta piena fino a circa 340 ms e arriva a zero a circa 1290 ms. Le due fini coincidono con il tempo del Gate delle Drum, 16 ms × (EG Time + 1) = 784 e 1296 ms. L'app usa ora questo modello per le parti senza gate: ampiezza = min(1, (1 − t/T) × 4/3) con T il tempo del Gate. Con il modello, il calo di 20 dB arriva a 690/690 e 1060/1055 ms (app/ESX-1; prima 260 e 570 ms nell'app) e la somiglianza degli inviluppi passa da 0,64 a 0,92. Il modello delle Drum viene però dalle stesse due misure: non è ancora verificato ad altri EG Time, né su Stretch e Slice.
 
 Effetti collaterali non misurati: anche l'EG del filtro usa il tempo dell'EG, quindi ora è più lento. Nei pattern di fabbrica 182 parti usano EG, 23 delle quali Keyboard. Verifiche: 268 controlli del playback (curva misurata e crescente, decadimento esponenziale sulle Keyboard, discesa lineare sulle Drum), 119 dei pattern di prova, 44 del confronto audio; 5540 in tutto, in 16 suite.
+
+### Filtro delle parti misurato sulla ESX-1 (14 dicembre 2026)
+
+Nuovi pattern di prova: Saw C2 (65,4 Hz, armoniche fino a 16 kHz) sulle Keyboard, due note a 60 BPM, ciascuna con un'impostazione del filtro:
+- FLTREF: LPF 127, riferimento, e LPF 0;
+- FLT4-8, FLT16-32, FLT24-40, FLT48-64, FLT56-72, FLT80-96, FLT88-12 (88 e 112), FLT104 (104 e 116), FLT120-6 (120 e 126): LPF senza risonanza;
+- RES0-40, RES20-60, RES80-27 (80 e 127), RES100 (100 e 120): LPF 64 con risonanza;
+- RESC1648, RESC3296, RESC8012 (Resonance 110 a Cutoff 16, 48, 32, 96, 80, 112), RES127C (127 a 32 e 96), FLT124 (124, e 127 con Resonance 100);
+- FTYPE1–6: HPF, BPF e BPF+ a Cutoff 32, 48, 64 e 96, anche con Resonance 80.
+
+`esx-hw filter-response` misura ogni armonica rispetto a FLTREF (LPF 127, piatto entro 1 dB fino a 10 kHz rispetto al campione non filtrato). Registrazioni in tre turni, solo pattern in modifica e clock MIDI; pattern in modifica di prima rimandato e riletto identico ogni volta.
+
+Risultato: il filtro della ESX-1 è un filtro a variabili di stato di Chamberlin a 44,1 kHz. Con questo modello HPF, BPF e BPF+ non hanno bisogno di guadagni propri, e i picchi risonanti ai cutoff alti tornano. Un modello a 7 parametri segue le 50 note misurate con 0,59 dB di scarto quadratico medio (al massimo 1,5 dB su una nota):
+- f = 7,667·10⁻⁵ × Cutoff², al massimo 1,0177 (circa 7,4 kHz, raggiunto verso 115), per (1 + 0,7736 × Resonance/127). Cutoff 0 chiude del tutto l'LPF (nessuna armonica sopra il rumore).
+- q = (1,8212 − 0,7978 f₀) × (1 − Resonance/127)^2,0982, almeno 0,012.
+- L'ingresso è moltiplicato per 1 − 0,7803 × Resonance/127 (−9,7 dB a 110, −13 dB a 127): la risonanza abbassa le frequenze basse e il livello complessivo cambia poco.
+- BPF è l'uscita di banda (circa −5 dB al centro senza risonanza); BPF+ è suono originale + banda. Come in ogni Chamberlin, l'HPF sale leggermente verso gli acuti (fino a +3 dB a 10 kHz con Cutoff 64).
+
+Prima l'app usava curve stimate molto diverse. Con Cutoff 64 tagliava a −3 dB a 421 Hz invece di 1812, e aveva una pendenza fissa di 12 dB/ottava contro un ginocchio morbido. La risonanza aggiungeva un picco senza abbassare il resto (+8 dB di livello contro circa −1 dB sulla ESX-1).
+
+L'app ora usa questo filtro. La frequenza è riportata in Hz quando la frequenza di ascolto non è 44,1 kHz, e q è limitato per la stabilità. Un LPF a 127 o un HPF a 0 viene saltato solo senza risonanza, perché a 127 la risonanza agisce ancora: con 100 misurati −8,1 dB sotto e un picco di +24 dB a 13,9 kHz, previsti −8,3 dB.
+
+Confronto app/ESX-1 sulle registrazioni:
+- su tutte le armoniche sopra −45 dB delle 48 note: 0,75 dB di scarto quadratico medio (al massimo 1,5 dB, RES100 con Resonance 120);
+- FILTRO (Cutoff 40 e 90): centroide 181/183 e 300/290 Hz (prima 137 e 229 nell'app);
+- RISONAN (Cutoff 64, Resonance 0 e 110): 234/230 e 2205/2254 Hz (prima 165 e 470); variazione di livello con la risonanza −1,6 dB nell'app, −1,1/−1,3 dB sulla ESX-1.
+
+Non misurati: l'EG del filtro (curva ed escursione di EG Int), la modulazione del cutoff, gli effetti LPF/HPF (ancora con le curve stimate) e la distorsione a risonanza alta.
+
+Verifiche:
+- 272 controlli del playback (coefficienti contro le misure, chiusura a 0, arresto sopra 115, smorzamento e guadagno con la risonanza, BPF a 1/q al centro), puliti anche con ASan/UBSan;
+- i 256 pattern di fabbrica, 8 s ciascuno a 22,05, 44,1, 48, 96 e 192 kHz: 477 parti filtrate, 330 con risonanza, nessun valore non finito, picco massimo 0,83.
+
+A 8 kHz 23 pattern danno valori non finiti, ma lo stesso accade con il codice precedente: il difetto non dipende dal filtro.
+
+194 controlli dei pattern di prova (55 prove), 49 del confronto audio; 5624 in tutto, in 16 suite.

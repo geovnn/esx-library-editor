@@ -55,4 +55,18 @@ double fundamental(const std::vector<float>& mono, double rate);   // NaN if not
 // the RMS of the background (0 for none). NaN when too short to fit.
 double decayRate(const Signal& s, std::ptrdiff_t from, std::ptrdiff_t to, double noise);
 
+// Filter response from harmonic levels. harmonicLevels: the level (dB) of
+// each harmonic of f0 up to maxHz in the mono sum of `seconds` from `from`
+// (seconds), NaN where it does not stand 10 dB above the spectrum halfway
+// between harmonics.
+std::vector<double> harmonicLevels(const Signal& s, double from, double seconds, double f0, double maxHz);
+// Low-pass shape of a response in dB per harmonic (filtered minus open):
+// the highest point, the -3 dB frequency after it (interpolated on a log
+// frequency scale; NaN if the response never reaches -3 dB) and the slope
+// in dB/octave fitted where the response is between -6 and -40 dB.
+struct FilterShape {
+    double cutoffHz = 0, peakDb = 0, peakHz = 0, slope = 0;
+};
+FilterShape lowPassShape(const std::vector<double>& responseDb, double f0);
+
 }  // namespace esx::hw
