@@ -182,3 +182,24 @@ sessioni lunghe. Restano da sviluppare continuità del trasporto per parametri,
 FX/motion, slice e PCM, playhead affidabile, seek e loop Song continuo
 (ora riparte con una pausa).
 Windows/Linux e confezionamento dell’app non sono stati collaudati in questa tappa.
+
+## Integrazione della cronologia dello spike
+
+Il branch `spike/emulator-backend` (`816efbd`) è stato integrato in
+`feature/playback-emulator`. Il suo backend iniziale `fe27fa3` era già presente
+come commit equivalente `51383e2`, poi evoluto: la risoluzione dei conflitti
+conserva il codice corrente in `emulator/bridge`, il protocollo v3 e tutte le
+funzioni di sessione persistente e sincronizzazione. La nota storica di
+archiviazione non sostituisce le istruzioni attuali di questo branch.
+
+Recuperati anche sorgenti, misure e istruzioni del confronto offline in
+`experiments/emulator-bench/`. Le misure del 14 dicembre sono risultati storici,
+non nuove misurazioni; i test dell’integrazione sono riportati separatamente.
+
+Verifiche del merge: build Release completa con `ESX_ENABLE_EMULATOR=ON`,
+14/14 suite CTest, 55 controlli del controller/processo e 15 test Rust passati.
+Compilati entrambi i programmi del benchmark (C++ e Rust headless); il generatore
+ha prodotto copie della fixture e il renderer C++ ha generato un secondo di
+Pattern e Song, stereo 16 bit a 44,1 kHz, con audio non nullo. Fixture originale
+invariata. Non è stato ripetuto l’intero confronto fra motori. Report locale:
+`build/backend-merge-validation.json`, con log `build/backend-merge-*.log`.

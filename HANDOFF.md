@@ -8,7 +8,7 @@ Repository originale sul Mac:
 
 `/Users/giovanni/Desktop/open-electribe`
 
-- Branch: `main` (il playback è nato su `feature/pattern-playback`, base `a472ec7`).
+- Branch di questo checkout: `feature/playback-emulator` (worktree `interactive-emulator`).
 - Versione attuale: **0.7.0 Preview**.
 
 È una ricreazione funzionale dell’editor:
@@ -48,6 +48,14 @@ sorgenti upstream verificati; mappa stock SD 01.03, validazione prima delle scri
 Campioni singoli immediati e renderer C++ restano disponibili. Protocollo v3
 con richieste numerate, ultima richiesta prevalente, Stop/EOF e file privati
 limitati. Nessuna GUI hardware aggiunta, nessun accesso alla ESX fisica.
+
+La cronologia di `spike/emulator-backend` (`816efbd`) è stata integrata
+in questo branch. Il backend v1 era già stato recuperato come `51383e2`: resta
+il codice corrente con protocollo v3, sessione persistente e sincronizzazione.
+Recuperati i benchmark storici in `experiments/emulator-bench/`; la vecchia nota
+di archiviazione non sostituisce le istruzioni attuali. Verifiche del merge:
+14 suite CTest, 55 controlli del controller e 15 test Rust passati, build app e
+benchmark riuscite; report in `build/backend-merge-validation.json`.
 
 Uso, architettura, riproduzione, test e limiti:
 [docs/emulator-integration.md](docs/emulator-integration.md).

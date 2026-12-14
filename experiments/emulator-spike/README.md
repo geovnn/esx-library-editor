@@ -2,8 +2,16 @@
 
 Le istruzioni e le misure seguenti descrivono il branch storico
 `spike/emulator-backend`. Il bridge è stato spostato e ampliato: per la versione
-interattiva e il protocollo v2 seguire [la documentazione corrente](../../docs/emulator-integration.md).
-Non usare i comandi v1 con il bridge v2.
+interattiva e il protocollo v3 seguire [la documentazione corrente](../../docs/emulator-integration.md).
+Non usare i comandi v1 con il bridge v3.
+
+La cronologia di `spike/emulator-backend` è stata integrata in
+`feature/playback-emulator`. Il backend corrente conserva la sessione persistente
+e la sincronizzazione v3; i vecchi bridge e flag v1 non vengono ripristinati.
+Per ricostruire lo spike storico usare un checkout separato di `fe27fa3`.
+La nota di archiviazione di `816efbd` documenta una decisione poi superata dalla
+richiesta dell’utente di sviluppare il playback emulato su questo branch.
+I [benchmark iniziali](../emulator-bench/README.md) restano esperimenti separati.
 
 Branch `spike/emulator-backend`, basato su main `5700e89` e sull'esperimento
 `research/emulator-benchmark`. Prima integrazione verificata su macOS / Apple M2.

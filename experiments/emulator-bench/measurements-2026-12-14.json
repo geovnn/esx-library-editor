@@ -1,0 +1,564 @@
+{
+  "metadata": {
+    "host": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "cpu": "Apple M2",
+    "cores": 8,
+    "editor_commit": "5700e8936d0a795d4bbebf8e22d2ef7a6fce3a25",
+    "emulator_commit": "7034dd34115604fee83b7f529910aac5fffccfb6",
+    "clang": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "rust": "rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)",
+    "cases": {
+      "dry": "e8767be6933fd4f14e098bcea81f2db6bd4eaa3df2e92103cccd5f5850813b1b",
+      "keyboard": "98999f45d0896239e0dba9aa65bf86b7dae129270fd8a24fcb3b9a55a1909b7f",
+      "stretch": "aede880cd965469ad9842cc0c3c8c95bb0907cca40e6bd4200ccdf30fa32e98d",
+      "slice": "8b00195e02ce6eb8c217d2d77c7287e94f6d829cfdf7cce0d22a78b288675512",
+      "delay": "67bdbfa4d108c68037c68d373e46708460deb0b246e05d702b991230b871699f",
+      "song": "6d27af9b14d011594d50c65b51e59884d95e806e06782aa0fa11f0956ca8ddb6",
+      "factory": "754d7cc0cbe88becdaa8f3d5c353f20b104d0d525167bd43d781a0e8dd20a445"
+    },
+    "seconds": 6,
+    "native_repeats": 50,
+    "trials": 3
+  },
+  "comparison": [
+    {
+      "case": "dry",
+      "lag_ms": 45.01133786848072,
+      "correlation": 0.09745242688336218,
+      "matched_residual_snr_db": 0.041441940080337754,
+      "ls_gain_emu_to_native": 0.03407196960161036,
+      "native": {
+        "dc_l": 2.8574418048469388e-05,
+        "dc_r": 2.8574418048469388e-05,
+        "raw_rms_dbfs": -40.117280308006414,
+        "ac_rms_dbfs": -40.12294001832579,
+        "peak_dbfs": -20.470564447471343,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -40.12294001832579
+      },
+      "emu": {
+        "dc_l": 0.07336294288087414,
+        "dc_r": 0.07932835262468703,
+        "raw_rms_dbfs": -21.47384266393854,
+        "ac_rms_dbfs": -31.143499765430988,
+        "peak_dbfs": -16.25349714117348,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -31.160225522508192
+      },
+      "performance": {
+        "native": {
+          "capture_wall_s": {
+            "median": 0.00378213498,
+            "min": 0.0037707142,
+            "max": 0.00380920744
+          },
+          "capture_cpu_s": {
+            "median": 0.00377952,
+            "min": 0.00376844,
+            "max": 0.00380662
+          },
+          "cpu_percent_one_core": {
+            "median": 0.062992,
+            "min": 0.06280733333,
+            "max": 0.06344366667
+          },
+          "speed_audio_per_wall": {
+            "median": 1586.40557,
+            "min": 1575.13081,
+            "max": 1591.210493
+          },
+          "peak_rss_mib": 25.8125,
+          "setup_wall_s": 0.006321042
+        },
+        "emu": {
+          "capture_wall_s": {
+            "median": 2.095166791,
+            "min": 2.094277584,
+            "max": 2.133144125
+          },
+          "capture_cpu_s": {
+            "median": 4.187481,
+            "min": 4.186169,
+            "max": 4.187818
+          },
+          "cpu_percent_one_core": {
+            "median": 69.79135,
+            "min": 69.76948333333333,
+            "max": 69.79696666666668
+          },
+          "speed_audio_per_wall": {
+            "median": 2.863733820989147,
+            "min": 2.812749466705631,
+            "max": 2.864949730560646
+          },
+          "peak_rss_mib": 157.609375,
+          "setup_wall_s": 0.96794375
+        }
+      },
+      "listen_gain_native": 6.375461215352772,
+      "listen_gain_emu": 2.272002711233904
+    },
+    {
+      "case": "keyboard",
+      "lag_ms": 79.41043083900227,
+      "correlation": 0.43616730762145417,
+      "matched_residual_snr_db": 0.9164470990790008,
+      "ls_gain_emu_to_native": 0.2920987884878602,
+      "native": {
+        "dc_l": 3.1381435495205026e-06,
+        "dc_r": 3.1381435495205026e-06,
+        "raw_rms_dbfs": -24.51667978500182,
+        "ac_rms_dbfs": -24.51103798629109,
+        "peak_dbfs": -21.503414434482593,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -24.504876428488828
+      },
+      "emu": {
+        "dc_l": 0.03154727223598858,
+        "dc_r": 0.033764590193445,
+        "raw_rms_dbfs": -20.494321318255988,
+        "ac_rms_dbfs": -21.04944825615283,
+        "peak_dbfs": -16.911508649398307,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -21.02786282087243
+      },
+      "performance": {
+        "native": {
+          "capture_wall_s": {
+            "median": 0.0063173583,
+            "min": 0.00624274254,
+            "max": 0.00782504998
+          },
+          "capture_cpu_s": {
+            "median": 0.0063144,
+            "min": 0.00624054,
+            "max": 0.00712906
+          },
+          "cpu_percent_one_core": {
+            "median": 0.10524,
+            "min": 0.104009,
+            "max": 0.1188176667
+          },
+          "speed_audio_per_wall": {
+            "median": 949.764081,
+            "min": 766.7682654,
+            "max": 961.1160418
+          },
+          "peak_rss_mib": 25.984375,
+          "setup_wall_s": 0.006446834
+        },
+        "emu": {
+          "capture_wall_s": {
+            "median": 2.095819208,
+            "min": 2.065874292,
+            "max": 2.100714208
+          },
+          "capture_cpu_s": {
+            "median": 4.186850999999999,
+            "min": 4.133568,
+            "max": 4.200169
+          },
+          "cpu_percent_one_core": {
+            "median": 69.78084999999999,
+            "min": 68.89280000000001,
+            "max": 70.00281666666666
+          },
+          "speed_audio_per_wall": {
+            "median": 2.862842356390886,
+            "min": 2.856171475944052,
+            "max": 2.9043393507701385
+          },
+          "peak_rss_mib": 157.5625,
+          "setup_wall_s": 0.969235
+        }
+      },
+      "listen_gain_native": 1.0606252983871087,
+      "listen_gain_emu": 0.7102486892016312
+    },
+    {
+      "case": "stretch",
+      "lag_ms": 35.05668934240363,
+      "correlation": 0.32842048800558715,
+      "matched_residual_snr_db": 0.4956699640865165,
+      "ls_gain_emu_to_native": 0.09052249727516715,
+      "native": {
+        "dc_l": 7.234188434488379e-05,
+        "dc_r": 7.234188434488379e-05,
+        "raw_rms_dbfs": -37.85101899803414,
+        "ac_rms_dbfs": -37.86080029469596,
+        "peak_dbfs": -19.959802168389714,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -38.13800558833958
+      },
+      "emu": {
+        "dc_l": 0.03060952495825804,
+        "dc_r": 0.033074075319689505,
+        "raw_rms_dbfs": -24.79155858857318,
+        "ac_rms_dbfs": -26.86058366846689,
+        "peak_dbfs": -16.25349714117348,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -26.689552591702352
+      },
+      "performance": {
+        "native": {
+          "capture_wall_s": {
+            "median": 0.02554105662,
+            "min": 0.02553411836,
+            "max": 0.02558822078
+          },
+          "capture_cpu_s": {
+            "median": 0.0255396,
+            "min": 0.02553338,
+            "max": 0.0255743
+          },
+          "cpu_percent_one_core": {
+            "median": 0.42566,
+            "min": 0.4255563333,
+            "max": 0.4262383333
+          },
+          "speed_audio_per_wall": {
+            "median": 234.9158881,
+            "min": 234.4828916,
+            "max": 234.9797207
+          },
+          "peak_rss_mib": 25.96875,
+          "setup_wall_s": 0.006264375
+        },
+        "emu": {
+          "capture_wall_s": {
+            "median": 2.061275041,
+            "min": 2.046735833,
+            "max": 2.079478042
+          },
+          "capture_cpu_s": {
+            "median": 4.123063,
+            "min": 4.094492,
+            "max": 4.157055
+          },
+          "cpu_percent_one_core": {
+            "median": 68.71771666666667,
+            "min": 68.24153333333332,
+            "max": 69.28424999999999
+          },
+          "speed_audio_per_wall": {
+            "median": 2.910819701716846,
+            "min": 2.8853394355774595,
+            "max": 2.9314970223614587
+          },
+          "peak_rss_mib": 157.609375,
+          "setup_wall_s": 0.946236792
+        }
+      },
+      "listen_gain_native": 4.917759802511707,
+      "listen_gain_emu": 1.3870122746522116
+    },
+    {
+      "case": "slice",
+      "lag_ms": 33.333333333333336,
+      "correlation": 0.31743740216115646,
+      "matched_residual_snr_db": 0.4612752436094911,
+      "ls_gain_emu_to_native": 0.19573905354319177,
+      "native": {
+        "dc_l": 0.009148978927508503,
+        "dc_r": 0.009148978927508503,
+        "raw_rms_dbfs": -28.285292226841086,
+        "ac_rms_dbfs": -29.3540427210728,
+        "peak_dbfs": -8.097204493209379,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -29.3540427210728
+      },
+      "emu": {
+        "dc_l": 0.06227925111016629,
+        "dc_r": 0.06749319052029448,
+        "raw_rms_dbfs": -21.074258979278873,
+        "ac_rms_dbfs": -25.25461386958957,
+        "peak_dbfs": -7.699750113562763,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -25.258946313919992
+      },
+      "performance": {
+        "native": {
+          "capture_wall_s": {
+            "median": 0.00430160992,
+            "min": 0.0043002292,
+            "max": 0.00432898826
+          },
+          "capture_cpu_s": {
+            "median": 0.0042985,
+            "min": 0.00429706,
+            "max": 0.00432816
+          },
+          "cpu_percent_one_core": {
+            "median": 0.07164166667,
+            "min": 0.07161766667,
+            "max": 0.072136
+          },
+          "speed_audio_per_wall": {
+            "median": 1394.826614,
+            "min": 1386.005145,
+            "max": 1395.274466
+          },
+          "peak_rss_mib": 25.859375,
+          "setup_wall_s": 0.006002
+        },
+        "emu": {
+          "capture_wall_s": {
+            "median": 2.064842625,
+            "min": 2.064062333,
+            "max": 2.0676995
+          },
+          "capture_cpu_s": {
+            "median": 4.133147000000001,
+            "min": 4.130733,
+            "max": 4.136853
+          },
+          "cpu_percent_one_core": {
+            "median": 68.88578333333335,
+            "min": 68.84555,
+            "max": 68.94755
+          },
+          "speed_audio_per_wall": {
+            "median": 2.905790459454507,
+            "min": 2.90177562068376,
+            "max": 2.9068889558579043
+          },
+          "peak_rss_mib": 157.546875,
+          "setup_wall_s": 0.948376792
+        }
+      },
+      "listen_gain_native": 1.8471074581383686,
+      "listen_gain_emu": 1.1527745787728652
+    },
+    {
+      "case": "delay",
+      "lag_ms": 155.10204081632654,
+      "correlation": 0.08082862891300029,
+      "matched_residual_snr_db": 0.028466711066060163,
+      "ls_gain_emu_to_native": 0.021660567531690884,
+      "native": {
+        "dc_l": 5.394714309334845e-05,
+        "dc_r": 5.394714309334845e-05,
+        "raw_rms_dbfs": -38.5492050115403,
+        "ac_rms_dbfs": -38.55486935326245,
+        "peak_dbfs": -20.130328178193704,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -38.456518574492435
+      },
+      "emu": {
+        "dc_l": 0.05175814270342469,
+        "dc_r": 0.056004745010525915,
+        "raw_rms_dbfs": -22.904071081542806,
+        "ac_rms_dbfs": -27.318779397261093,
+        "peak_dbfs": -17.531230205092847,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -26.825876774802246
+      },
+      "performance": {
+        "native": {
+          "capture_wall_s": {
+            "median": 0.00620410658,
+            "min": 0.00612626834,
+            "max": 0.00623340416
+          },
+          "capture_cpu_s": {
+            "median": 0.00619858,
+            "min": 0.00612296,
+            "max": 0.00623032
+          },
+          "cpu_percent_one_core": {
+            "median": 0.1033096667,
+            "min": 0.1020493333,
+            "max": 0.1038386667
+          },
+          "speed_audio_per_wall": {
+            "median": 967.1013743,
+            "min": 962.5559078,
+            "max": 979.3890289
+          },
+          "peak_rss_mib": 25.828125,
+          "setup_wall_s": 0.005901417
+        },
+        "emu": {
+          "capture_wall_s": {
+            "median": 2.054391125,
+            "min": 2.050763042,
+            "max": 2.054648125
+          },
+          "capture_cpu_s": {
+            "median": 4.111286,
+            "min": 4.102279,
+            "max": 4.112550000000001
+          },
+          "cpu_percent_one_core": {
+            "median": 68.52143333333332,
+            "min": 68.37131666666667,
+            "max": 68.5425
+          },
+          "speed_audio_per_wall": {
+            "median": 2.920573364529113,
+            "min": 2.920208052656218,
+            "max": 2.925740262097039
+          },
+          "peak_rss_mib": 157.546875,
+          "setup_wall_s": 0.946799208
+        }
+      },
+      "listen_gain_native": 5.322965648981752,
+      "listen_gain_emu": 1.4684676482666124
+    },
+    {
+      "case": "song",
+      "lag_ms": 58.843537414965986,
+      "correlation": 0.6802585741979438,
+      "matched_residual_snr_db": 2.698249725086552,
+      "ls_gain_emu_to_native": 0.45690527697620703,
+      "native": {
+        "dc_l": -1.88572336486678e-07,
+        "dc_r": -1.88572336486678e-07,
+        "raw_rms_dbfs": -25.60880162041512,
+        "ac_rms_dbfs": -25.596251038255332,
+        "peak_dbfs": -20.683013232537242,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -240.0
+      },
+      "emu": {
+        "dc_l": 0.0433467467661978,
+        "dc_r": 0.046603701037164,
+        "raw_rms_dbfs": -20.59567707201765,
+        "ac_rms_dbfs": -22.112332684541748,
+        "peak_dbfs": -16.911508649398307,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -199.20293976309745
+      },
+      "performance": {
+        "native": {
+          "capture_wall_s": {
+            "median": 0.00487311498,
+            "min": 0.0048716241,
+            "max": 0.00490692416
+          },
+          "capture_cpu_s": {
+            "median": 0.0048705,
+            "min": 0.00486866,
+            "max": 0.00490396
+          },
+          "cpu_percent_one_core": {
+            "median": 0.081175,
+            "min": 0.08114433333,
+            "max": 0.08173266667
+          },
+          "speed_audio_per_wall": {
+            "median": 1231.245317,
+            "min": 1222.761919,
+            "max": 1231.62212
+          },
+          "peak_rss_mib": 26.046875,
+          "setup_wall_s": 0.006083792
+        },
+        "emu": {
+          "capture_wall_s": {
+            "median": 2.059072375,
+            "min": 2.044830208,
+            "max": 2.0617395
+          },
+          "capture_cpu_s": {
+            "median": 4.119653,
+            "min": 4.092347,
+            "max": 4.123826
+          },
+          "cpu_percent_one_core": {
+            "median": 68.66088333333332,
+            "min": 68.20578333333333,
+            "max": 68.73043333333334
+          },
+          "speed_audio_per_wall": {
+            "median": 2.9139335133860946,
+            "min": 2.9101639659132497,
+            "max": 2.9342289528617918
+          },
+          "peak_rss_mib": 159.890625,
+          "setup_wall_s": 0.949944542
+        }
+      },
+      "listen_gain_native": 1.1958375448503353,
+      "listen_gain_emu": 0.803109973369011
+    },
+    {
+      "case": "factory",
+      "lag_ms": 47.12018140589569,
+      "correlation": 0.3359736066133006,
+      "matched_residual_snr_db": 0.5201677983298211,
+      "ls_gain_emu_to_native": 0.11873041241434228,
+      "native": {
+        "dc_l": 6.407860995960884e-05,
+        "dc_r": 5.8956823831963344e-05,
+        "raw_rms_dbfs": -26.69806552450452,
+        "ac_rms_dbfs": -27.568659290857486,
+        "peak_dbfs": -10.345556260405544,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -26.382054761093798
+      },
+      "emu": {
+        "dc_l": 0.032105536313103804,
+        "dc_r": 0.034413482942819054,
+        "raw_rms_dbfs": -17.327494253634406,
+        "ac_rms_dbfs": -18.601992075775836,
+        "peak_dbfs": -5.161187712448292,
+        "rail_samples": 0,
+        "tail_ac_rms_dbfs": -18.830420607197603
+      },
+      "performance": {
+        "native": {
+          "capture_wall_s": {
+            "median": 0.05956446916,
+            "min": 0.05915675584,
+            "max": 0.06082892662
+          },
+          "capture_cpu_s": {
+            "median": 0.05955584,
+            "min": 0.05915378,
+            "max": 0.06045734
+          },
+          "cpu_percent_one_core": {
+            "median": 0.9925973333,
+            "min": 0.9858963333,
+            "max": 1.007622333
+          },
+          "speed_audio_per_wall": {
+            "median": 100.7311923,
+            "min": 98.63728218,
+            "max": 101.4254402
+          },
+          "peak_rss_mib": 27.890625,
+          "setup_wall_s": 0.009494875
+        },
+        "emu": {
+          "capture_wall_s": {
+            "median": 2.144865792,
+            "min": 2.0778375000000002,
+            "max": 2.168276
+          },
+          "capture_cpu_s": {
+            "median": 4.284496000000001,
+            "min": 4.157971,
+            "max": 4.306563000000001
+          },
+          "cpu_percent_one_core": {
+            "median": 71.40826666666668,
+            "min": 69.29951666666666,
+            "max": 71.77605000000001
+          },
+          "speed_audio_per_wall": {
+            "median": 2.797377823068941,
+            "min": 2.7671753964901145,
+            "max": 2.8876175350574815
+          },
+          "peak_rss_mib": 153.390625,
+          "setup_wall_s": 0.96369375
+        }
+      },
+      "listen_gain_native": 1.5045505774713503,
+      "listen_gain_emu": 0.535103797039477
+    }
+  ]
+}
