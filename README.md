@@ -262,3 +262,7 @@ The block holds state, note and gate, including the notes and gates kept by step
 ## References
 
 The format was studied through the code of the original [Open Electribe Editor v1.2.0](https://github.com/skratchdot/open-electribe-editor/tree/v1.2.0) project by skratchdot, which carries EPL 1.0 headers. This implementation uses a new C++ engine and a new UI. wxWidgets is distributed under the wxWindows Library Licence; the related notices are bundled with the build.
+
+## License
+
+ESX Library Editor is released under the [MIT License](LICENSE). The bundled wxWidgets library and its third-party components keep their own licences, included in the app under `Contents/Resources/Licenses`.
