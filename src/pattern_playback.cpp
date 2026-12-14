@@ -23,6 +23,10 @@ double ampEgSeconds(int raw) {
     if(raw>=127) return std::numeric_limits<double>::infinity();
     return 0.01*std::pow(500.,std::clamp(raw,0,126)/127.);
 }
+double gateEgSeconds(int raw) {
+    if(raw>=127) return std::numeric_limits<double>::infinity();
+    return 0.016*(std::max(raw,0)+1);
+}
 void valveForceCurve(double gain,double& l,double& r) noexcept {
     if(!(gain>0)) return;
     gain=std::min(gain,1.);
@@ -96,9 +100,11 @@ PatternPlayback::Part makePart(const PatternPlayback::Part& shell,const Raw& raw
     const double start=std::clamp(value(P::StartPoint),0,127)/127.;
     part.sample.start+=static_cast<std::uint32_t>(start*(part.sample.end-part.sample.start));
     if(part.sample.loop && (*part.sample.loop<part.sample.start || *part.sample.loop>=part.sample.end)) part.sample.loop.reset();
-    // TABLE6/7 Amp EG 0 = Gate (full level, off after EG Time), 1 = EG (decay over EG Time).
+    // TABLE6/7 Amp EG 0 = Gate, 1 = EG (decay over EG Time). On Gate a
+    // Keyboard note lasts its gate; other parts stop after EG Time.
     part.decay=value(P::AmpEg)>0;
     part.egFrames=ampEgSeconds(value(P::EgTime))*rate;
+    part.holdFrames=keyboard?std::numeric_limits<double>::infinity():gateEgSeconds(value(P::EgTime))*rate;
     const int filterType=value(P::FilterType),cutoff=std::clamp(value(P::Cutoff),0,127);
     part.filterEg=std::clamp(value(P::EgIntensity),1,127)-64;
     part.cutoff=cutoff;part.damping=filterDamping(value(P::Resonance));
@@ -317,7 +323,7 @@ void PatternRenderer::validate(const PatternPlayback& data) {
     const auto check=[](const PatternPlayback::Part& p) {
         if(!p.audio) return;
         p.audio->validate();
-        if(p.sample.start>p.sample.end || p.sample.end>=p.audio->frames() || !std::isfinite(p.gain) || !std::isfinite(p.pan) || !(p.egFrames>0) || (p.stereo && p.audio->channels!=2) ||
+        if(p.sample.start>p.sample.end || p.sample.end>=p.audio->frames() || !std::isfinite(p.gain) || !std::isfinite(p.pan) || !(p.egFrames>0) || !(p.holdFrames>0) || (p.stereo && p.audio->channels!=2) ||
             (p.sample.loop && (*p.sample.loop<p.sample.start || *p.sample.loop>=p.sample.end)))
             throw std::runtime_error("Campione del playback non valido.");
         if(p.filter<-1 || p.filter>3 || !(p.cutoff>=0 && p.cutoff<=127) || !(p.damping>0 && p.damping<=2) || !(p.filterEg>=-63 && p.filterEg<=63))
@@ -432,7 +438,7 @@ double curveAt(const std::array<float,patternStepCount>& values,const PatternPla
 }
 }
 PatternRenderer::Live PatternRenderer::live(const PatternPlayback& data,const PatternPlayback::Part& p,std::size_t part,double local) const noexcept {
-    Live live{p.gain,p.pan,p.pitch,p.cutoff,p.damping,p.filterEg,p.egFrames,p.modDepth,p.modFrames};
+    Live live{p.gain,p.pan,p.pitch,p.cutoff,p.damping,p.filterEg,p.egFrames,p.modDepth,p.modFrames,p.holdFrames};
     using P=PartParameter;
     for(const auto& c:data.curves) {
         if(std::size_t(c.part)!=part) continue;
@@ -444,7 +450,10 @@ PatternRenderer::Live PatternRenderer::live(const PatternPlayback& data,const Pa
             case P::Cutoff: live.cutoff=value;break;
             case P::Resonance: live.damping=2./std::pow(30.,value/127.);break;
             case P::EgIntensity: live.filterEg=std::max(1.,value)-64.;break;
-            case P::EgTime: live.egFrames=ampEgSeconds(int(std::lround(value)))*data.rate;break;
+            case P::EgTime:
+                live.egFrames=ampEgSeconds(int(std::lround(value)))*data.rate;
+                if(part!=9 && part!=10) live.holdFrames=gateEgSeconds(int(std::lround(value)))*data.rate;
+                break;
             case P::ModSpeed: {
                 const int speed=int(std::lround(value));
                 live.modFrames=p.bpmSync?modulationSyncNotes(speed)*p.wholeFrames:data.rate/modulationHz(speed);
@@ -459,7 +468,10 @@ PatternRenderer::Live PatternRenderer::live(const PatternPlayback& data,const Pa
 void PatternRenderer::play(Voice& v,double (&bus)[5][2],std::size_t part,double local) noexcept {
     const auto& data=slots_[std::size_t(v.slot)];
     const auto& p=soundOf(data,part,v.sound);
-    if(!p.audio || double(frame_)>=v.gate+64.) {v.active=false;return;}
+    // The gate ends a note only on Amp EG Gate: on EG the ESX-1 lets it
+    // decay past its gate (with EG Time 127 it never stops).
+    const double gateEnd=p.decay?std::numeric_limits<double>::infinity():v.gate;
+    if(!p.audio || double(frame_)>=gateEnd+64.) {v.active=false;return;}
     // The end marker is inclusive: fractional positions in the
     // last frame interpolate toward the loop head, not past PCM.
     const double head=p.stretch>0?v.anchor:v.position;
@@ -492,19 +504,19 @@ void PatternRenderer::play(Voice& v,double (&bus)[5][2],std::size_t part,double 
     if(a==v.end && loop) b=v.loop;
     const double fraction=v.position-a;
     auto value=[&](int ch) {const auto channels=std::size_t(p.audio->channels);return (p.audio->pcm[a*channels+ch]*(1.-fraction)+p.audio->pcm[b*channels+ch]*fraction)/32768.;};
-    if(std::isfinite(v.gate)) envelope*=std::clamp((v.gate+64.-double(frame_))/64.,0.,1.);
+    if(std::isfinite(gateEnd)) envelope*=std::clamp((gateEnd+64.-double(frame_))/64.,0.,1.);
     // Amp EG from the trigger (legato notes don't restart it): Gate holds
-    // full level, then closes with the declick fade; EG decays
-    // exponentially to -60 dB at EG Time.
-    if(std::isfinite(L.egFrames)) {
-        const double t=double(v.age);
-        if(p.decay) {
+    // full level, then closes with the declick fade after the hold time
+    // (parts without a gate); EG decays exponentially to -60 dB at EG Time.
+    const double t=double(v.age);
+    if(p.decay) {
+        if(std::isfinite(L.egFrames)) {
             if(t>=L.egFrames) {v.active=false;return;}
             envelope*=std::exp(-6.907755*t/L.egFrames);
-        } else {
-            if(t>=L.egFrames+declickFrames_) {v.active=false;return;}
-            envelope*=std::clamp((L.egFrames+declickFrames_-t)/declickFrames_,0.,1.);
         }
+    } else if(std::isfinite(L.holdFrames)) {
+        if(t>=L.holdFrames+declickFrames_) {v.active=false;return;}
+        envelope*=std::clamp((L.holdFrames+declickFrames_-t)/declickFrames_,0.,1.);
     }
     if(!loop) {
         const double remaining=p.reverse?(head-v.start+1):(v.end-head+1);

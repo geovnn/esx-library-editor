@@ -9,8 +9,14 @@ namespace esx {
 // Rows the renderer knows: Drum 1..9A/B (0..8), Keyboard 1/2 (9, 10),
 // Stretch 1/2 (11, 12) and the Slice part (13).
 constexpr int patternPlaybackParts=14;
-// Amp EG time of TABLE6/7 EG Time 0..127 in seconds (estimate; 127 = none).
+// Amp EG on EG (decay): time to -60 dB for TABLE6/7 EG Time 0..127 in
+// seconds (estimate; 127 = none).
 double ampEgSeconds(int raw);
+// Amp EG on Gate, parts without a gate (Drum, Stretch, Slice): the sound
+// stops after 16 ms x (EG Time + 1), measured on the ESX-1 at EG Time 0, 32,
+// 64, 80 and 96; 127 = no cut. Keyboard notes on Gate last their gate
+// whatever the EG Time (measured at 0, 32, 64 and 96).
+double gateEgSeconds(int raw);
 // Valve Force at tube gain 0..1 on one stereo frame, without the DC blocker:
 // an asymmetric tube-like saturation (estimate; the ESX-1 uses two real
 // vacuum tubes). Above 0 small sounds get up to twice as loud and peaks are
@@ -40,6 +46,9 @@ struct PatternPlayback {
         // Amp EG: frames of EG Time (infinite = none); decay = EG type,
         // otherwise Gate.
         double egFrames=std::numeric_limits<double>::infinity();
+        // Amp EG on Gate: frames before the cut (infinite for Keyboard,
+        // which follow their gate, and for EG Time 127).
+        double holdFrames=std::numeric_limits<double>::infinity();
         // Filter (TABLE6/7): 0..3 = LPF/HPF/BPF/BPF+, -1 = none (an open
         // LPF or HPF without EG). cutoff 0..127; damping from
         // filterDamping(); filterEg = EG Int -63..63.
@@ -114,7 +123,7 @@ class PatternRenderer {
     // speed, half a grain apart (grain is the first one's window phase).
     struct Voice {double position=0,increment=1,gate=0,gain=0,s1[2]{},s2[2]{},phase=0,held=0,glide=0,glideStep=0,anchor=0,grains[2]{},grain=0;std::uint64_t age=0;std::uint32_t start=0,end=0,loop=0,random=1;int fade=-1,slot=0,sound=-1;bool active=false,looping=false;};
     // Parameters of a sounding voice after the Smooth motion curves.
-    struct Live {double gain,pan,pitch,cutoff,damping,filterEg,egFrames,modDepth,modFrames;};
+    struct Live {double gain,pan,pitch,cutoff,damping,filterEg,egFrames,modDepth,modFrames,holdFrames;};
     // The current data and the previous one, which tails cut by replace()
     // may still be fading on.
     std::array<PatternPlayback,2> slots_{};

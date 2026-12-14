@@ -87,12 +87,13 @@ std::vector<TestPattern> makeTestPatterns(const Document& library, int rate, int
         for (int s : steps) on[std::size_t(s)] = true;
         if (d.patternSteps(slot, part) != on) require(d.setPatternSteps(slot, part, on), "step");
     };
-    // A held Keyboard note: Amp EG Gate unless `eg` gives an EG Time.
-    auto note = [&](int part, int sample, int step, int key, int gate, int eg = -1) {
+    // A held Keyboard note: Amp EG as in Init (Gate, EG Time 64) unless
+    // `eg` gives an EG Time, with Amp EG on EG (`decay`) or on Gate.
+    auto note = [&](int part, int sample, int step, int key, int gate, int eg = -1, bool decay = true) {
         require(d.setPatternSample(slot, part, sample), "campione");
         param(part, PartParameter::Level, 127, "livello");
         if (eg >= 0) {
-            param(part, PartParameter::AmpEg, 1, "Amp EG");
+            param(part, PartParameter::AmpEg, decay ? 1 : 0, "Amp EG");
             param(part, PartParameter::EgTime, eg, "EG Time");
         }
         require(d.editPatternSteps(slot, part, {PatternStepEdit{step, true, key, gate}}), "nota");
@@ -179,6 +180,40 @@ std::vector<TestPattern> makeTestPatterns(const Document& library, int rate, int
           "Durata e altezza di un campione intonato suonato da una parte Drum: dice se l'intonazione del campione vale anche per le Drum "
           "(Strings di fabbrica: 0,79 s alla sua frequenza di campionamento, circa 2 s e 16,6 semitoni sotto con l'intonazione).",
           [&] { drum(drum1, samples.strings, {0}, 127); });
+    // Amp EG on Gate: the manual (p.48) says the sound stops after EG Time;
+    // on the ESX-1 an Init note (EG Time 64) lasted its whole gate.
+    build("GATEKB1", 600, "Keyboard 1 SynSin Amp EG Gate EG Time 0 sullo step 1, Keyboard 2 Gate EG Time 32 sullo step 9; C4, gate 7 step (1,75 s); 60 BPM.",
+          "Durata delle note: tutto il gate o l'EG Time.",
+          [&] {
+              note(keyboard1, samples.sine, 0, 60, gate7Steps, 0, false);
+              note(keyboard2, samples.sine, 8, 60, gate7Steps, 32, false);
+          });
+    build("GATEKB2", 600, "Come GATEKB1 con EG Time 64 e 96.",
+          "Durata delle note: tutto il gate o l'EG Time.",
+          [&] {
+              note(keyboard1, samples.sine, 0, 60, gate7Steps, 64, false);
+              note(keyboard2, samples.sine, 8, 60, gate7Steps, 96, false);
+          });
+    build("GATEDR", 600, "Drum 1 Strings Amp EG Gate EG Time 32 sullo step 1, Drum 2 Strings Gate EG Time 64 sullo step 9; 60 BPM.",
+          "Durata del suono di una Drum (senza gate) con Amp EG Gate: dove l'EG Time lo interrompe.",
+          [&] {
+              drum(drum1, samples.strings, {0}, 127);
+              drum(drum1 + 1, samples.strings, {8}, 127);
+              param(drum1, PartParameter::EgTime, 32, "EG Time");
+              param(drum1 + 1, PartParameter::EgTime, 64, "EG Time");
+              for (int p : {drum1, drum1 + 1}) param(p, PartParameter::AmpEg, 0, "Amp EG");
+          });
+    auto drumGate = [&](int first, int second) {
+        return [&, first, second] {
+            drum(drum1, samples.strings, {0}, 127);
+            drum(drum1 + 1, samples.strings, {8}, 127);
+            param(drum1, PartParameter::EgTime, first, "EG Time");
+            param(drum1 + 1, PartParameter::EgTime, second, "EG Time");
+            for (int p : {drum1, drum1 + 1}) param(p, PartParameter::AmpEg, 0, "Amp EG");
+        };
+    };
+    build("GATEDR2", 500, "Come GATEDR con EG Time 0 e 96, a 50 BPM.", "Durata del suono di una Drum con Amp EG Gate.", drumGate(0, 96));
+    build("GATEDR3", 500, "Come GATEDR con EG Time 127 e 80, a 50 BPM.", "Durata del suono di una Drum con Amp EG Gate.", drumGate(127, 80));
     return out;
 }
 

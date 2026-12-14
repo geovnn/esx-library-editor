@@ -548,3 +548,20 @@ Fase 3, secondo giro (14 dicembre 2026), stesse impostazioni, con l'intonazione 
 - AMPEG1 ripetuto: −20 dB a 75–80 ms (EG Time 32) e 900–905 ms (96), come nel primo giro. AMPEG2: 260–270 ms con EG Time 64; con 126 nessun calo di 20 dB entro 2 s (app 1590 ms).
 - FILTRO (LPF, Saw C3): centroide 181–185 Hz con Cutoff 40 e 292–295 Hz con Cutoff 90 (app 137 e 229 Hz). Fra i due cutoff il livello cambia di circa 1,5 dB (app 5 dB).
 - RISONAN (LPF Cutoff 64): centroide 230 Hz con Resonance 0 e 2217–2254 Hz con Resonance 110 (app 165 e 470 Hz). Sulla ESX-1 la risonanza cambia il livello di circa 1 dB, nell'app lo alza di 8 dB.
+
+Amp EG e gate (14 dicembre 2026). Il manuale (p.48) dice che con Gate il suono si ferma dopo l'EG Time. Per capire come gate ed EG Time si combinano sono stati aggiunti cinque pattern di prova, tutti con Amp EG su Gate:
+- GATEKB1 e GATEKB2: SynSin sulle Keyboard, gate 7 step (1,75 s), EG Time 0, 32, 64 e 96;
+- GATEDR, GATEDR2 e GATEDR3: Strings su Drum 1 e 2, EG Time 32, 64, 0, 96, 127 e 80.
+
+Misure sulla ESX-1:
+- Keyboard con Gate: la nota dura sempre tutto il gate, 1755 ms con tutti e quattro gli EG Time; l'EG Time non la accorcia.
+- Drum con Gate: il suono si ferma dopo circa 16 ms × (EG Time + 1). Misurati 30, 535, 1045, 1295 e 1555 ms con EG Time 0, 32, 64, 80 e 96, contro 16, 528, 1040, 1296 e 1552 ms del modello. Con 127 il campione suona per intero.
+- Con EG (dal primo e dal secondo giro) la nota continua oltre la fine del gate: con EG Time 126 e 127 suona per secondi dopo il gate, e con 127 anche dopo lo Stop.
+
+Modifiche all'app:
+- Keyboard con Gate: la nota segue il gate, l'EG Time non conta più.
+- Parti senza gate con Gate: si fermano dopo `gateEgSeconds` = 16 ms × (EG Time + 1), 127 = nessun taglio, anche quando l'EG Time arriva dalle curve di motion. Prima l'app usava la curva stimata da 10 ms a 5 s.
+- Con EG la fine del gate non chiude più la nota. La curva del decadimento resta da misurare.
+- Il pattern di prova AMPEG2 resta con EG Time 126.
+
+Verifiche: 4 nuovi controlli del playback, 267 in tutto (curva del Gate, Keyboard su Gate per tutto il gate con EG Time breve, Keyboard su EG oltre il gate, lunghezza del Gate di una Drum); 83 controlli dei pattern di prova. Le registrazioni già fatte, confrontate di nuovo con `reanalyze` (gli stessi pattern), ora coincidono. Durate a −20 dB, app contro ESX-1: PITCH 505/505 ms; GATEKB1 e GATEKB2 1755/1755 ms; GATEDR 530/535 e 1040/1045 ms; GATEDR2 1555/1555 ms; GATEDR3 1300/1295 ms. La somiglianza degli inviluppi passa da 0,05–0,27 a 0,99 nelle prove Keyboard e da 0,20–0,74 a 0,87–0,88 nelle prove Drum. Restano diversi il decadimento con EG (AMPEG1/2), il filtro e la risonanza: in FILTRO e RISONAN anche il ritardo stimato è sbagliato (24–39 ms), perché gli attacchi filtrati non si somigliano.
