@@ -35,7 +35,6 @@ private:
     const esx::Document* doc_=nullptr;
     std::optional<int> pattern_;
     int page_=0,focusRow_=0,focusStep_=0,hoverRow_=-1,hoverStep_=-1,hoverStatus_=-1;
-    int playbackStep_=-1;
     bool blockSelected_=false,selectingBlock_=false;
     int anchorRow_=0,anchorStep_=0,leadRow_=0,leadStep_=0,dragAnchorRow_=0,dragAnchorStep_=0;
     std::optional<esx::StepBlock> stepClipboard_;
@@ -340,11 +339,6 @@ private:
             if(gates) paintGates(dc,row,y,cellPad,shade);
         }
         paintMotion(dc,shade);
-        if(playbackStep_>=0 && playbackStep_/16==page_) {
-            const int x=left+(playbackStep_%16)*cw;
-            dc.SetBrush(*wxTRANSPARENT_BRUSH);dc.SetPen(wxPen(wxColour(232,140,48),FromDIP(2)));
-            dc.DrawRectangle(x+pad,stripHeight(),cw-2*pad,rowTop(15)+rh-stripHeight());
-        }
     }
     template<class Shade> void paintMotion(wxDC& dc,const Shade& shade) {
         const auto fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT),gray=wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT);
@@ -737,17 +731,6 @@ public:
         else if(blockSelected_ && (!activeIndex(anchorStep_) || !activeIndex(leadStep_))) clearBlockSelection();
         hoverRow_=hoverStep_=hoverStatus_=-1;Refresh();focusChanged();
     }
-    void setPlaybackStep(int step) {
-        if(step==playbackStep_) return;
-        // Follow the playhead only while it is on the page shown: after the
-        // user turns to another page the grid stays there until the
-        // playhead reaches it.
-        const bool following=!blockSelected_ && !selectingBlock_ && (playbackStep_<0 || playbackStep_/16==page_);
-        playbackStep_=step;
-        if(following && step>=0 && step<128 && step/16!=page_) setPage(step/16);
-        Refresh();
-    }
-    int playbackStep() const {return playbackStep_;}
     void onStepBlocks(std::function<bool(esx::StepBlockRegion)> clear,std::function<bool(int,int,const esx::StepBlock&)> paste,
                       std::function<void(const std::string&)> error={},std::function<void(const std::string&)> activity={}) {
         clearBlock_=std::move(clear);pasteBlock_=std::move(paste);blockError_=std::move(error);blockActivity_=std::move(activity);

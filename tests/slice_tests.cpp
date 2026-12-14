@@ -1,5 +1,4 @@
 #include "esx.hpp"
-#include "pattern_playback.hpp"
 #include <algorithm>
 #include <functional>
 #include <iostream>
@@ -168,7 +167,6 @@ void realFile(const std::filesystem::path& path) {
         doc.undo();doc.undo();check(doc.serialize()==original && !doc.isModified(),"Undo structural factory edits must restore every byte and clean state");
         ++edited;
     }
-    for(int pattern=0;pattern<256;++pattern) {auto prepared=esx::PatternPlayback::prepare(doc,pattern);check(prepared.cycleFrames>0,"Factory patterns still prepare after slice edit/undo");}
     std::cout<<edited<<" factory sliced samples / "<<total<<" slices checked; source never written\n";
 }
 void creation() {

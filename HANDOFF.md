@@ -1,5 +1,14 @@
 # Passaggio del progetto Open Electribe
 
+> **Branch `release` — Open Electribe 0.1.0.** Questo branch contiene la prima
+> release: editor di campioni (con slice), pattern, song e impostazioni globali,
+> con il solo ascolto dei campioni. Il codice di riproduzione di pattern e song
+> (`pattern_playback.*`, `pattern_effects.*`, `song_playback.*`,
+> `pattern_audio_*`, `song_audio_*` e relativi test) è stato rimosso qui e
+> continua su `main`. Le parti di questo documento che descrivono il playback si
+> riferiscono a `main`. Non riportare commit di playback su `release`; le
+> correzioni degli editor vanno portate da `main` con cherry-pick mirati.
+
 Devi proseguire lo sviluppo di Open Electribe, editor per Korg ESX-1.
 
 ## Repository e contesto

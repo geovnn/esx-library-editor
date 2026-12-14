@@ -265,59 +265,8 @@ class TestApp final : public wxApp {
         check(reopened.patterns()[65].name=="PATUI07" && reopened.patterns()[65].tempo==128.7 && reopened.patterns()[65].assignments[0]==1,"Saved UI copy must reopen with all pattern fields intact");
         check(!doc_->isModified() && doc_->canUndo(),"Saving must retain unified undo history");
         check(doc_->undo() && doc_->isModified() && doc_->redo() && !doc_->isModified(),"Undo and redo across UI save point must restore dirty state");panel_->refresh(doc_.get());
-        {
-        // Transport uses a fake audio clock so widget tests don't depend on a device.
-        int starts=0,stops=0,clock=0,played=-1,updates=0,updated=-1;bool repeat=false;
-        auto start=[&](int n,bool loop){++starts;played=n;repeat=loop;};
-        panel_->playbackCallbacks(start,[&]{++stops;},[&]{return clock;},[&](int n){++updates;updated=n;});
-        auto* play=find<wxButton>("Play del pattern");auto* loop=find<wxCheckBox>("Loop del pattern");
-        const auto stored=doc_->serialize();const auto dirty=doc_->isModified();
-        button(play);check(starts==1 && played==*panel_->selectedPattern() && repeat && panel_->patternPlaying() && !loop->IsEnabled(),"Play must start the selected pattern with a frozen loop choice");
-        clock=18;wxTimer source;auto tick=[&]{wxTimerEvent event(source);panel_->GetEventHandler()->ProcessEvent(event);};tick();
-        auto* grid=find<StepGrid>("Griglia step del pattern");
-        check(grid->playbackStep()==18 && grid->page()==1,"Audio clock must drive the cursor and follow the current bar");
-        auto* position=find<wxStaticText>("Posizione del playback");
-        check(position->GetSize().x>=position->GetTextExtent("Battuta 8 · step 16").x,"Transport must reserve enough width for the moving position label");
-        // The grid follows the playhead only while it shows the playhead's page.
-        grid->setPage(3);clock=20;tick();check(grid->page()==3 && grid->playbackStep()==20,"A page turned by the user must stay while the playhead is elsewhere");
-        clock=50;tick();clock=66;tick();check(grid->page()==4,"Following must resume once the playhead reaches the page shown");
-        // Edits, undo and pattern changes are swapped into the running playback.
-        const int stopsBefore=stops;const int first=*panel_->selectedPattern();
-        panel_->refresh(doc_.get());
-        check(panel_->patternPlaying() && updates==1 && updated==first && stops==stopsBefore && !loop->IsEnabled(),"A refresh must update the playing pattern without stopping it");
-        enter(tempo_,"131");check(doc_->patterns()[std::size_t(first)].tempo==131 && panel_->patternPlaying() && updates>=2 && updated==first,"An edit must be heard without stopping playback");
-        check(doc_->undo(),"Undo the tempo edit");panel_->refresh(doc_.get());
-        check(panel_->patternPlaying() && updated==first && stops==stopsBefore,"Undo must be heard without stopping playback");
-        // The list is filtered down to one pattern here: clear the search first.
-        auto* search=find<wxSearchCtrl>("Ricerca pattern");const auto query=search->GetValue();search->ChangeValue("");panel_->refresh(doc_.get());
-        select(list_,first==0?1:0);
-        check(panel_->patternPlaying() && updated==*panel_->selectedPattern() && updated!=first && starts==1,"Selecting another pattern while playing must switch to it");
-        // Valve Force: the tube gain is heard at once and is not a document edit.
-        auto* tube=find<wxSlider>("Tube gain (Valve Force)");
-        check(tube->GetValue()==0 && panel_->tubeGain()==0,"Tube gain starts at 0, the ESX-1's usual position");
-        {const int before=updates;tube->SetValue(7);wxCommandEvent e(wxEVT_SLIDER,tube->GetId());e.SetEventObject(tube);e.SetInt(7);tube->GetEventHandler()->ProcessEvent(e);
-         check(updates==before+1 && std::abs(panel_->tubeGain()-0.7)<1e-12 && panel_->patternPlaying(),"Moving the tube gain must update the playing pattern");}
-        tube->SetValue(0);
-        check(doc_->serialize()==stored && doc_->isModified()==dirty,"Play, clock, updates and Stop must not create document edits");
-        const auto stopCount=stops;button(play);
-        check(!panel_->patternPlaying() && loop->IsEnabled() && grid->playbackStep()==-1 && stops>stopCount,"Stop must stop audio, clear the cursor and restore controls");
-        const int afterStop=updates;panel_->refresh(doc_.get());check(updates==afterStop,"Nothing is updated once stopped");
-        loop->SetValue(false);clock=0;button(play);check(starts==2 && !repeat,"Loop off must request finite playback");
-        clock=-1;tick();
-        check(!panel_->patternPlaying() && play->GetLabel()=="Play pattern","Playback completion must restore the transport");
-        // A failed update stops playback and reports it.
-        panel_->playbackCallbacks(start,[&]{++stops;},[&]{return clock;},[](int){throw std::runtime_error("test update failed");});
-        clock=0;button(play);int oldErrors=errors_;panel_->refresh(doc_.get());
-        check(!panel_->patternPlaying() && errors_==oldErrors+1 && loop->IsEnabled(),"A failed update must stop playback and report the error");
-        // Another document (or none) stops playback.
-        button(play);const int stopsBeforeUnload=stops;panel_->refresh(nullptr);
-        check(!panel_->patternPlaying() && stops>stopsBeforeUnload,"Unloading the document must stop playback");
-        panel_->refresh(doc_.get());search->ChangeValue(query);panel_->refresh(doc_.get());
-        panel_->playbackCallbacks([](int,bool){throw std::runtime_error("test device unavailable");},[]{},[]{return -1;});
-        oldErrors=errors_;button(play);
-        check(!panel_->patternPlaying() && loop->IsEnabled() && errors_==oldErrors+1,"Audio startup failure must reset controls and report an error");
-        panel_->playbackCallbacks({}, {}, {});
-        }
+        // Release 0.1 edits patterns without playing them: only part audition remains.
+        check(!wxWindow::FindWindowByName("Play del pattern",panel_) && !wxWindow::FindWindowByName("Loop del pattern",panel_) && !wxWindow::FindWindowByName("Tube gain (Valve Force)",panel_) && !wxWindow::FindWindowByName("Posizione del playback",panel_),"Pattern tab has no playback transport");
         panel_->refresh(nullptr);check(list_->GetItemCount()==0 && !name_->IsEnabled() && !sample_->IsEnabled(),"Unloading document must clear pointers and disable inspector");
         std::cout<<checks<<" native pattern panel checks passed; saved "<<destination_.string()<<'\n';
     }

@@ -63,8 +63,6 @@ class TestApp final:public wxApp {
         grid_->pressKey(WXK_ESCAPE,false);check(!grid_->hasBlockSelection() && doc_->serialize()==original,"Escape must deselect without editing");
         grid_->setPage(0);grid_->focusCell(0,0);grid_->clipboardKey('A');region=grid_->blockRegion();
         check(region.firstRow==0 && region.lastRow==15 && region.lastStep==127,"Cmd/Ctrl+A must select all active pattern steps");
-        grid_->setPlaybackStep(0);grid_->selectBlock(0,16,2,20);grid_->setPlaybackStep(32);
-        check(grid_->page()==1,"The audio cursor must not move the page during a block selection");grid_->setPlaybackStep(-1);
         // Masked slots are retained in storage and skipped by block operations.
         doc_->setPatternParameter(0,esx::PatternParameter::LastStep,12);refresh();
         grid_->setPage(0);grid_->focusCell(0,11);grid_->pressKey(WXK_RIGHT,false,true);
@@ -84,15 +82,11 @@ class TestApp final:public wxApp {
         check(!grid_->hasBlockSelection(),"A single-cell toggle must clear the block highlight");restore();
         grid_->selectCells(9,0,10,3);grid_->pressKey(WXK_UP,true);
         check(!grid_->hasBlockSelection(),"Single-note Alt editing must clear the block highlight");restore();
-        // A block edit uses the same live-update path as other pattern edits.
-        int updates=0,stops=0;
-        panel_->playbackCallbacks([](int,bool){},[&]{++stops;},[]{return 0;},[&](int){++updates;});
-        panel_->togglePatternPlayback();const int runningStops=stops;
+        // A block cut is one undo step; undo keeps the selection.
         grid_->setPage(0);grid_->selectCells(0,0,1,3);grid_->clipboardKey('X');
-        check(panel_->patternPlaying() && updates>0 && stops==runningStops,"Cutting a block must update playback without stopping it");
-        const int beforeUndo=updates;check(doc_->undo(),"Undo live block cut");refresh();
-        check(panel_->patternPlaying() && updates>beforeUndo && grid_->hasBlockSelection(),"Undo during playback must keep the selection and update audio");
-        panel_->togglePatternPlayback();panel_->playbackCallbacks({}, {}, {}, {});restore();
+        check(doc_->isModified() && !doc_->patternStep(0,0,0).on,"Cutting a block must clear its steps");
+        check(doc_->undo(),"Undo block cut");refresh();
+        check(grid_->hasBlockSelection() && doc_->serialize()==original,"Undo must restore the block and keep the selection");restore();
         frame_->SetClientSize(760,520);frame_->Layout();panel_->Layout();
         grid_->SetFocus();grid_->selectBlock(9,0,10,3);
         check(panel_->GetSize().x==760 && grid_->hasBlockSelection(),"Block selection must remain usable in a small window");
