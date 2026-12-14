@@ -1,20 +1,13 @@
 # Emulatore come strumento di ricerca
 
-Decisione dell’utente del 14 dicembre 2026: Open Electribe resta un editor di
-libreria ESX-1 con editor Pattern e motore audio interno C++. NewTribe-SX viene
-usato esclusivamente per documentare informazioni ancora sconosciute.
+La precedente decisione di usare NewTribe-SX soltanto per ricerca è stata
+sostituita dalla nuova richiesta dell’utente del 14 dicembre 2026: provare
+l’integrazione nella libreria interattiva. Stato corrente e istruzioni in
+[emulator-integration.md](emulator-integration.md).
 
-## Confine del progetto
-
-- Mantenere il renderer interno per ascolto di campioni, Pattern e Song.
-- Non integrare l’emulatore nell’app: nessun backend opzionale, selettore del
-  motore, collegamento fra processi o dipendenza runtime da Rust/firmware.
-- Conservare benchmark e spike come esperimenti separati e riferimenti storici.
-  Non portare in main il backend di `spike/emulator-backend` (`fe27fa3`).
-- Usare la GUI originale, le prove headless e lo studio del firmware per
-  raccogliere osservazioni e chiarire il formato o il comportamento della ESX.
-- Le eventuali correzioni dell’editor e del renderer derivano da specifiche
-  documentate e test nostri; non importare codice dell’emulatore nel prodotto.
+Questo documento conserva il metodo per lo studio del formato e dei
+comportamenti sconosciuti. L’anteprima emulata e la ricerca hanno verifiche
+distinte: riprodurre audio nell’emulatore non costituisce conferma fisica.
 
 ## Metodo per ogni informazione sconosciuta
 
@@ -71,8 +64,8 @@ Per ogni nuova nota tecnica riportare:
 
 NewTribe-SX esaminato: `7034dd34115604fee83b7f529910aac5fffccfb6`.
 Benchmark: branch `research/emulator-benchmark`, commit `7e3a16f`.
-Spike di integrazione: branch `spike/emulator-backend`, commit `fe27fa3`, superato
-per decisione dell’utente e da non integrare.
+Spike iniziale: branch `spike/emulator-backend`, commit `fe27fa3`; ripreso e
+esteso su `feature/interactive-emulator` con sessione persistente e sincronizzazione.
 
 Le differenze audio misurate fra i motori restano osservazioni comparative:
 non stabiliscono quale sia più fedele alla ESX-1 fisica. Nessuna nuova proprietà

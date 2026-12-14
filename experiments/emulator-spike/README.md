@@ -1,4 +1,9 @@
-# Spike: backend emulatore esterno
+# Spike storico (protocollo v1)
+
+Le istruzioni e le misure seguenti descrivono il branch storico
+`spike/emulator-backend`. Il bridge è stato spostato e ampliato: per la versione
+interattiva e il protocollo v2 seguire [la documentazione corrente](../../docs/emulator-integration.md).
+Non usare i comandi v1 con il bridge v2.
 
 Branch `spike/emulator-backend`, basato su main `5700e89` e sull'esperimento
 `research/emulator-benchmark`. Prima integrazione verificata su macOS / Apple M2.

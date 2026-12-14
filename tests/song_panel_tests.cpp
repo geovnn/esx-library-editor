@@ -121,6 +121,12 @@ class TestApp final : public wxApp {
             check(externalPlay->GetLabel()=="Stop Song" && externalHead->GetLabel()=="Avvio emulatore","External boot must keep Song transport active without a playhead");
             status="Emulatore in ascolto";panel_->pollPlayback();
             check(externalPlay->GetLabel()=="Stop Song" && externalHead->GetLabel()=="Emulatore in ascolto","External playback must show status without moving the editor selection");
+            const auto beforeExternal=doc_->serialize();const auto length=doc_->songs()[panel_->selectedSong()].length;
+            check(panel_->insertPosition() && doc_->songs()[panel_->selectedSong()].length==length+1 && externalPlay->GetLabel()=="Stop Song","External Song edits retain the active transport for refresh");
+            name->SetValue("LIVE");check(externalPlay->GetLabel()=="Stop Song","Typing a Song name retains external audition");
+            check(panel_->commit() && externalPlay->GetLabel()=="Stop Song","Committed Song fields retain external audition");
+            doc_->undo();doc_->undo();panel_->refresh(doc_.get());
+            check(doc_->serialize()==beforeExternal && externalPlay->GetLabel()=="Stop Song","Undo restores edited Song bytes without dropping external status");
             status.reset();panel_->pollPlayback();
             check(externalPlay->GetLabel()=="Play Song","External completion restores Song transport");
             panel_->externalPlaybackStatus();panel_->playbackCallbacks({},{},{});

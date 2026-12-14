@@ -18,14 +18,27 @@ Il nostro codice è in C++17 con wxWidgets; su macOS usa anche Objective-C++/App
 
 Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e le istruzioni locali. Lavora su un branch dedicato; se altri agenti lavorano contemporaneamente, usa un checkout e una build separati. Non modificare o scartare il lavoro altrui.
 
-## Decisione sul motore audio — 14 dicembre 2026
+## Integrazione dell’emulatore — nuova decisione del 14 dicembre 2026
 
-Mantenere il renderer C++ interno. Su istruzione esplicita dell’utente,
-**non integrare l’emulatore**, nemmeno come backend opzionale. Lo spike
-`spike/emulator-backend` resta un esperimento separato e non va portato in main.
-NewTribe-SX serve soltanto a documentare informazioni sconosciute su formato e
-comportamenti ESX-1. Distinguere osservazioni in emulazione, ipotesi e conferme
-hardware; procedura e domande aperte in [docs/emulator-research.md](docs/emulator-research.md).
+L’utente ha cambiato decisione e richiesto di provare l’integrazione, mantenendo
+come scopo una libreria interattiva. La precedente esclusione del backend è
+superata. Sviluppo su `feature/interactive-emulator`, base `3d37a27` (include
+le ultime slice), recuperando lo spike `fe27fa3`; main resta separato.
+
+La GUI wx e `Document` restano centrali. Backend opzionale per Pattern/Song:
+`ESX_ENABLE_EMULATOR`, menu Ascolto → Emulatore ESX-1, helper GPL separato in
+`emulator/bridge`, asset fissati e verificati da `emulator/prepare.py`.
+Sessione calda fra Play/Stop, macchina in pausa da ferma, nuova copia ESX dopo
+250 ms di modifiche raggruppate; il contenuto diverso ricarica il firmware e
+riparte dall’inizio. Non è ancora editing continuo del suono attivo.
+Campioni singoli immediati e renderer C++ restano disponibili. Protocollo v2
+con richieste numerate, ultima richiesta prevalente, Stop/EOF e file privati
+limitati. Nessuna GUI hardware aggiunta, nessun accesso alla ESX fisica.
+
+Uso, architettura, riproduzione, test e limiti:
+[docs/emulator-integration.md](docs/emulator-integration.md).
+Worktree `/Users/giovanni/orca/workspaces/open-electribe/interactive-emulator`;
+app e report nel suo `build/`. Non modificare il lavoro hardware di `claude`.
 
 ## Ricerca slice e misure hardware disponibili — 14 dicembre 2026
 
@@ -213,3 +226,18 @@ della copia slice aggiornato e sette verificatori preesistenti; test del disposi
 audio Pattern/Song e avvio completo in locale C. Fixture invariata. Esiti e
 limiti nell’ultima sezione di ROADMAP. Le 14 suite e la prova factory
 con salvataggio/riapertura passano anche con ASan/UBSan.
+
+## Verifica integrazione interattiva
+
+Build backend ON/OFF, 14 suite CTest (5426), 423 UI, 55 controller/processo
+anche ASan/UBSan, 12 test Rust; stessa sessione su dispositivo per selezioni,
+modifiche, fine e riavvio, Stop durante boot. App completa provata su nome/BPM
+non salvati, aggiornamento automatico, undo, Stop e chiusura. Per i sanitizzatori
+GUI leggere la nota sulle annotazioni dei contenitori e il confronto con lo
+spike precedente in `docs/emulator-integration.md`. Nessuna conferma hardware.
+
+Verificato anche Annulla/Ripristina dal menu nell’app completa durante playback
+Song (SESSION → LIVEUI e ritorno), con trasporto attivo. Nella seconda sessione
+il pannello nativo Apri teneva il pulsante disabilitato: prova eseguita caricando
+l’ESX da argomento del programma. File picker non modificato; limite da investigare,
+annotato nella documentazione dell’integrazione.

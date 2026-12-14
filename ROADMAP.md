@@ -574,3 +574,32 @@ Tutte le 14 suite e la prova factory con salvataggio/riapertura (1067 controlli)
 passano anche con AddressSanitizer/UndefinedBehaviorSanitizer.
 Originale factory con SHA-256 invariato. Report e app nel `build/` del worktree.
 Nessun ascolto soggettivo, nuova misura fisica o prova nelle VM.
+
+## Anteprima emulata nella libreria interattiva — 14 dicembre 2026
+
+Nuova decisione dell’utente: riprendere l’integrazione mantenendo l’editor di
+libreria come prodotto centrale. Branch `feature/interactive-emulator`, base
+`3d37a27` con ricalcolo slice e recupero dello spike `fe27fa3`. Nessuna modifica
+in main o al worktree hardware `claude`.
+
+Helper GPL separato in `emulator/bridge`; opzione `ESX_ENABLE_EMULATOR` e menu
+Ascolto → Emulatore ESX-1. Sessione riusata fra Play/Stop e selezioni, sospesa
+quando ferma. Modifiche non salvate e undo/redo ricaricati automaticamente dopo
+250 ms; il firmware riparte dall’inizio se cambia il documento. Protocollo v2,
+richieste numerate, coda coalescente, Stop anche in boot, copie temporanee limitate,
+NVRAM privata e risorse liberate al cambio backend/documento o alla chiusura.
+Campioni singoli e renderer C++ continuano a funzionare. Nessuna GUI emulatore
+aggiunta all’editor e nessuna modifica al core upstream.
+
+Verifica: build Release ON/OFF, 5426 controlli core/14 suite, 423 UI, 55 del
+controller anche ASan/UBSan, 12 Rust, dispositivo reale con sessione riusata,
+modifiche, fine/riavvio e cancellazione. App completa verificata via UI su
+nome/BPM non salvati, aggiornamento e undo senza nuovo Play. Regressione audio
+nativa e confronto binario slice passati; sorgente factory invariato. Limite
+ASan della GUI con wx statico non strumentato riprodotto sullo spike precedente;
+controlli Song passati escludendo soltanto le annotazioni dei contenitori.
+Procedura e limiti precisi in [docs/emulator-integration.md](docs/emulator-integration.md).
+
+Prossimi interventi: sincronizzazione rapida senza boot, posizione/playhead
+confermati dal firmware, seek e loop Song continuo. La prima integrazione usa
+ricaricamenti con pausa; nessuna nuova conferma fisica o prova nelle VM.

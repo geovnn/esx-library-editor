@@ -70,7 +70,7 @@ class SongPanel final : public wxPanel {
     // Runs one document edit; refreshes and notifies when something changed.
     template<class Edit> bool apply(Edit edit,const wxString& message) {
         if(!doc_ || !commit()) return false;
-        halt();
+        if(!externalStatus_) halt();
         try {
             if(!edit()) {update();return false;}
             update();if(changed_) changed_();
@@ -258,8 +258,8 @@ public:
             else if(e.AltDown() && e.GetKeyCode()==WXK_DOWN && down_->IsEnabled()) movePosition(1);
             else e.Skip();
         });
-        name_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_) {halt();nameDirty_=true;}});
-        tempo_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_) {halt();tempoDirty_=true;}});
+        name_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_) {if(!externalStatus_) halt();nameDirty_=true;}});
+        tempo_->Bind(wxEVT_TEXT,[this](wxCommandEvent&){if(!updating_) {if(!externalStatus_) halt();tempoDirty_=true;}});
         for(auto* field:{name_,tempo_}) {
             field->Bind(wxEVT_TEXT_ENTER,[this](wxCommandEvent&){commit();});
             field->Bind(wxEVT_KILL_FOCUS,[this](wxFocusEvent& e){commit();e.Skip();});
@@ -288,7 +288,10 @@ public:
     void playbackCallbacks(std::function<void(int,bool)> start,std::function<void()> stop,std::function<esx::SongPlayhead()> cursor) {
         startSong_=std::move(start);stopSong_=std::move(stop);songCursor_=std::move(cursor);play_->Enable(doc_ && bool(startSong_));
     }
-    void externalPlaybackStatus(std::function<std::optional<std::string>()> status={}) {externalStatus_=std::move(status);}
+    void externalPlaybackStatus(std::function<std::optional<std::string>()> status={}) {
+        externalStatus_=std::move(status);
+        play_->SetToolTip(externalStatus_?wxString::FromUTF8("Riproduce la Song con le modifiche non salvate. Le modifiche ricaricano l’anteprima dall’inizio."):wxString::FromUTF8("Riproduce la Song selezionata dalla prima posizione, con gli eventi registrati e le Song successive. Le modifiche interrompono l'ascolto."));
+    }
     void resetSongPlayback() {
         playback_=false;playbackTimer_.Stop();play_->SetLabel("Play Song");loop_->Enable(doc_!=nullptr);playhead_->SetLabel(wxString::FromUTF8("—"));
     }
@@ -321,7 +324,7 @@ public:
     // Writes a pending name or tempo; false when the input is invalid.
     bool commit() {
         if(committing_ || updating_ || !doc_ || (!nameDirty_ && !tempoDirty_)) return true;
-        halt();committing_=true;
+        if(!externalStatus_) halt();committing_=true;
         const auto previous=doc_->songs()[std::size_t(selected_)];
         try {
             int tenths=0;

@@ -2,9 +2,11 @@
 
 Editor C++ con interfaccia nativa wxWidgets per librerie Korg ESX-1.
 
-Il playback usa il motore audio interno. NewTribe-SX è uno strumento esterno di
-ricerca per documentare informazioni sconosciute; non è previsto integrarlo
-nell’applicazione. Metodo ed evidenze in [docs/emulator-research.md](docs/emulator-research.md).
+Il progetto resta una libreria interattiva con editor di campioni, Pattern e Song.
+È disponibile una prima integrazione opzionale di NewTribe-SX per l’anteprima
+Pattern/Song, con sessione riutilizzabile e ricaricamento automatico delle
+modifiche non salvate. Il renderer C++ resta selezionabile. Uso, compilazione
+e limiti in [docs/emulator-integration.md](docs/emulator-integration.md).
 
 ## Funzioni disponibili
 

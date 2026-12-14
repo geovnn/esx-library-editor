@@ -1081,14 +1081,14 @@ public:
     // External firmware may expose status before it exposes a reliable playhead.
     void externalPlaybackStatus(std::function<std::optional<std::string>()> status={}) {
         externalStatus_=std::move(status);
-        backendNote_->SetLabel(externalStatus_?"Emulatore stock (spike)":"Anteprima software");
-        auto tip=externalStatus_?wxString::FromUTF8("Snapshot al Play. Le modifiche fermano l'ascolto. Posizione firmware non disponibile nello spike."):nativePlaybackTooltip_;
+        backendNote_->SetLabel(externalStatus_?"Emulatore ESX-1":"Anteprima software");
+        auto tip=externalStatus_?wxString::FromUTF8("Modifiche ricaricate automaticamente; l’anteprima riparte dall’inizio. Posizione firmware non disponibile."):nativePlaybackTooltip_;
         backendNote_->SetToolTip(tip);patternPlay_->SetToolTip(tip);
         backendNote_->GetParent()->Layout();
     }
     bool showExternalStatus() {
         if(externalStatus_) if(auto status=externalStatus_()) {
-            steps_->setPlaybackStep(-1);patternPosition_->SetLabel(status->find("Avvio")==0?wxString::FromUTF8(*status):wxString("Emulatore in ascolto"));patternPosition_->SetToolTip(wxString::FromUTF8(*status));return true;
+            steps_->setPlaybackStep(-1);patternPosition_->SetLabel(status->find("Emulatore")==std::string::npos?wxString::FromUTF8(*status):wxString("Emulatore in ascolto"));patternPosition_->SetToolTip(wxString::FromUTF8(*status));return true;
         }
         return false;
     }
