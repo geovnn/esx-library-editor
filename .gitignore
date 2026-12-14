@@ -1,0 +1,25 @@
+# Build CMake e artefatti compilati
+/build*/
+/dist/
+/cmake-build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/Testing/
+*.app/
+*.dSYM/
+*.o
+*.a
+*.dylib
+*.dll
+*.exe
+
+# Ambiente locale
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+
+# Librerie e audio personali
+*.esx
+*.wav
+/HANDOFF.local.md

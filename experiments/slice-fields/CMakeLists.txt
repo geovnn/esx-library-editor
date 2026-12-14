@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.24)
+project(SliceFieldsResearch LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(ESX_BUILD_GUI OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+add_subdirectory(../.. esx-library-editor EXCLUDE_FROM_ALL)
+add_executable(slice-fixtures fixture_builder.cpp)
+target_link_libraries(slice-fixtures PRIVATE esx_core)
