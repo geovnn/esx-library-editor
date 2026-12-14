@@ -24,6 +24,10 @@ struct EventComparison {
     double expectedLeft = 0, recordedLeft = 0;
     double expectedRight = 0, recordedRight = 0;
     double expectedDecayMs = 0, recordedDecayMs = 0;     // to -20 dB of the event peak
+    // Decay rate in dB/s: a straight line fitted to the 5 ms level in dB
+    // from the peak down to 50 dB below it or 10 dB above the noise, so an
+    // exponential decay gives its slope and a held sound about 0.
+    double expectedDecayRate = 0, recordedDecayRate = 0;
     double expectedCentroid = 0, recordedCentroid = 0;   // Hz, spectral centroid
     double expectedPitch = 0, recordedPitch = 0;         // Hz, NaN if not periodic
 };
@@ -47,5 +51,8 @@ Comparison compareRecording(const Signal& expected, const Signal& recorded, doub
 std::vector<std::size_t> findOnsets(const Signal& s);
 double spectralCentroid(const std::vector<float>& mono, double rate);
 double fundamental(const std::vector<float>& mono, double rate);   // NaN if not periodic
+// Decay rate (dB/s) of the stereo signal between two frames; `noise` is
+// the RMS of the background (0 for none). NaN when too short to fit.
+double decayRate(const Signal& s, std::ptrdiff_t from, std::ptrdiff_t to, double noise);
 
 }  // namespace esx::hw

@@ -10,12 +10,15 @@ namespace esx {
 // Stretch 1/2 (11, 12) and the Slice part (13).
 constexpr int patternPlaybackParts=14;
 // Amp EG on EG (decay): time to -60 dB for TABLE6/7 EG Time 0..127 in
-// seconds (estimate; 127 = none).
+// seconds, from decay rates measured on the ESX-1 (about 0.04 s at 0,
+// 0.79 s at 64, 35 s at 126); 127 = none.
 double ampEgSeconds(int raw);
 // Amp EG on Gate, parts without a gate (Drum, Stretch, Slice): the sound
 // stops after 16 ms x (EG Time + 1), measured on the ESX-1 at EG Time 0, 32,
 // 64, 80 and 96; 127 = no cut. Keyboard notes on Gate last their gate
-// whatever the EG Time (measured at 0, 32, 64 and 96).
+// whatever the EG Time (measured at 0, 32, 64 and 96). On EG the parts
+// without a gate hold full level for a quarter of this time, then fall
+// linearly to zero at it (measured on Drums at EG Time 48 and 80).
 double gateEgSeconds(int raw);
 // Valve Force at tube gain 0..1 on one stereo frame, without the DC blocker:
 // an asymmetric tube-like saturation (estimate; the ESX-1 uses two real

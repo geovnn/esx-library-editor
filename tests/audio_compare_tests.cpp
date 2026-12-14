@@ -128,6 +128,28 @@ void heldLonger() {
     check(c.events[0].recordedDecayMs > 700 && c.events[0].expectedDecayMs < 250, "the longer note is measured as longer");
 }
 
+void decaySlopes() {
+    // Exponential decays of 20 and 60 dB/s (decay constants 0.434 and 0.145 s)
+    // and a held tone; the recording is 12 dB quieter, with noise.
+    const double tau20 = 20 / (20 * std::log10(std::exp(1.0))) , tau60 = 60 / (20 * std::log10(std::exp(1.0)));
+    auto expected = silence(6, 48000);
+    burst(expected, 0, 300, 0.5, 0.5, 1 / tau20, 1.9);
+    burst(expected, 2, 300, 0.5, 0.5, 1 / tau60, 1.9);
+    burst(expected, 4, 300, 0.5, 0.5, 1000, 1.5);
+    auto rec = silence(6.5, 48000);
+    burst(rec, 0.2 + 0.01, 300, 0.125, 0.125, 1 / tau20, 1.9);
+    burst(rec, 2.21, 300, 0.125, 0.125, 1 / tau60, 1.9);
+    burst(rec, 4.21, 300, 0.125, 0.125, 1000, 1.5);
+    std::mt19937 random(3);
+    std::normal_distribution<float> n(0.f, 1e-4f);
+    for (auto& v : rec.samples) v += n(random);
+    const auto c = esx::hw::compareRecording(expected, rec, 0.2);
+    check(c.events.size() == 3, "three notes");
+    check(near(c.events[0].expectedDecayRate, 20, 0.3) && near(c.events[0].recordedDecayRate, 20, 0.5), "20 dB/s " + std::to_string(c.events[0].recordedDecayRate));
+    check(near(c.events[1].expectedDecayRate, 60, 1) && near(c.events[1].recordedDecayRate, 60, 1.5), "60 dB/s " + std::to_string(c.events[1].recordedDecayRate));
+    check(near(c.events[2].expectedDecayRate, 0, 0.1) && near(c.events[2].recordedDecayRate, 0, 0.3), "held tone");
+}
+
 void missingAndMute() {
     const std::vector<Event> events{{0, 1000, 0.5, 0.5, 0.01}, {0.5, 1000, 0.5, 0.5, 0.01}};
     const auto expected = expectedOf(events, 1);
@@ -149,6 +171,7 @@ int main() {
         levelsAndPan();
         pitchAndSpectrum();
         heldLonger();
+        decaySlopes();
         missingAndMute();
     } catch (const std::exception& e) {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << '\n';

@@ -3,6 +3,7 @@
 #include "pattern_playback.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <stdexcept>
 
@@ -214,6 +215,46 @@ std::vector<TestPattern> makeTestPatterns(const Document& library, int rate, int
     };
     build("GATEDR2", 500, "Come GATEDR con EG Time 0 e 96, a 50 BPM.", "Durata del suono di una Drum con Amp EG Gate.", drumGate(0, 96));
     build("GATEDR3", 500, "Come GATEDR con EG Time 127 e 80, a 50 BPM.", "Durata del suono di una Drum con Amp EG Gate.", drumGate(127, 80));
+    // Amp EG on EG: decay rates for the EG Time curve. C5 (a short period
+    // for 5 ms levels); two notes at 60 BPM, or one at 30 BPM for the slow
+    // ones so their tails don't overlap the next note.
+    const int c5 = 72;
+    for (auto [first, second] : {std::pair{0, 8}, std::pair{16, 24}, std::pair{40, 48}, std::pair{56, 72}, std::pair{80, 88}, std::pair{104, 112}}) {
+        char code[16];
+        std::snprintf(code, sizeof code, "EG%03d-%02d", first, second % 100);
+        build(code, 600, "Keyboard 1 SynSin Amp EG EG Time " + std::to_string(first) + " sullo step 1, Keyboard 2 EG Time " + std::to_string(second) +
+                             " sullo step 9; C5, gate 7 step; 60 BPM.",
+              "Velocità del decadimento (dB/s) per la curva dell'EG Time.",
+              [&, first, second] {
+                  note(keyboard1, samples.sine, 0, c5, gate7Steps, first);
+                  note(keyboard2, samples.sine, 8, c5, gate7Steps, second);
+              });
+    }
+    for (int eg : {116, 120, 124}) {
+        build("EG" + std::to_string(eg), 300, "Keyboard 1 SynSin Amp EG EG Time " + std::to_string(eg) + " sullo step 1; C5, gate 7 step; 30 BPM.",
+              "Velocità del decadimento (dB/s) per la curva dell'EG Time.",
+              [&, eg] { note(keyboard1, samples.sine, 0, c5, gate7Steps, eg); });
+    }
+    // Checks of the EG Time curve at values it was not built from, and on
+    // Drum parts (the curve was measured on Keyboards).
+    build("EGCHK1", 600, "Keyboard 1 SynSin Amp EG EG Time 36 sullo step 1, Keyboard 2 EG Time 100 sullo step 9; C5, gate 7 step; 60 BPM.",
+          "Verifica della curva dell'EG Time fra i punti misurati.",
+          [&] {
+              note(keyboard1, samples.sine, 0, c5, gate7Steps, 36);
+              note(keyboard2, samples.sine, 8, c5, gate7Steps, 100);
+          });
+    build("EGCHK2", 300, "Keyboard 1 SynSin Amp EG EG Time 122 sullo step 1; C5, gate 7 step; 30 BPM.",
+          "Verifica della curva dell'EG Time fra i punti misurati.",
+          [&] { note(keyboard1, samples.sine, 0, c5, gate7Steps, 122); });
+    build("EGCHK3", 600, "Drum 1 Strings Amp EG EG Time 48 sullo step 1, Drum 2 Strings EG Time 80 sullo step 9; 60 BPM.",
+          "Curva dell'EG Time sulle Drum.",
+          [&] {
+              drum(drum1, samples.strings, {0}, 127);
+              drum(drum1 + 1, samples.strings, {8}, 127);
+              param(drum1, PartParameter::EgTime, 48, "EG Time");
+              param(drum1 + 1, PartParameter::EgTime, 80, "EG Time");
+              for (int p : {drum1, drum1 + 1}) param(p, PartParameter::AmpEg, 1, "Amp EG");
+          });
     return out;
 }
 

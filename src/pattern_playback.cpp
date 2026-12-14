@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace esx {
 namespace {
@@ -17,11 +18,19 @@ double drumPitch(double raw) {
 }
 }
 double ampEgSeconds(int raw) {
-    // Not documented by Korg: an exponential curve from 10 ms (0) to about
-    // 5 s (126). 127, the factory default (802 of the 1474 factory parts
-    // with steps, nearly all Gate), lets the sample play out.
+    // Decay rates in dB/s measured on an ESX-1 (Keyboard, SynSin C4/C5) at
+    // these EG Times; 0 and 8 decay too fast for a slope and continue the
+    // curve, matching their measured time to -20 dB (10 and 25 ms). Between
+    // points the rate is interpolated on a log scale. 127 never decays.
+    static constexpr std::pair<int,double> measured[]={{0,1500},{8,965},{16,624},{24,403},{32,276},{40,192},{48,139},{56,103},{64,76.3},
+        {72,56.9},{80,42.2},{88,31.0},{96,22.0},{104,15.1},{112,9.3},{116,6.8},{120,4.6},{124,2.6},{126,1.7}};
     if(raw>=127) return std::numeric_limits<double>::infinity();
-    return 0.01*std::pow(500.,std::clamp(raw,0,126)/127.);
+    raw=std::max(raw,0);
+    std::size_t k=1;
+    while(measured[k].first<raw) ++k;
+    const auto& [a,ra]=measured[k-1];const auto& [b,rb]=measured[k];
+    const double rate=std::exp(std::log(ra)+(std::log(rb)-std::log(ra))*double(raw-a)/double(b-a));
+    return 60./rate;   // seconds to -60 dB
 }
 double gateEgSeconds(int raw) {
     if(raw>=127) return std::numeric_limits<double>::infinity();
@@ -507,12 +516,21 @@ void PatternRenderer::play(Voice& v,double (&bus)[5][2],std::size_t part,double 
     if(std::isfinite(gateEnd)) envelope*=std::clamp((gateEnd+64.-double(frame_))/64.,0.,1.);
     // Amp EG from the trigger (legato notes don't restart it): Gate holds
     // full level, then closes with the declick fade after the hold time
-    // (parts without a gate); EG decays exponentially to -60 dB at EG Time.
+    // (parts without a gate); EG decays exponentially to -60 dB at EG Time
+    // on Keyboards and linearly on the other parts.
     const double t=double(v.age);
-    if(p.decay) {
+    if(p.decay && (part==9 || part==10)) {
         if(std::isfinite(L.egFrames)) {
             if(t>=L.egFrames) {v.active=false;return;}
             envelope*=std::exp(-6.907755*t/L.egFrames);
+        }
+    } else if(p.decay) {
+        // Parts without a gate on EG (measured on Drums at EG Time 48 and
+        // 80): full level for a quarter of the Gate time, then a straight
+        // fall of the amplitude to zero at the Gate time.
+        if(std::isfinite(L.holdFrames)) {
+            if(t>=L.holdFrames) {v.active=false;return;}
+            envelope*=std::min(1.,(1.-t/L.holdFrames)*4./3.);
         }
     } else if(std::isfinite(L.holdFrames)) {
         if(t>=L.holdFrames+declickFrames_) {v.active=false;return;}

@@ -109,6 +109,34 @@ double decayMs(const std::vector<float>& e, std::ptrdiff_t onset, std::ptrdiff_t
 
 }  // namespace
 
+double decayRate(const Signal& s, std::ptrdiff_t from, std::ptrdiff_t to, double noise) {
+    const auto width = std::ptrdiff_t(s.rate / 200);   // 5 ms: fast decays need the resolution
+    from = std::max<std::ptrdiff_t>(from, 0);
+    to = std::min<std::ptrdiff_t>(to, std::ptrdiff_t(s.frames()));
+    std::vector<double> level;
+    for (auto i = from; i + width <= to; i += width) {
+        double sum = 0;
+        for (auto k = i; k < i + width; ++k)
+            sum += (double(s.samples[std::size_t(k) * 2]) * s.samples[std::size_t(k) * 2] + double(s.samples[std::size_t(k) * 2 + 1]) * s.samples[std::size_t(k) * 2 + 1]) / 2;
+        level.push_back(10 * std::log10(sum / double(width) + 1e-30));
+    }
+    if (level.size() < 10) return nan;
+    const auto peak = std::size_t(std::max_element(level.begin(), level.end()) - level.begin());
+    const double lower = std::max(level[peak] - 50, noise > 0 ? dB(noise) + 10 : -200.0);
+    // From two frames past the peak (the end of the attack) while above
+    // the floor.
+    std::vector<std::pair<double, double>> points;
+    for (std::size_t k = peak + 2; k < level.size() && level[k] >= lower; ++k) points.emplace_back(double(k) * 0.005, level[k]);
+    if (points.size() < 5) return nan;
+    double mx = 0, my = 0;
+    for (const auto& [x, y] : points) { mx += x; my += y; }
+    mx /= double(points.size());
+    my /= double(points.size());
+    double xy = 0, xx = 0;
+    for (const auto& [x, y] : points) { xy += (x - mx) * (y - my); xx += (x - mx) * (x - mx); }
+    return xx > 0 ? -xy / xx : nan;
+}
+
 std::vector<std::size_t> findOnsets(const Signal& s) {
     const auto e = envelope(s);
     const auto ms = std::max<std::size_t>(1, std::size_t(s.rate / 1000));
@@ -191,6 +219,7 @@ Comparison compareRecording(const Signal& expectedIn, const Signal& recordedIn, 
     const auto origin = std::ptrdiff_t(std::llround(start * rate));
     // A hit must stand well above the noise before the start (or -60 dBFS).
     float threshold = 0.001f;
+    double noiseRms = 0;
     {
         // On the recording as it is: resampling would smooth the noise.
         double sum = 0;
@@ -198,6 +227,7 @@ Comparison compareRecording(const Signal& expectedIn, const Signal& recordedIn, 
         for (std::size_t i = 0; i < n; ++i) sum += double(recordedIn.samples[i]) * recordedIn.samples[i];
         c.noiseDb = n > 0 ? dB(std::sqrt(sum / double(n))) : nan;
         if (n > 0) threshold = std::max(1e-5f, float(6 * std::sqrt(sum / double(n))));
+        if (n > 0) noiseRms = std::sqrt(sum / double(n));
     }
 
     // Coarse latency: best match of the rises of the 1 ms envelopes, so
@@ -308,6 +338,7 @@ Comparison compareRecording(const Signal& expectedIn, const Signal& recordedIn, 
         const auto pitchLength = std::size_t(std::clamp<std::ptrdiff_t>(length - 20 * msi, 0, 8192));
         peaks(expected, o, length, 1, ev.expectedLeft, ev.expectedRight);
         ev.expectedDecayMs = decayMs(eE, o, end, rate);
+        ev.expectedDecayRate = decayRate(expected, o, end, 0);
         // Spectrum of the sound, not of the background noise after it: a
         // short hit gets about 21 ms from its onset, a held sound 85 ms
         // past its attack.
@@ -318,13 +349,14 @@ Comparison compareRecording(const Signal& expectedIn, const Signal& recordedIn, 
         ev.expectedPitch = length > 20 * msi + std::ptrdiff_t(rate / 20) ? fundamental(monoSegment(expected, o + 20 * msi, pitchLength), rate) : nan;
         if (found[i] < 0) {
             ++c.missing;
-            ev.shiftMs = ev.recordedLeft = ev.recordedRight = ev.recordedDecayMs = ev.recordedCentroid = ev.recordedPitch = nan;
+            ev.shiftMs = ev.recordedLeft = ev.recordedRight = ev.recordedDecayMs = ev.recordedDecayRate = ev.recordedCentroid = ev.recordedPitch = nan;
         } else {
             const auto r = found[i];
             ev.shiftMs = double(r - origin - o - lat) * 1000 / rate;
             // Same window as the expected event, from the recorded onset.
             peaks(recorded, r, length, gain, ev.recordedLeft, ev.recordedRight);
             ev.recordedDecayMs = decayMs(eR, r, r + length, rate);
+            ev.recordedDecayRate = decayRate(recorded, r, r + length, noiseRms);
             ev.recordedCentroid = spectralCentroid(monoSegment(recorded, r + spectrumStart, spectrum, gain), rate);
             ev.recordedPitch = length > 20 * msi + std::ptrdiff_t(rate / 20) ? fundamental(monoSegment(recorded, r + 20 * msi, pitchLength, gain), rate) : nan;
         }

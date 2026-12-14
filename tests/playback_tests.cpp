@@ -337,7 +337,10 @@ void rollAndEnvelope() {
     p=esx::PatternPlayback::prepare(looped,0);
     check(!p.parts[0].sample.loop && p.parts[9].sample.loop && *p.parts[9].sample.loop==24000,"Drum parts must play one shot, keyboard parts loop");
     // EG Time mapping and types.
-    check(std::abs(esx::ampEgSeconds(0)-0.01)<1e-12 && esx::ampEgSeconds(64)>esx::ampEgSeconds(63) && esx::ampEgSeconds(126)<5.1 && std::isinf(esx::ampEgSeconds(127)),"EG Time curve");
+    // Decay rates measured on the ESX-1: 76.3 dB/s at 64, 22 at 96, 1.7 at 126.
+    bool rising=true;for(int v=1;v<127;++v) rising&=esx::ampEgSeconds(v)>esx::ampEgSeconds(v-1);
+    check(rising && std::abs(esx::ampEgSeconds(0)-0.04)<1e-12 && std::abs(esx::ampEgSeconds(64)-60/76.3)<1e-12 && std::abs(esx::ampEgSeconds(96)-60/22.)<1e-12 &&
+          std::abs(esx::ampEgSeconds(126)-60/1.7)<1e-9 && std::abs(esx::ampEgSeconds(60)-60/std::sqrt(103*76.3))<1e-9 && std::isinf(esx::ampEgSeconds(127)),"EG Time curve");
     d.setPatternPartParameter(0,0,PartParameter::EgTime,40);p=esx::PatternPlayback::prepare(d,0);
     check(std::abs(p.parts[0].egFrames-esx::ampEgSeconds(40)*48000)<1e-6 && std::abs(p.parts[0].holdFrames-0.656*48000)<1e-6 && !p.parts[0].decay,"EG Time must set the Gate length of a Drum");
     check(std::isinf(p.parts[9].holdFrames),"A Keyboard on Gate follows its gate, not EG Time");
@@ -349,7 +352,8 @@ void rollAndEnvelope() {
     auto gate=simple();gate.parts[0].sample.loop=0;gate.parts[0].egFrames=gate.parts[0].holdFrames=200;gate.events={{0,0,1,INFINITY,1}};
     auto mix=render(gate,false,400);
     check(mix[2*100]==mix[2*190] && mix[2*190]>0.2 && mix[2*250]>0 && mix[2*250]<mix[2*190] && mix[2*300]==0 && largestJump(mix,0,400)<0.02,"Gate must hold, then close without a click");
-    auto decay=gate;decay.parts[0].decay=true;mix=render(decay,false,400);
+    // EG on a Keyboard: exponential (measured on the ESX-1).
+    auto decay=gate;decay.parts[9]=decay.parts[0];decay.parts[0].audio.reset();decay.parts[9].decay=true;decay.events={{0,9,1,INFINITY,1}};mix=render(decay,false,400);
     check(mix[2*50]>mix[2*100] && mix[2*100]>mix[2*150] && std::abs(mix[2*100]/mix[2*50]-std::exp(-6.907755*50/200))<1e-3 && mix[2*199]<0.001 && mix[2*201]==0,"EG must decay exponentially to -60 dB at EG Time");
     // Keyboard on Gate: the gate decides, not EG Time; on EG the note
     // decays past its gate (both measured on the ESX-1).
@@ -358,6 +362,12 @@ void rollAndEnvelope() {
     check(mix[2*250]>0.2 && mix[2*390]==0,"A Keyboard note on Gate lasts its gate");
     held.parts[9].decay=true;held.parts[9].egFrames=2000;mix=render(held,false,400);
     check(mix[2*330]>0.05 && std::abs(mix[2*330]/mix[2*100]-std::exp(-6.907755*230/2000))<1e-3,"A Keyboard note on EG decays past its gate");
+    // A Drum on EG: full for a quarter of the Gate time, then a straight
+    // fall to zero at it.
+    auto drumEg=simple();drumEg.parts[0].sample.loop=0;drumEg.parts[0].decay=true;drumEg.parts[0].holdFrames=400;drumEg.parts[0].egFrames=50;
+    drumEg.cycleFrames=1000;drumEg.events={{0,0,1,INFINITY,1}};auto dmix=render(drumEg,false,600);
+    check(std::abs(dmix[2*50]-dmix[2*90])<1e-6 && std::abs(dmix[2*200]/dmix[2*50]-2./3.)<1e-3 && std::abs(dmix[2*300]/dmix[2*50]-1./3.)<1e-3 && dmix[2*401]==0,
+          "A Drum on EG holds, then falls linearly to zero at the Gate time");
     // Legato keyboard notes don't restart the EG; a new note does.
     auto keys2=simple();keys2.parts[9]=keys2.parts[0];keys2.parts[0].audio.reset();keys2.parts[9].sample.loop=0;keys2.parts[9].decay=true;keys2.parts[9].egFrames=300;
     keys2.events={{0,9,1,200,1},{150,9,1,200,1}};mix=render(keys2,false,400);

@@ -667,10 +667,10 @@ std::string comparisonText(const TestPattern& t, const Comparison& c) {
       << c.noiseDb << " dBFS, somiglianza dell'inviluppo " << std::setprecision(3) << c.envelopeCorrelation << ", eventi " << c.events.size() - c.missing
       << '/' << c.events.size() << "\n";
     s << "  Livelli registrati corretti del livello complessivo; per ogni colonna: atteso / registrato.\n"
-      << "     tempo  scarto    sinistra dB      destra dB   decadim. ms      centroide Hz         altezza Hz\n";
+      << "     tempo  scarto    sinistra dB      destra dB   decadim. ms     calo dB/s      centroide Hz         altezza Hz\n";
     for (const auto& e : c.events)
         s << number(e.time, 3, 10) << number(e.shiftMs, 2, 8) << number(e.expectedLeft, 1, 8) << number(e.recordedLeft, 1, 7) << number(e.expectedRight, 1, 8)
-          << number(e.recordedRight, 1, 7) << number(e.expectedDecayMs, 0, 7) << number(e.recordedDecayMs, 0, 7) << number(e.expectedCentroid, 0, 9)
+          << number(e.recordedRight, 1, 7) << number(e.expectedDecayMs, 0, 7) << number(e.recordedDecayMs, 0, 7) << number(e.expectedDecayRate, 1, 7) << number(e.recordedDecayRate, 1, 7) << number(e.expectedCentroid, 0, 9)
           << number(e.recordedCentroid, 0, 9) << number(e.expectedPitch, 1, 9) << number(e.recordedPitch, 1, 9) << '\n';
     return s.str();
 }
