@@ -999,7 +999,7 @@ int main(int argc, char** argv) {
             if (fs::exists(dir)) throw std::runtime_error("La cartella esiste già: " + dir.string() + ".");
             auto bytes = esxFile(o.words[1]);
             const auto tests = makeTestPatterns(esx::Document::parse(bytes));
-            if (tests.size() > 64) throw std::runtime_error("Troppi pattern di prova per il banco D.");
+            if (tests.size() > 128) throw std::runtime_error("Troppi pattern di prova per i banchi C e D.");
             const int first = 256 - int(tests.size());
             fs::create_directories(dir);
             std::ostringstream text;

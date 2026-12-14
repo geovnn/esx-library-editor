@@ -20,6 +20,18 @@ double ampEgSeconds(int raw);
 // without a gate hold full level for a quarter of this time, then fall
 // linearly to zero at it (measured on Drums at EG Time 48 and 80).
 double gateEgSeconds(int raw);
+// Mixer, measured on the ESX-1 (clicks on Drum parts):
+// - partLevelGain: Level 0..127 (fractions allowed, for motion) as an
+//   amplitude, (Level/127)^2 (measured from 50 to 127 within 0.2 dB);
+// - accentGain: a step of a part with Accent on, accented (an Accent step)
+//   or not, against the same part with Accent off, at Accent level 0..127:
+//   accented +1.3 dB at 32 to +2.2 dB at 127, unaccented -2 dB to -8.6 dB;
+// - panGains: Pan -1 (left) .. 1 (right) as left and right amplitudes at
+//   constant power, 1 on the near side when fully panned, -3 dB each in the
+//   centre; the far side falls faster than a sine law (-9.7 dB at 32/96).
+double partLevelGain(double level);
+double accentGain(double accentLevel,bool accented);
+void panGains(double pan,double& left,double& right);
 // Valve Force at tube gain 0..1 on one stereo frame, without the DC blocker:
 // an asymmetric tube-like saturation (estimate; the ESX-1 uses two real
 // vacuum tubes). Above 0 small sounds get up to twice as loud and peaks are

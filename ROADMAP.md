@@ -613,3 +613,41 @@ Verifiche:
 A 8 kHz 23 pattern danno valori non finiti, ma lo stesso accade con il codice precedente: il difetto non dipende dal filtro.
 
 194 controlli dei pattern di prova (55 prove), 49 del confronto audio; 5624 in tutto, in 16 suite.
+
+### Livello, accent e pan misurati sulla ESX-1 (14 dicembre 2026)
+
+Nuovi pattern di prova, tutti con colpi di Rim-3 sulle Drum a 120 BPM:
+- LIVELLI2: livelli 127, 112, 88, 64 e 36;
+- ACC000, ACC032, ACC064, ACC096 e ACC127: Drum 1 con Accent spento, Drum 2 con Accent acceso su uno step con Accent e uno senza, al livello di Accent del nome;
+- ACCREF: le due parti con Accent spento, come controllo;
+- PAN2–PAN5: Pan 8, 16, 24, 40, 48, 56, 64, 72, 88, 104, 112 e 120, con un colpo tutto a sinistra e uno tutto a destra come riferimento in ogni prova.
+
+Con 66 prove i pattern non stanno più nel banco D: `make-tests` occupa ora gli ultimi posti dei banchi C e D, al massimo 128. Registrati anche LIVELLI, ACCENTO e PAN una seconda volta. Solo pattern in modifica e clock MIDI; pattern in modifica di prima rimandato e riletto identico.
+
+I livelli sono misurati come energia di ogni colpo (50 ms, rumore sottratto), media dei due giri, ogni canale rispetto al suo riferimento. Il picco, usato dal confronto di `play-tests`, varia di ±0,7 dB fra colpi uguali (il picco del click cade fra due campioni): con il picco i colpi senza Accent di ACC000 sembravano 0,7 dB più deboli dell'altra parte, ma ACCREF e una nuova registrazione di ACC000 danno parti uguali entro 0,3 dB.
+
+Risultati:
+- **Level**: al quadrato. Rispetto a 127, 112 = −2,3 dB, 100 = −4,1, 88 = −6,2, 75 = −9,0, 64 = −12,0, 50 = −16,6 (al quadrato: −2,2, −4,15, −6,4, −9,15, −11,9, −16,2). 36 e 25 restano sotto la soglia del rilevamento.
+- **Accent**: rispetto alla stessa parte con Accent spento, uno step con Accent è più forte e gli altri più deboli. Accent 0: nessun effetto. Accent 32: +1,3/−1,95 dB; 64: +1,9/−3,1; 96: +2,1/−5,05; 127: +2,2/−8,6 (ACCENTO, due registrazioni coerenti: −10,8 dB fra i due tipi di step). Nei pattern di fabbrica 245 pattern su 256 usano Accent 64 e 3589 parti su 3840 hanno Accent acceso. Prima l'app lasciava invariati gli step con Accent e abbassava gli altri al massimo di 6 dB.
+- **Pan**: a potenza costante (L² + R² costante entro ±0,4 dB). Al centro entrambi i lati sono a −3 dB; tutto da un lato il suono resta solo su quel lato. Il lato lontano scende più in fretta di una legge seno/coseno: −22,5 dB con Pan 8, −17 con 16, −12,6 con 24, −9,8 con 32, −7,5 con 40, −5,7 con 48, −4,0 con 56 (a destra in modo simmetrico). L'app usa un angolo che si sposta dal centro di d × (1,3 − 0,3 |d|), con d da −1 a 1. Prima l'app teneva il centro a 0 dB su entrambi i lati e abbassava solo il lato lontano, in modo lineare.
+
+Confronto app/ESX-1 sulle 14 prove (energia, sopra −25 dB): 0,66 dB di scarto quadratico medio su 112 valori, prima 2,64 dB con un massimo di 8,9. Due valori restano a circa 4,6 dB e sono anomali nella registrazione:
+- i colpi senza Accent di ACC127 a sinistra (il picco è coerente con l'altro canale, l'energia no);
+- Pan 112 a sinistra (picco −17,9 dB, energia −21,4 dB).
+
+Tutti gli altri valori sono entro circa 1,2 dB.
+
+Le stesse curve valgono per la motion di Level, Pan e livello di Accent e per la modulazione del pan. Non misurati: campioni stereo (l'app applica lo stesso pan ai due canali), Level sotto 50, Accent su Keyboard, Stretch e Slice.
+
+Effetto sui pattern di fabbrica a 48 kHz, 8 s ciascuno: picco mediano 0,26 (prima 0,36), massimo 0,71. Nessun pattern raggiunge più il limite; prima il pattern 96 lo raggiungeva.
+
+Correzione del filtro (tappa precedente) emersa con questa verifica. A 22,05 kHz 35 pattern arrivavano al limite: il controllo di stabilità abbassava q, alzando il picco risonante. Ora:
+- per restare stabile cede la frequenza (f < √(q² + 4) − q), non lo smorzamento;
+- una frequenza oltre 0,45 × la frequenza di ascolto è suonata a quel limite senza picco risonante, perché il picco cadrebbe nella banda udibile invece che sopra.
+
+Restano al limite 2 campioni del pattern 18 a 22,05 kHz e 3 del 141 a 11,025 kHz. A 44,1 e 48 kHz nulla cambia: il filtro resta a 0,75 dB dalla ESX-1 sulle stesse registrazioni.
+
+Verifiche:
+- 283 controlli del playback (curve misurate, potenza costante del pan, Accent letto dal pattern solo sulle parti con Accent acceso), puliti anche con ASan/UBSan;
+- 227 dei pattern di prova (66 prove);
+- 5668 controlli in tutto, in 16 suite.

@@ -81,6 +81,8 @@ esx::PatternPlayback simple(int channels=1) {
     esx::PatternPlayback p;p.rate=48000;p.stepFrames=100;p.cycleFrames=400;p.lastStep=4;
     p.parts[0].audio=std::make_shared<esx::WavAudio>(esx::WavAudio{48000,channels,std::vector<std::int16_t>(100*channels,16000)});
     p.parts[0].sample.frames=100;p.parts[0].sample.end=99;p.parts[0].sample.channels=channels;p.parts[0].gain=1.;
+    // Fully left: the left channel at unity gain (the centre is -3 dB).
+    p.parts[0].pan=-1;
     p.events.push_back({0,0,1,INFINITY,1});return p;
 }
 void preparation() {
@@ -122,6 +124,34 @@ void preparation() {
     bool rejected=false;try {esx::PatternPlayback::prepare(d,256);}catch(const std::runtime_error&) {rejected=true;}check(rejected,"Invalid pattern must be rejected");
     rejected=false;try {esx::PatternPlayback::prepare(d,0,0);}catch(const std::runtime_error&) {rejected=true;}check(rejected,"Invalid sample rate must be rejected");
 }
+// Level, accent and pan as measured on the ESX-1 (clicks on Drum parts).
+void measuredMixer() {
+    using esx::PartParameter;
+    const auto dB=[](double x) {return 20*std::log10(x);};
+    check(esx::partLevelGain(127)==1 && esx::partLevelGain(0)==0 && std::abs(dB(esx::partLevelGain(100))+4.15)<0.01 && std::abs(dB(esx::partLevelGain(64))+11.9)<0.05,
+          "Level is squared: -4.15 dB at 100, -11.9 dB at 64 (measured -4.1 and -12.0)");
+    check(esx::accentGain(0,true)==1 && esx::accentGain(0,false)==1 && std::abs(dB(esx::accentGain(64,true))-1.9)<1e-9 && std::abs(dB(esx::accentGain(64,false))+3.1)<1e-9 &&
+          std::abs(dB(esx::accentGain(127,false))+8.6)<1e-9 && std::abs(dB(esx::accentGain(48,false))+2.525)<1e-9,
+          "Accent as measured: +1.9/-3.1 dB at 64, -8.6 dB unaccented at 127, linear in dB between points");
+    double l,r;
+    esx::panGains(0,l,r);check(std::abs(l-r)<1e-12 && std::abs(dB(l)+3.01)<0.01,"Pan centre: both sides -3 dB");
+    esx::panGains(-1,l,r);check(l==1 && r==0,"Pan fully left: left only, at unity gain");
+    esx::panGains(1,l,r);check(l==0 && r==1,"Pan fully right: right only, at unity gain");
+    esx::panGains(-0.5,l,r);check(std::abs(dB(r)+9.7)<0.3 && std::abs(dB(l)+0.5)<0.2,"Pan 32: far side -9.7 dB, near side -0.5 dB (measured -9.85 and -0.5)");
+    esx::panGains(-0.875,l,r);check(std::abs(dB(r)+22.5)<0.5,"Pan 8: far side -22.5 dB as measured");
+    bool constant=true;for(int k=-64;k<=63;++k) {esx::panGains(k<0?k/64.:k/63.,l,r);constant&=std::abs(l*l+r*r-1)<1e-12;}
+    check(constant,"Pan keeps constant power");
+    // Reading a pattern: Accent on only changes parts with the flag.
+    const auto partEvents=[](const esx::PatternPlayback& p,int part) {std::vector<esx::PatternPlayback::Event> r;for(const auto& e:p.events) if(e.part==part) r.push_back(e);return r;};
+    auto d=document();d.editPatternSteps(0,0,{{0,true},{1,true}});d.setPatternPartParameter(0,0,PartParameter::Level,100);
+    d.setPatternPartParameter(0,15,PartParameter::Level,64);d.editPatternSteps(0,15,{{0,true},{1,false}});
+    d.setPatternPartFlag(0,esx::PatternPartFlag::Accent,0,true);
+    auto p=esx::PatternPlayback::prepare(d,0);auto hits=partEvents(p,0);
+    check(std::abs(p.parts[0].gain-std::pow(100/127.,2)*p.parts[0].levelScale)<1e-12,"A part's level is read squared");
+    check(hits.size()>=2 && hits[0].gain==esx::accentGain(64,true) && hits[1].gain==esx::accentGain(64,false),"Accent on: Accent steps louder, the others softer");
+    d.setPatternPartFlag(0,esx::PatternPartFlag::Accent,0,false);hits=partEvents(esx::PatternPlayback::prepare(d,0),0);
+    check(hits[0].gain==1 && hits[1].gain==1,"Accent off leaves the level alone");
+}
 void mixing() {
     auto p=simple();auto a=render(p,true,2500,1),b=render(p,true,2500,513);
     check(a==b,"Rendering must be independent of callback block size");
@@ -129,7 +159,7 @@ void mixing() {
     auto finite=render(p,false,800);check(finite[798]==0 && finite[800]==0,"Finite playback must become silent at its end");
     p.parts[0].pan=-1;auto left=render(p,false,100);check(left[80]>0 && left[81]==0,"Hard-left pan leaked into right channel");
     p.parts[0].pan=1;auto right=render(p,false,100);check(right[80]==0 && right[81]>0,"Hard-right pan leaked into left channel");
-    p=simple(2);auto stereo=std::make_shared<esx::WavAudio>(*p.parts[0].audio);
+    p=simple(2);p.parts[0].pan=0;auto stereo=std::make_shared<esx::WavAudio>(*p.parts[0].audio);
     for(std::size_t i=1;i<stereo->pcm.size();i+=2) stereo->pcm[i]=-8000;
     p.parts[0].audio=stereo;p.parts[0].stereo=true;auto mix=render(p,false,100);
     check(mix[80]>0 && mix[81]<0,"Stereo channel identity must be preserved");
@@ -540,8 +570,8 @@ void motionSequences() {
     d.setPatternPartParameter(0,0,PartParameter::MotionStatus,2);
     auto p=esx::PatternPlayback::prepare(d,0);auto hits=partEvents(p,0);
     const double scale=p.parts[0].levelScale;
-    check(hits.size()==4 && std::abs(soundOf(p,hits[0]).gain-scale)<1e-12 && std::abs(soundOf(p,hits[1]).gain-32/127.*scale)<1e-12 &&
-        std::abs(soundOf(p,hits[2]).gain-32/127.*scale)<1e-12 && std::abs(soundOf(p,hits[3]).gain-scale)<1e-12,
+    check(hits.size()==4 && std::abs(soundOf(p,hits[0]).gain-scale)<1e-12 && std::abs(soundOf(p,hits[1]).gain-std::pow(32/127.,2)*scale)<1e-12 &&
+        std::abs(soundOf(p,hits[2]).gain-std::pow(32/127.,2)*scale)<1e-12 && std::abs(soundOf(p,hits[3]).gain-scale)<1e-12,
         "TrigHold must give each note its step's level, holding the last value and wrapping");
     check(p.sounds.size()<=2 && hits[1].sound==hits[2].sound && p.curves.empty(),"Notes with the same values must share one variant");
     d.setPatternPartParameter(0,0,PartParameter::MotionStatus,0);
@@ -557,7 +587,7 @@ void motionSequences() {
     const auto plain=render(esx::PatternPlayback::prepare(smooth,0),false,12000);
     record(smooth,op(0,0x0a),{{0,127},{1,32},{2,32}});
     auto moving=render(esx::PatternPlayback::prepare(smooth,0),false,12000);
-    check(std::abs(moving[2*3000]/plain[2*3000]-(127+32)/2./127)<0.01 && std::abs(moving[2*8000]/plain[2*8000]-32./127)<0.01,
+    check(std::abs(moving[2*3000]/plain[2*3000]-std::pow((127+32)/2./127,2))<0.01 && std::abs(moving[2*8000]/plain[2*8000]-std::pow(32./127,2))<0.01,
         "Smooth must move the level while the note sounds");
     // Cutoff curves need the filter even when the knob leaves it open.
     record(smooth,op(0,0x06),{{0,0}});
@@ -578,7 +608,7 @@ void motionSequences() {
     auto accent=document();accent.setPatternPartFlag(0,esx::PatternPartFlag::Accent,0,true);accent.setPatternPartParameter(0,15,PartParameter::Level,0);accent.editPatternSteps(0,15,{{0,false},{1,false}});
     record(accent,0x1e0,{{0,0},{1,127}});accent.setPatternPartParameter(0,15,PartParameter::MotionStatus,2);
     hits=partEvents(esx::PatternPlayback::prepare(accent,0),0);
-    check(hits[0].gain==1 && hits[1].gain==0.5,"The Accent level motion must set the accent per step");
+    check(hits[0].gain==1 && hits[1].gain==esx::accentGain(127,false),"The Accent level motion must set the accent per step");
     // Effect motions wait for the effects.
     auto fx=document();record(fx,0x1e5,{{0,10}});p=esx::PatternPlayback::prepare(fx,0);
     check(p.sounds.empty() && p.curves.empty(),"Effect motions must not change the parts");
@@ -779,7 +809,7 @@ void stretchParts() {
     // A stereo stretch keeps its channels apart.
     auto wide=tone(100,48000,2);wide.parts[0].stretch=0.8;wide.stepFrames=wide.cycleFrames=60000;
     mix=render(wide,false,60000);
-    check(std::abs(rms(mix,2000,58000,1)-16000/32768.*0.5)<0.01 && std::abs(rms(mix,2000,58000)/level-1)<0.05,"A stereo stretch must keep both channels");
+    check(std::abs(rms(mix,2000,58000,1)-16000/32768.*0.5*std::sqrt(0.5))<0.01 && std::abs(rms(mix,2000,58000)/level-1)<0.05,"A stereo stretch must keep both channels");
     for(double bad:{-1.,std::nan("")}) {
         bool rejected=false;auto wrong=plain;wrong.parts[0].stretch=bad;
         try {esx::PatternRenderer::validate(wrong);}catch(const std::runtime_error&) {rejected=true;}
@@ -788,7 +818,7 @@ void stretchParts() {
 }
 int main(int argc,char** argv) {
     try {
-        preparation();tuning();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();effects();moreEffects();valveForce();stretchParts();
+        preparation();tuning();measuredMixer();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();effects();moreEffects();valveForce();stretchParts();
         bool invalid=false;try {auto bad=simple();bad.events[0].part=esx::patternPlaybackParts;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {

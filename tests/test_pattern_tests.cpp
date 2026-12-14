@@ -97,7 +97,7 @@ int main() {
             for (float v : t.expected) top = std::max(top, std::abs(v));
             check(top > 0.01f && top < 1.0f, t.code + ": expected audio is audible and not clipped");
         }
-        check(tests.size() == 55 && codes.size() == 55, "55 test patterns with distinct names");
+        check(tests.size() == 66 && codes.size() == 66, "66 test patterns with distinct names");
 
         // TABLE5 tempo: bytes 8-9, integer in bits 15-7, tenths in bits 3-0.
         check(by["CLICK"]->pattern[8] == 0x3c && by["CLICK"]->pattern[9] == 0x00, "120.0 BPM stored as 3C 00");

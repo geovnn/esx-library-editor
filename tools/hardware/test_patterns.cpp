@@ -2,6 +2,7 @@
 
 #include "pattern_playback.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -283,6 +284,57 @@ std::vector<TestPattern> makeTestPatterns(const Document& library, int rate, int
             filtered(keyboard1, 0, f.type1, f.cutoff1, f.res1);
             filtered(keyboard2, 8, f.type2, f.cutoff2, f.res2);
         });
+    }
+    // Mixer, second round: level, Accent at several levels against a part
+    // without accent, pan between the measured points.
+    build("LIVELLI2", 1200, "Drum 1-5 Rim-3 con livello 127, 112, 88, 64, 36 sugli step 1, 4, 7, 10, 13.",
+          "Picco di ogni click rispetto al primo: curva del livello.",
+          [&] {
+              const int levels[5] = {127, 112, 88, 64, 36};
+              for (int p = 0; p < 5; ++p) drum(drum1 + p, samples.click, {five[std::size_t(p)]}, levels[p]);
+          });
+    for (int level : {0, 32, 64, 96, 127}) {
+        char code[16];
+        std::snprintf(code, sizeof code, "ACC%03d", level);
+        build(code, 1200,
+              "Rim-3 livello 100: Drum 1 senza accento sugli step 1 e 9, Drum 2 con accento sugli step 5 e 13; Accent livello " + std::to_string(level) +
+                  " attivo solo sullo step 13.",
+              "Livello dei colpi non accentati (step 5) e accentati (step 13) rispetto alla parte senza accento.",
+              [&, level] {
+                  drum(drum1, samples.click, {0, 8}, 100);
+                  drum(drum1 + 1, samples.click, {4, 12}, 100);
+                  if (d.patternPartFlag(slot, PatternPartFlag::Accent, drum1)) require(d.setPatternPartFlag(slot, PatternPartFlag::Accent, drum1, false), "accento");
+                  if (!d.patternPartFlag(slot, PatternPartFlag::Accent, drum1 + 1)) require(d.setPatternPartFlag(slot, PatternPartFlag::Accent, drum1 + 1, true), "accento");
+                  param(accent, PartParameter::Level, level, "livello accento");
+                  PatternSteps strong;
+                  strong[12] = true;
+                  if (d.patternSteps(slot, accent) != strong) require(d.setPatternSteps(slot, accent, strong), "accento");
+              });
+    }
+    build("ACCREF", 1200, "Rim-3 livello 100: Drum 1 senza accento sugli step 1 e 9, Drum 2 senza accento sugli step 5 e 13; Accent livello 127 attivo solo sullo step 13.",
+          "Differenza fra le due parti senza accento: riferimento per le prove ACC.",
+          [&] {
+              drum(drum1, samples.click, {0, 8}, 100);
+              drum(drum1 + 1, samples.click, {4, 12}, 100);
+              for (int p : {drum1, drum1 + 1})
+                  if (d.patternPartFlag(slot, PatternPartFlag::Accent, p)) require(d.setPatternPartFlag(slot, PatternPartFlag::Accent, p, false), "accento");
+              param(accent, PartParameter::Level, 127, "livello accento");
+              PatternSteps strong;
+              strong[12] = true;
+              if (d.patternSteps(slot, accent) != strong) require(d.setPatternSteps(slot, accent, strong), "accento");
+          });
+    int panTest = 2;
+    for (const auto& pans : {std::array<int, 3>{16, 48, 112}, std::array<int, 3>{8, 24, 40}, std::array<int, 3>{56, 72, 88}, std::array<int, 3>{104, 120, 64}}) {
+        char code[16];
+        std::snprintf(code, sizeof code, "PAN%d", panTest++);
+        build(code, 1200,
+              "Drum 1-5 Rim-3 livello 127 con Pan 0, " + std::to_string(pans[0]) + ", " + std::to_string(pans[1]) + ", " + std::to_string(pans[2]) +
+                  ", 127 sugli step 1, 4, 7, 10, 13.",
+              "Livello di ogni click a sinistra e a destra rispetto ai click tutto a sinistra e tutto a destra: legge del panorama.",
+              [&, pans] {
+                  const int all[5] = {0, pans[0], pans[1], pans[2], 127};
+                  for (int p = 0; p < 5; ++p) drum(drum1 + p, samples.click, {five[std::size_t(p)]}, 127, all[p]);
+              });
     }
     return out;
 }

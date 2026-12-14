@@ -36,6 +36,29 @@ double gateEgSeconds(int raw) {
     if(raw>=127) return std::numeric_limits<double>::infinity();
     return 0.016*(std::max(raw,0)+1);
 }
+double partLevelGain(double level) {
+    const double x=std::clamp(level,0.,127.)/127.;
+    return x*x;
+}
+double accentGain(double accentLevel,bool accented) {
+    // dB at these Accent levels, measured from the energy of each click;
+    // linear between them.
+    static constexpr double levels[]={0,32,64,96,127},strong[]={0,1.3,1.9,2.1,2.2},weak[]={0,-1.95,-3.1,-5.05,-8.6};
+    const double a=std::clamp(accentLevel,0.,127.);
+    std::size_t k=1;
+    while(k<4 && levels[k]<a) ++k;
+    const double t=(a-levels[k-1])/(levels[k]-levels[k-1]);
+    const auto& table=accented?strong:weak;
+    return std::pow(10.,(table[k-1]+(table[k]-table[k-1])*t)/20.);
+}
+void panGains(double pan,double& left,double& right) {
+    // The angle moves as d x (1.3 - 0.3 |d|) of the way from the centre to
+    // a side (fitted on Pan 8 to 120; 0.5 dB rms).
+    const double d=std::clamp(pan,-1.,1.),angle=(0.5+0.5*d*(1.3-0.3*std::abs(d)))*1.5707963267948966;
+    left=std::cos(angle);right=std::sin(angle);
+    if(d<=-1) right=0;
+    if(d>=1) left=0;
+}
 void valveForceCurve(double gain,double& l,double& r) noexcept {
     if(!(gain>0)) return;
     gain=std::min(gain,1.);
@@ -109,7 +132,7 @@ PatternPlayback::Part makePart(const PatternPlayback::Part& shell,const Raw& raw
     using P=PartParameter;
     const auto value=[&](P p){return raw[std::size_t(p)];};
     auto part=shell;
-    part.gain=std::clamp(value(P::Level),0,127)/127.*part.levelScale;
+    part.gain=partLevelGain(value(P::Level))*part.levelScale;
     const int pan=std::clamp(value(P::Pan),0,127);
     part.pan=pan<64?(pan-64)/64.:(pan-64)/63.;
     part.pitch=keyboard?1.:drumPitch(value(P::Pitch));
@@ -158,7 +181,7 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
     out.cycleFrames=out.stepFrames*out.bars*out.lastStep;
     std::map<int,std::shared_ptr<const WavAudio>> cache;
     const auto accentSteps=doc.patternSteps(index,15);
-    const double accentLevel=std::clamp(doc.patternPartParameter(index,15,PartParameter::Level),0,127)/127.;
+    const int accentLevel=std::clamp(doc.patternPartParameter(index,15,PartParameter::Level),0,127);
     for(int row=0;row<patternPlaybackParts;++row) {
         if(patternStereoMaster(pattern,row)>=0) continue;
         const bool keyboard=row==9 || row==10,slicePart=row==13,stretchPart=row==11 || row==12;
@@ -278,10 +301,11 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
             event.pitch=keyboard?std::exp2((s.note-60)/12.):1.;
             event.gate=keyboard?patternGateSteps(s.gate)*out.stepFrames:std::numeric_limits<double>::infinity();
             if(rolls>1) event.gate=std::min(event.gate,length/rolls);
-            // Preview accent: reduce soft hits, keep hard hits at part level.
-            // The Accent motion sequence (always TrigHold) sets the level per step.
-            const double level=accentMotion?std::clamp((*accentMotion)[std::size_t(position)],0,127)/127.:accentLevel;
-            event.gain=doc.patternPartFlag(index,PatternPartFlag::Accent,row) && !accentSteps[position]?1.-level*0.5:1.;
+            // Accent (measured): with Accent on, an Accent step is a little
+            // louder and the other steps softer than with Accent off. The
+            // Accent motion sequence (always TrigHold) sets the level per step.
+            const int level=accentMotion?std::clamp((*accentMotion)[std::size_t(position)],0,127):accentLevel;
+            event.gain=doc.patternPartFlag(index,PatternPartFlag::Accent,row)?accentGain(level,accentSteps[position]):1.;
             event.retrigger=rolls>1;
             for(int k=0;k<rolls;++k) {event.frame=time+k*length/rolls;out.events.push_back(event);}
         }
@@ -462,7 +486,7 @@ PatternRenderer::Live PatternRenderer::live(const PatternPlayback& data,const Pa
         if(std::size_t(c.part)!=part) continue;
         const double value=curveAt(c.values,data,local);
         switch(c.parameter) {
-            case P::Level: live.gain=value/127.*p.levelScale;break;
+            case P::Level: live.gain=partLevelGain(value)*p.levelScale;break;
             case P::Pan: live.pan=value<64?(value-64)/64.:(value-64)/63.;break;
             case P::Pitch: if(part!=9 && part!=10) live.pitch=drumPitch(value);break;
             case P::Cutoff: live.cutoff=value;break;
@@ -555,7 +579,9 @@ void PatternRenderer::play(Voice& v,double (&bus)[5][2],std::size_t part,double 
     else {vl=value(0);vr=p.stereo?value(1):vl;}
     if(p.filter>=0) filter(v,p,L,vl,vr,cutoff);
     auto& out=bus[p.individual?4:std::size_t(p.fxSend+1)];
-    out[0]+=vl*gain*(pan>0?1.-pan:1.);out[1]+=vr*gain*(pan<0?1.+pan:1.);
+    double panLeft,panRight;
+    panGains(pan,panLeft,panRight);
+    out[0]+=vl*gain*panLeft;out[1]+=vr*gain*panRight;
     if(p.stretch<=0) v.position+=step;
     ++v.age;
     if(loop && v.position>=double(v.end)+1.) v.position=v.loop+std::fmod(v.position-v.loop,double(v.end-v.loop+1));
@@ -659,9 +685,17 @@ void PatternRenderer::filter(Voice& v,const PatternPlayback::Part& p,const Live&
     // other rates f is moved to the same frequency. s1 = band, s2 = low.
     const auto k=filterCoefficients(knob,L.resonance);
     const double rate=current().rate,pi=3.14159265358979323846;
-    double f=k.f;
-    if(rate!=44100) f=2.*std::sin(pi*std::min(44100./pi*std::asin(std::min(f,1.99)/2.),0.45*rate)/rate);
-    const double q=std::min(k.q,0.9*(2./f-f/2.));   // stable at any rate
+    double f=k.f,q=k.q;
+    if(rate!=44100) {
+        // A frequency the rate can't reach (above 0.45 x rate) is played at
+        // that limit without its resonant peak, which would fall in the
+        // audible band instead of above it.
+        const double hz=44100./pi*std::asin(std::min(f,1.99)/2.),top=0.45*rate;
+        if(hz>top) q=std::max(q,1.);
+        f=2.*std::sin(pi*std::min(hz,top)/rate);
+    }
+    // Stable at any rate: the frequency gives way, not the damping.
+    f=std::min(f,0.95*(std::sqrt(q*q+4.)-q));
     auto run=[&](double x,int c) {
         x*=k.gain;
         v.s2[c]+=f*v.s1[c];
