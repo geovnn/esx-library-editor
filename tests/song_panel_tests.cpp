@@ -112,6 +112,19 @@ class TestApp final : public wxApp {
         while(doc_->canUndo()) doc_->undo();panel_->refresh(doc_.get());
         check(doc_->serialize()==original && changed_>0,"Every song edit undoes to the original file");
         playbackChecks();
+        {
+            std::optional<std::string> status="Avvio emulatore";
+            panel_->externalPlaybackStatus([&]{return status;});
+            panel_->playbackCallbacks([](int,bool){},[]{},[]{return esx::SongPlayhead{};});
+            auto* externalPlay=find<wxButton>("Play Song");auto* externalHead=find<wxStaticText>("Posizione di ascolto Song");
+            button(externalPlay);panel_->pollPlayback();
+            check(externalPlay->GetLabel()=="Stop Song" && externalHead->GetLabel()=="Avvio emulatore","External boot must keep Song transport active without a playhead");
+            status="Emulatore in ascolto";panel_->pollPlayback();
+            check(externalPlay->GetLabel()=="Stop Song" && externalHead->GetLabel()=="Emulatore in ascolto","External playback must show status without moving the editor selection");
+            status.reset();panel_->pollPlayback();
+            check(externalPlay->GetLabel()=="Play Song","External completion restores Song transport");
+            panel_->externalPlaybackStatus();panel_->playbackCallbacks({},{},{});
+        }
         panel_->refresh(nullptr);check(list->GetItemCount()==0 && !name->IsEnabled() && !insert->IsEnabled(),"Unloading clears the panel");
         std::cout<<checks<<" native song panel checks passed; saved "<<destination_.string()<<'\n';
     }

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,7 @@ class SongPanel final : public wxPanel {
     wxStaticText* playhead_{};
     wxTimer playbackTimer_{this};
     bool playback_=false;
+    std::function<std::optional<std::string>()> externalStatus_;
     std::function<void(int,bool)> startSong_;
     std::function<void()> stopSong_;
     std::function<esx::SongPlayhead()> songCursor_;
@@ -286,6 +288,7 @@ public:
     void playbackCallbacks(std::function<void(int,bool)> start,std::function<void()> stop,std::function<esx::SongPlayhead()> cursor) {
         startSong_=std::move(start);stopSong_=std::move(stop);songCursor_=std::move(cursor);play_->Enable(doc_ && bool(startSong_));
     }
+    void externalPlaybackStatus(std::function<std::optional<std::string>()> status={}) {externalStatus_=std::move(status);}
     void resetSongPlayback() {
         playback_=false;playbackTimer_.Stop();play_->SetLabel("Play Song");loop_->Enable(doc_!=nullptr);playhead_->SetLabel(wxString::FromUTF8("—"));
     }
@@ -299,6 +302,7 @@ public:
     }
     void pollPlayback() {
         if(!playback_) return;
+        if(externalStatus_) if(auto status=externalStatus_()) {playhead_->SetLabel(wxString::FromUTF8(*status));return;}
         const auto head=songCursor_?songCursor_():esx::SongPlayhead{};
         if(!doc_ || head.song<0 || head.song>=int(doc_->songs().size()) || head.position<0 || head.position>=doc_->songs()[head.song].length || head.step<0) {halt();return;}
         if(head.song!=selected_ || head.position!=position_) {selected_=head.song;position_=head.position;nameDirty_=tempoDirty_=false;update();}

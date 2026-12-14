@@ -77,6 +77,9 @@ class PatternPanel final : public wxPanel {
     wxSlider* tubeGain_{};
     wxStaticText* patternPosition_{};
     bool patternPlaying_=false;
+    std::function<std::optional<std::string>()> externalStatus_;
+    wxStaticText* backendNote_{};
+    wxString nativePlaybackTooltip_;
     std::function<void(int,bool)> startPattern_;
     std::function<void()> stopPattern_;
     std::function<int()> patternStep_;
@@ -935,9 +938,9 @@ public:
         const auto tubeTip=wxString::FromUTF8("Valve Force: quanto suono passa per le valvole, come la manopola TUBE GAIN della ESX-1 (manuale p.42).\n0, la posizione abituale, lascia il suono intatto; alzandolo i suoni deboli crescono e i picchi si arrotondano.\nRiguarda l'uscita L/R, non le parti sull'uscita 3/4. Non viene salvato nel file: la ESX-1 non lo memorizza.\nÈ una saturazione software che imita le valvole.");
         tubeLabel->SetToolTip(tubeTip);tubeGain_->SetToolTip(tubeTip);
         tubeGain_->Bind(wxEVT_SLIDER,[this](wxCommandEvent&){syncPatternPlayback();});
-        auto* previewNote=label(browser,"Anteprima software",10,false,true);
+        auto* previewNote=label(browser,"Anteprima software",10,false,true);backendNote_=previewNote;
         const auto limits=wxString::FromUTF8("Le modifiche, Annulla e il cambio di pattern si sentono subito, senza fermare l'ascolto.\nSenza la parte Audio In; la parte Slice segue una lettura delle slice ricavata dai dati di fabbrica.\nLe uscite 3/4 sono incluse nel mix stereo. Pitch, livello, pan, accent, filtri, modulazione, glide, effetti, Valve Force, time-stretch delle parti Stretch e durata dell'EG Time sono un'approssimazione software.");
-        previewNote->SetToolTip(limits);patternPlay_->SetToolTip(limits);
+        previewNote->SetToolTip(limits);patternPlay_->SetToolTip(limits);nativePlaybackTooltip_=limits;
         transport->Add(patternPlay_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,8);transport->Add(patternLoop_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
         transport->Add(tubeLabel,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,4);transport->Add(tubeGain_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);
         transport->Add(patternPosition_,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,12);transport->Add(previewNote,0,wxALIGN_CENTER_VERTICAL);
@@ -1057,6 +1060,7 @@ public:
         }
         Bind(wxEVT_TIMER,[this](wxTimerEvent&){
             if(patternPlaying_) {
+                if(showExternalStatus()) return;
                 const int step=patternStep_?patternStep_():-1;
                 if(step<0) {halt();return;}
                 showPatternPosition(step);
@@ -1074,11 +1078,25 @@ public:
         startPattern_=std::move(start);stopPattern_=std::move(stop);patternStep_=std::move(position);updatePattern_=std::move(update);
         patternPlay_->Enable(doc_ && selected_ && bool(startPattern_));
     }
+    // External firmware may expose status before it exposes a reliable playhead.
+    void externalPlaybackStatus(std::function<std::optional<std::string>()> status={}) {
+        externalStatus_=std::move(status);
+        backendNote_->SetLabel(externalStatus_?"Emulatore stock (spike)":"Anteprima software");
+        auto tip=externalStatus_?wxString::FromUTF8("Snapshot al Play. Le modifiche fermano l'ascolto. Posizione firmware non disponibile nello spike."):nativePlaybackTooltip_;
+        backendNote_->SetToolTip(tip);patternPlay_->SetToolTip(tip);
+        backendNote_->GetParent()->Layout();
+    }
+    bool showExternalStatus() {
+        if(externalStatus_) if(auto status=externalStatus_()) {
+            steps_->setPlaybackStep(-1);patternPosition_->SetLabel(status->find("Avvio")==0?wxString::FromUTF8(*status):wxString("Emulatore in ascolto"));patternPosition_->SetToolTip(wxString::FromUTF8(*status));return true;
+        }
+        return false;
+    }
     void resetPatternPlayback() {
         patternPlaying_=false;patternTimer_.Stop();
         if(patternPlay_) patternPlay_->SetLabel("Play pattern");
         if(patternLoop_) patternLoop_->Enable(doc_ && selected_.has_value());
-        if(patternPosition_) patternPosition_->SetLabel(wxString::FromUTF8("—"));
+        if(patternPosition_) {patternPosition_->SetLabel(wxString::FromUTF8("—"));patternPosition_->UnsetToolTip();}
         if(steps_) steps_->setPlaybackStep(-1);
     }
     void showPatternPosition(int step) {
@@ -1107,7 +1125,7 @@ public:
         try {
             startPattern_(*selected_,patternLoop_->GetValue());
             patternPlaying_=true;patternPlay_->SetLabel("Stop pattern");patternLoop_->Disable();
-            showPatternPosition(0);patternTimer_.Start(30);
+            if(!showExternalStatus()) showPatternPosition(0);patternTimer_.Start(30);
         } catch(const std::exception& e) {halt();report(e.what());}
     }
     void refresh(esx::Document* doc) {
