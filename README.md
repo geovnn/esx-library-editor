@@ -30,9 +30,9 @@ Not included yet: pattern and Song playback, the Audio In part, automatic slice 
 | --- | --- |
 | ![Samples](docs/screenshots/samples.png) | ![Song](docs/screenshots/song.png) |
 
-| Global settings |
-| --- |
-| ![Global settings](docs/screenshots/global.png) |
+| Global settings | Slice editor |
+| --- | --- |
+| ![Global settings](docs/screenshots/global.png) | ![Slice editor](docs/screenshots/slices.png) |
 
 ## Documentation
 
