@@ -32,17 +32,24 @@ usato esclusivamente per documentare informazioni ancora sconosciute.
    le evidenze sostengono una regola precisa; aggiungere una verifica indipendente
    della regola e continuare a preservare i byte sconosciuti.
 
-Il collaudo hardware rimane rinviato secondo le istruzioni già presenti nella
-roadmap. Questa decisione non autorizza flash o modifiche dello strumento.
+Esistono già misure MIDI/audio sulla ESX-1 dell'utente nel branch `claude`
+(commit di riferimento `6deed44`): accordatura, inviluppi, filtri e mixer.
+Consultarle prima di proporre nuove ipotesi o ripetere una misura. Il loro
+contesto è riportato anche nello [studio delle slice](slice-fields.md).
+Le nuove prove fisiche richiedono il coordinamento con l'utente; questa attività
+di documentazione non autorizza flash o modifiche dello strumento.
 
 ## Domande da investigare, senza conclusioni nuove
 
-- Significato dei campi a +4 e +12 nelle regioni slice; assegnazione delle slice
-  agli step e comportamento con Beat diverso da 16.
-- Curve di EG Time, cutoff, risonanza, modulazione e glide.
+- Campi a +4 e +12: [studio emulato completato](slice-fields.md), con un caso
+  factory discordante. Restano legge completa della coda DSP e conferma fisica;
+  assegnazione delle slice agli step e Beat diverso da 16 sono un tema separato.
+- Curve di EG Time, cutoff e risonanza: consultare prima le misure già presenti
+  in `claude`; completare i casi non coperti, modulazione e glide.
 - Mappatura degli Edit degli effetti, in particolare divisioni BPM Sync Delay.
-- Guadagno di Play level, mixer, pan e accent: spiegare le differenze di livello
-  osservate mantenendo separata l’elaborazione del frontend emulato.
+- Guadagno di Play level e casi non coperti: mantenere separata l'elaborazione
+  del frontend emulato e usare le misure hardware già esistenti di mixer, pan e
+  accent come riferimento, senza trattarli come comportamenti ancora ignoti.
 - Codifica del tempo frazionario negli eventi Song e gate estesi delle note.
 - Interpretazione dei valori grezzi Stretch step 128–254 e casi limite.
 

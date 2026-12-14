@@ -27,6 +27,21 @@ NewTribe-SX serve soltanto a documentare informazioni sconosciute su formato e
 comportamenti ESX-1. Distinguere osservazioni in emulazione, ipotesi e conferme
 hardware; procedura e domande aperte in [docs/emulator-research.md](docs/emulator-research.md).
 
+## Ricerca slice e misure hardware disponibili — 14 dicembre 2026
+
+[Studio dei campi slice](docs/slice-fields.md): +4 punto relativo della coda
+ripetuta, +12 rapporto di ampiezza Q16; +8 usato come fine relativa e anche +1
+come dimensione nel percorso Slice. Routine stock emulata: 637/638 record factory
+identici, un caso PercLP-3 discordante. Quaranta acquisizioni, 92 verifiche e
+controlli negativi All/Keyboard; nessuna modifica al codice del prodotto.
+Attenzione al mantenimento dei vecchi metadati durante split/merge/range e
+all'attuale interpretazione di +8 come lunghezza: interventi separati da valutare.
+
+Il branch `claude`, a `6deed44`, contiene già misure sulla ESX-1 reale con MIDI e
+UMC204HD per accordatura, Gate/EG, filtri e mixer. Consultare quelle note prima
+di trattare quei comportamenti come ignoti. Non sono state importate modifiche
+dall'altro worktree né eseguite nuove prove hardware per lo studio delle slice.
+
 ## Funzionalità completate
 
 ### Campioni

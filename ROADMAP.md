@@ -9,6 +9,18 @@ dell’emulatore nell’editor. Lo spike rimane separato. Usare NewTribe-SX solt
 per documentare informazioni sconosciute, secondo [questa procedura](docs/emulator-research.md).
 Le osservazioni in emulazione non sostituiscono il collaudo hardware.
 
+## Campi slice studiati con firmware stock ed emulatore
+
+- [x] Documentati +4 (punto relativo della coda) e +12 (rapporto Q16), con
+  rigenerazione esatta di 637/638 regioni factory, 40 acquisizioni e 92 verifiche.
+  [Risultati, eccezione e conseguenze per l'editor](docs/slice-fields.md).
+- [ ] Qualificare i confini +8/+1, la legge DSP completa e i casi non coperti;
+  confermare i campi slice sulla macchina fisica prima di modificare il modello.
+
+Esistono già prove MIDI/audio sulla ESX-1 nel branch `claude` (`6deed44`),
+relative ad accordatura, inviluppi, filtri e mixer. Vanno riutilizzate come
+riferimento; non equivalgono alla verifica di tutti i file campione elencati sotto.
+
 ## Collaudo hardware da fare
 
 Il collaudo sulla ESX-1 è rimandato su richiesta dell'utente: non è disponibile ora e non blocca lo sviluppo.
