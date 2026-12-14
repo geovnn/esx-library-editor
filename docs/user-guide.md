@@ -188,9 +188,9 @@ Import supports classic 16-bit PCM RIFF WAV. Float, 24/32-bit PCM, WAV extensibl
 
 Exported WAVs contain the full audio, without pattern effects, start/end trimming, play level or loop/slice metadata. Sample playback, on the other hand, honours Start/End, loop and Play Level.
 
-On macOS single playback uses AVAudioPlayer; looped playback uses AVAudioEngine/AVAudioPlayerNode with the intro and the repeated buffer queued before starting. The cursor follows the player’s time. Windows/Linux reuse wxSound with native repetition of the looped range and a timer for the first pass: that pass may have a gap depending on the audio backend. The fallback passed a syntax check against the local headers; the VM tests have not been repeated.
+On macOS single playback uses AVAudioPlayer; looped playback uses AVAudioEngine/AVAudioPlayerNode with the intro and the repeated buffer queued before starting. The cursor follows the player’s time. Windows/Linux reuse wxSound with native repetition of the looped range and a timer for the first pass: that pass may have a gap depending on the audio backend. Audio output through this fallback has not been checked by ear.
 
-0.1.0 is built and verified on macOS 14 or later, Apple Silicon, with static wxWidgets 3.3.4: it needs neither Python nor a wxWidgets installation. The code also builds for Windows and Linux (wxSound backend), but this release has not been tested on those systems.
+0.1.0 is built with static wxWidgets 3.3.4 for macOS 14 or later (Apple Silicon), Windows 10/11 (x64 and ARM64) and Linux (x86_64 and arm64, glibc 2.34 or later with GTK 3): no Python or wxWidgets installation is needed. The Windows and Linux builds pass the engine suites, the independent verifiers and the native UI tests in virtual machines (Windows 11 ARM64, Debian 12 under Xvfb; the x64/x86_64 builds under emulation); only the macOS build has also been tried by hand.
 
 Not included: pattern and Song playback (with effects, filters, motion, time-stretch and Valve Force), the Audio In part, automatic slice transient detection. Testing on a physical ESX-1 has not been done yet: always keep a copy of your original libraries.
 

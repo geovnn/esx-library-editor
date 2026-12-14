@@ -6,9 +6,17 @@ A native desktop editor for **Korg ESX-1 / ESX-1SD** sample libraries (`.esx` fi
 
 ## Download
 
-**[ESX Library Editor 0.1.0 for macOS](https://github.com/geovnn/esx-library-editor/releases/latest)** — macOS 14+ on Apple Silicon, no other software to install.
+Get the package for your system from the **[latest release](https://github.com/geovnn/esx-library-editor/releases/latest)**. Nothing else to install.
 
-The app is not notarized: on first launch, right-click it and choose **Open**.
+| System | Package |
+| --- | --- |
+| macOS 14+ on Apple Silicon | `ESX-Library-Editor-0.1.0-macOS-arm64.zip` |
+| Windows 10/11 x64 | `ESX-Library-Editor-0.1.0-Windows-x64.zip` |
+| Windows 11 on ARM | `ESX-Library-Editor-0.1.0-Windows-arm64.zip` |
+| Linux x86_64 (glibc 2.34+, GTK 3) | `ESX-Library-Editor-0.1.0-Linux-x86_64.tar.gz` |
+| Linux arm64 (glibc 2.34+, GTK 3) | `ESX-Library-Editor-0.1.0-Linux-arm64.tar.gz` |
+
+The apps are not notarized or code-signed. On macOS, right-click the app the first time and choose **Open**. On Windows, if SmartScreen appears, choose **More info › Run anyway**. On Linux, extract the archive and run `./esx-library-editor`. It works on Ubuntu 22.04+, Debian 12+ and Fedora 35+.
 
 ## Features
 
@@ -48,7 +56,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-Useful options: `-DwxWidgets_CONFIG_EXECUTABLE=/path/to/wx-config`, `-DESX_BUILD_GUI=OFF` (engine and `esx-inspect` command-line tool only), `-DESX_BUILD_GUI_TESTS=ON` (native UI tests; they need a desktop session and an ESX library). The code also builds on Windows and Linux, but 0.1.0 has only been tested on macOS.
+Useful options: `-DwxWidgets_CONFIG_EXECUTABLE=/path/to/wx-config`, `-DESX_BUILD_GUI=OFF` (engine and `esx-inspect` command-line tool only), `-DESX_BUILD_GUI_TESTS=ON` (native UI tests; they need a desktop session and an ESX library). Release builds for Windows and Linux are tested in virtual machines (automated and native UI tests); only macOS has also been tried by hand.
 
 ## Credits
 
