@@ -318,6 +318,21 @@ class TestApp final : public wxApp {
         check(!panel_->patternPlaying() && loop->IsEnabled() && errors_==oldErrors+1,"Audio startup failure must reset controls and report an error");
         panel_->playbackCallbacks({}, {}, {});
         }
+        // An external process can be booting/playing without a sequencer cursor.
+        {
+            std::optional<std::string> status="Avvio emulatore";
+            panel_->externalPlaybackStatus([&]{return status;});
+            panel_->playbackCallbacks([](int,bool){},[]{},[]{return -1;});
+            auto* externalPlay=find<wxButton>("Play del pattern");button(externalPlay);
+            check(panel_->patternPlaying(),"External loading must keep transport active without a playhead");
+            wxTimer externalTimer;wxTimerEvent loading(externalTimer);panel_->GetEventHandler()->ProcessEvent(loading);
+            check(panel_->patternPlaying(),"External status must prevent premature completion");
+            status="Emulatore in ascolto";panel_->GetEventHandler()->ProcessEvent(loading);
+            check(panel_->patternPlaying(),"External playback must stay active without an invented step");
+            status.reset();panel_->GetEventHandler()->ProcessEvent(loading);
+            check(!panel_->patternPlaying(),"External completion must restore transport");
+            panel_->externalPlaybackStatus();panel_->playbackCallbacks({}, {}, {});
+        }
         panel_->refresh(nullptr);check(list_->GetItemCount()==0 && !name_->IsEnabled() && !sample_->IsEnabled(),"Unloading document must clear pointers and disable inspector");
         std::cout<<checks<<" native pattern panel checks passed; saved "<<destination_.string()<<'\n';
     }

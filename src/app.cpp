@@ -1,5 +1,8 @@
 #include "esx.hpp"
 #include "audio.hpp"
+#ifdef ESX_ENABLE_EMULATOR_SPIKE
+#include "emulator_player.hpp"
+#endif
 #include "pattern_playback.hpp"
 #include "wave_view.hpp"
 #include "slice_panel.hpp"
@@ -35,6 +38,9 @@ namespace {
 enum { idExportWav=wxID_HIGHEST+1, idRenameSample, idImportWav, idReplaceWav, idDeleteSamples, idCopySample, idMoveSample, idRenameLibrary, idMoveLibrary, idSwapSample };
 enum { idContextCut=idSwapSample+1, idContextCopy, idContextPaste, idContextSelectAll, idEditSlices };
 enum { idCopyPattern=idEditSlices+1, idCutPattern, idPastePattern, idCopyPatternTo, idMovePatternTo, idSwapPattern, idRenamePattern, idResetPattern, idCopyPart, idCutPart, idPastePart, idSwapPart, idResetPart };
+#ifdef ESX_ENABLE_EMULATOR_SPIKE
+enum {idNativeBackend=idResetPart+1,idEmulatorBackend};
+#endif
 constexpr const char* sampleFilters[]={"Tutti i campioni","Mono","Stereo","Senza assegnazioni"};
 wxString text(const std::string& s) { return wxString::From8BitData(s.data(),s.size()); }
 wxString number(double value,int decimals=2) {
@@ -105,6 +111,10 @@ class Editor final : public wxFrame {
     PreviewPlayer patternPreview_;
     PatternAudioPlayer patternAudio_;
     SongAudioPlayer songAudio_;
+#ifdef ESX_ENABLE_EMULATOR_SPIKE
+    EmulatorPlayer emulatorAudio_;
+    bool useEmulator_=false;
+#endif
     wxSearchCtrl* search_{};
     wxChoice* filter_{};
     wxStaticText *sampleSlot_{},*sampleMeta_{},*playTime_{},*usage_{},*usageDetail_{},*memoryLabel_{},*memoryText_{};
@@ -175,6 +185,30 @@ public:
         patternMenu->Append(idSwapPart,wxString::FromUTF8("Scambia parte con…"));
         patternMenu->Append(idResetPart,"Inizializza parte");
         menu->Append(patternMenu,"Pattern");
+#ifdef ESX_ENABLE_EMULATOR_SPIKE
+        auto* listening=new wxMenu;
+        listening->AppendRadioItem(idNativeBackend,"Renderer integrato");
+        listening->AppendRadioItem(idEmulatorBackend,"Emulatore stock (spike)","Usa una copia del documento; le modifiche fermano l'ascolto.");
+        listening->Check(idNativeBackend,true);menu->Append(listening,"Ascolto");
+        auto backend=[this](bool external) {
+            if(external) {auto reason=emulatorAudio_.unavailableReason();if(!reason.empty()) {wxMessageBox(wxString::FromUTF8(reason),"Emulatore non disponibile",wxOK|wxICON_ERROR,this);GetMenuBar()->Check(useEmulator_?idEmulatorBackend:idNativeBackend,true);return;}}
+            stopPatternPlayback();stop();useEmulator_=external;
+            if(external) {
+                patternPanel_->externalPlaybackStatus([this]{return emulatorAudio_.status();});
+                songPanel_->externalPlaybackStatus([this]{return emulatorAudio_.status();});
+            } else {patternPanel_->externalPlaybackStatus();songPanel_->externalPlaybackStatus();}
+            showActivity(external?"Emulatore stock: premi Play. Le modifiche fermano l'ascolto; vengono caricate al Play successivo.":"Renderer integrato selezionato.");
+        };
+        Bind(wxEVT_MENU,[backend](wxCommandEvent&){backend(false);},idNativeBackend);
+        Bind(wxEVT_MENU,[backend](wxCommandEvent&){backend(true);},idEmulatorBackend);
+        emulatorAudio_.onChange([this](EmulatorPlayer::State state,const std::string& message) {
+            if(state==EmulatorPlayer::State::Failed) {
+                if(patternPanel_) patternPanel_->resetPatternPlayback();if(songPanel_) songPanel_->resetSongPlayback();
+                showActivity("Emulatore: "+wxString::FromUTF8(message));
+                CallAfter([this,message]{if(!closing_ && !IsBeingDeleted()) wxMessageBox(wxString::FromUTF8(message),"Ascolto emulatore",wxOK|wxICON_ERROR,this);});
+            }
+        });
+#endif
         auto* help=new wxMenu; help->Append(wxID_ABOUT,"Informazioni su Open Electribe"); menu->Append(help,"Aiuto");
         SetMenuBar(menu);
         Bind(wxEVT_MENU,[this](wxCommandEvent&){newLibrary();},wxID_NEW);
@@ -800,6 +834,9 @@ private:
     }
     void updateDocumentState() {
         if(!doc_) return;
+#ifdef ESX_ENABLE_EMULATOR_SPIKE
+        if(useEmulator_ && emulatorAudio_.status()) {emulatorAudio_.stop();patternPanel_->resetPatternPlayback();songPanel_->resetSongPlayback();}
+#endif
         // Edits made outside the Pattern tab (markers, loop, Play level...)
         // reach the playing pattern here; a no-op when nothing plays.
         if(patternPanel_) patternPanel_->syncPatternPlayback();
@@ -1042,12 +1079,26 @@ private:
         patternPanel_->playbackCallbacks([this](int index,bool loop){
             if(!doc_) throw std::runtime_error("Apri una libreria ESX.");
             stop();cleanup();
+#ifdef ESX_ENABLE_EMULATOR_SPIKE
+            if(useEmulator_) {
+                std::string error;if(!emulatorAudio_.play(*doc_,index,false,loop,patternPanel_->tubeGain(),error)) throw std::runtime_error(error);
+                showActivity("Avvio emulatore stock. Snapshot del documento; le modifiche fermano l'ascolto.");return;
+            }
+#endif
             auto playback=esx::PatternPlayback::prepare(*doc_,std::size_t(index));
             playback.tubeGain=patternPanel_->tubeGain();
             std::string error;
             if(!patternAudio_.play(std::move(playback),loop,error)) throw std::runtime_error(error);
             showActivity("Anteprima del pattern "+text(doc_->patterns()[std::size_t(index)].slot())+". Le modifiche si sentono subito, senza fermare l'ascolto.");
-        },[this]{patternAudio_.stop();},[this]{return patternAudio_.currentStep();},[this](int index){
+        },[this]{
+#ifdef ESX_ENABLE_EMULATOR_SPIKE
+            emulatorAudio_.stop();
+#endif
+            patternAudio_.stop();
+        },[this]{return patternAudio_.currentStep();},[this](int index){
+#ifdef ESX_ENABLE_EMULATOR_SPIKE
+            if(useEmulator_) {emulatorAudio_.stop();patternPanel_->resetPatternPlayback();showActivity("Ascolto fermato. Premi Play per caricare le modifiche nell'emulatore.");return;}
+#endif
             if(!doc_) throw std::runtime_error("Apri una libreria ESX.");
             if(!patternAudio_.isPlaying()) return; // a finite run just ended: the panel timer stops it
             auto playback=esx::PatternPlayback::prepare(*doc_,std::size_t(index),48000,patternAudio_.current());
@@ -1063,10 +1114,21 @@ private:
         songPanel_->playbackCallbacks([this](int song,bool loop){
             if(!doc_) throw std::runtime_error("Apri una libreria ESX.");
             stopPatternPlayback();stop();cleanup();
+#ifdef ESX_ENABLE_EMULATOR_SPIKE
+            if(useEmulator_) {
+                std::string error;if(!emulatorAudio_.play(*doc_,song,true,loop,patternPanel_->tubeGain(),error)) throw std::runtime_error(error);
+                showActivity("Avvio Song nell'emulatore stock. Le modifiche fermano l'ascolto.");return;
+            }
+#endif
             auto playback=esx::SongPlayback::prepare(*doc_,song,48000,patternPanel_->tubeGain());
             std::string error;if(!songAudio_.play(std::move(playback),loop,error)) throw std::runtime_error(error);
             showActivity("Anteprima Song "+text(doc_->songs()[std::size_t(song)].slot())+". Le modifiche interrompono l'ascolto.");
-        },[this]{songAudio_.stop();},[this]{return songAudio_.current();});
+        },[this]{
+#ifdef ESX_ENABLE_EMULATOR_SPIKE
+            emulatorAudio_.stop();
+#endif
+            songAudio_.stop();
+        },[this]{return songAudio_.current();});
         tabs_->AddPage(songPanel_,"Song");
     }
     void fillPatterns() {patternPanel_->refresh(doc_.get());}
@@ -1296,10 +1358,16 @@ private:
     // Pattern playback survives edits (the panel swaps in each change); it
     // stops only for other audio, a document change or closing.
     void stopPatternPlayback() {
+#ifdef ESX_ENABLE_EMULATOR_SPIKE
+        emulatorAudio_.stop();
+#endif
         patternAudio_.stop();
         if(patternPanel_) patternPanel_->resetPatternPlayback();
     }
     void stop() {
+#ifdef ESX_ENABLE_EMULATOR_SPIKE
+        emulatorAudio_.stop();if(useEmulator_ && patternPanel_) patternPanel_->resetPatternPlayback();
+#endif
         songAudio_.stop();if(songPanel_) songPanel_->resetSongPlayback();
         timer_.Stop(); audio_.stop();patternPreview_.stop();
         if(wave_) {
