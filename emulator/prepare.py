@@ -19,3 +19,17 @@ for entry in tree['tree']:
     target.write_bytes(data);manifest['files'].append({'path':p,'size':len(data),'sha256':hashlib.sha256(data).hexdigest()})
 (ROOT/'download-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
 print('Pinned and verified',len(manifest['files']),'files; firmware remains external to editor.')
+
+# Generate an adapter extension without changing the verified upstream files.
+source=(ROOT/'emu-sx/app/src/machine.rs').read_text()
+def replace_once(before,after):
+    global source
+    assert source.count(before)==1, before
+    source=source.replace(before,after)
+replace_once('struct Inner {','struct Inner {\n    live_update: Mutex<Option<live::Update>>,')
+replace_once('inner: Arc::new(Inner {','inner: Arc::new(Inner {\n                live_update: Mutex::new(None),')
+replace_once('while !stop.load(Ordering::Relaxed) {\n        if inner.paused', 'while !stop.load(Ordering::Relaxed) {\n        live::poll(&mut m, &inner);\n        if inner.paused')
+module=Path('emulator/bridge/src/live_memory.rs').resolve()
+source+='\n#[path = '+json.dumps(str(module))+']\npub mod live;\n'
+Path('build/live-machine.rs').write_text(source)
+print('Prepared thread-bound stock SD synchronization adapter.')

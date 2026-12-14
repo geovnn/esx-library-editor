@@ -2,7 +2,7 @@
 // Separate GPL process: firmware and upstream emulation never link into the editor.
 #[path = "../../../build/external/NewTribe-SX/emu-sx/app/src/metrics.rs"]
 mod metrics;
-#[path = "../../../build/external/NewTribe-SX/emu-sx/app/src/machine.rs"]
+#[path = "../../../build/live-machine.rs"]
 mod machine;
 #[path = "../../../build/external/NewTribe-SX/emu-sx/app/src/audio.rs"]
 mod audio;
@@ -13,7 +13,7 @@ type Result<T> = std::result::Result<T, String>;
 const INTERRUPTED: &str = "superseded";
 fn send(id: u64, state: &str, message: &str, extra: &str) {
     let clean: String = message.chars().map(|c| if c.is_control() {' '} else {c}).collect();
-    println!("ESXEMU\t2\t{id}\t{state}\t{clean}\t{extra}");let _ = io::stdout().flush();
+    println!("ESXEMU\t3\t{id}\t{state}\t{clean}\t{extra}");let _ = io::stdout().flush();
 }
 #[derive(Clone, Debug)]
 struct Request {id:u64, esx:PathBuf, song:bool, index:usize, repeat:bool, duration:f64, tube:f32}
@@ -44,16 +44,16 @@ impl Options {
     }
 }
 #[derive(Debug)]
-enum Command {Play(Request),Stop(u64),Quit}
+enum Command {Play(Request),Sync(Request),Stop(u64),Quit}
 fn parse_command(line:&str,session:&Path)->Result<Command> {
     let p:Vec<_>=line.split('\t').collect();
     match p.as_slice() {
         ["QUIT"]=>Ok(Command::Quit),
         ["STOP",id]=>{let id=id.parse().map_err(|_|"Invalid request")?;if id==0 {return Err("Invalid request".into());}Ok(Command::Stop(id))},
-        ["PLAY",id,mode,index,repeat,duration,tube,name]=>{
+        [command @ ("PLAY"|"SYNC"),id,mode,index,repeat,duration,tube,name]=>{
             let mut components=Path::new(name).components();
             if !matches!(components.next(),Some(Component::Normal(_))) || components.next().is_some() || !name.starts_with("preview-") || !name.ends_with(".esx") || name.contains(['\\','/']) {return Err("Invalid snapshot name".into());}
-            Request::parse(id,mode,index,repeat,duration,tube,session.join(name)).map(Command::Play)
+            Request::parse(id,mode,index,repeat,duration,tube,session.join(name)).map(|r|if *command=="SYNC" {Command::Sync(r)}else{Command::Play(r)})
         },
         _=>Err("Unknown control command".into())
     }
@@ -112,61 +112,122 @@ fn select(sh:&Shared,r:&Request,control:&Control,keys:&serde_json::Value)->Resul
         if deadline.elapsed()>Duration::from_secs(15) {return Err(format!("Selection timeout: {}",lcd(&s)));}control.wait(20)?;
     }
 }
-struct Session {sh:Shared, output:Arc<audio::AudioOut>, frames:Arc<AtomicU64>, bytes:Option<Vec<u8>>, booted:bool, boots:u64}
+fn snapshot(path:&Path)->Result<Arc<Vec<u8>>> {
+    let size=std::fs::metadata(path).map_err(|e|e.to_string())?.len();
+    if !(0x250010..=0x250010+24*1024*1024).contains(&size) {return Err("Invalid snapshot size".into());}
+    let bytes=std::fs::read(path).map_err(|e|e.to_string())?;
+    if &bytes[..4]!=b"KORG" || &bytes[8..12]!=b"ESX\0" {return Err("Invalid ESX snapshot".into());}
+    Ok(Arc::new(bytes))
+}
+struct Session {sh:Shared, output:Arc<audio::AudioOut>, frames:Arc<AtomicU64>, bytes:Option<Arc<Vec<u8>>>, booted:bool, boots:u64, syncs:u64, directory:PathBuf}
 impl Session {
-    fn new(volume:f32)->Result<Self> {
+    fn new(volume:f32,directory:PathBuf)->Result<Self> {
         let sh=Shared::new();let output=Arc::new(audio::AudioOut::new()?);output.set_master_vol(volume);output.set_enabled(false);
         let frames=Arc::new(AtomicU64::new(0));let n=frames.clone();let out=output.clone();
-        sh.set_audio_sink(Some(Arc::new(move |samples,speed|{n.fetch_add((samples.len()/2) as u64,Ordering::Relaxed);out.push(samples,speed);})));
-        Ok(Self{sh,output,frames,bytes:None,booted:false,boots:0})
+        // Optional bounded raw capture used only by the integration test harness.
+        let capture=std::env::var_os("ESX_EMULATOR_CAPTURE").map(|path|std::fs::File::create(path).map(|file|std::sync::Mutex::new((file,180usize*44100*2)))).transpose().map_err(|e|e.to_string())?;
+        sh.set_audio_sink(Some(Arc::new(move |samples,speed|{
+            n.fetch_add((samples.len()/2) as u64,Ordering::Relaxed);out.push(samples,speed);
+            if let Some(capture)=&capture {if let Ok(mut c)=capture.lock() {
+                let size=samples.len().min(c.1);let mut data=Vec::with_capacity(size*2);
+                for v in &samples[..size] {data.extend_from_slice(&v.to_le_bytes());}
+                let _=c.0.write_all(&data);c.1-=size;
+            }}
+        })));
+        Ok(Self{sh,output,frames,bytes:None,booted:false,boots:0,syncs:0,directory})
     }
     fn idle(&self) {self.output.set_enabled(false);self.sh.set_paused(true);self.output.clear();}
-    fn play(&mut self,r:&Request,control:&Control,keys:&serde_json::Value)->Result<()> {
-        control.check()?;
-        let size=std::fs::metadata(&r.esx).map_err(|e|e.to_string())?.len();if !(0x250000..=64*1024*1024).contains(&size) {return Err("Invalid snapshot size".into());}
-        let bytes=std::fs::read(&r.esx).map_err(|e|e.to_string())?;
-        if &bytes[..4]!=b"KORG" || &bytes[8..12]!=b"ESX\0" {return Err("Invalid ESX snapshot".into());}
+    fn synchronize(&mut self,bytes:Arc<Vec<u8>>,control:&Control)->Result<machine::live::Report> {
+        let rx=self.sh.sync_esx(self.bytes.as_ref().unwrap().clone(),bytes.clone());let start=Instant::now();
+        loop {
+            // Commit the acknowledged snapshot even if a newer request arrived;
+            // the next diff must start at the actual machine state.
+            let _=control.check();
+            match rx.try_recv() {
+                Ok(result)=>{let report=result?;self.bytes=Some(bytes);self.syncs+=1;
+                    return Ok(report);},
+                Err(mpsc::TryRecvError::Disconnected)=>return Err("Synchronization worker disconnected".into()),
+                Err(mpsc::TryRecvError::Empty)=>{}
+            }
+            if start.elapsed()>Duration::from_secs(5) {return Err("Synchronization acknowledgement timeout".into());}
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    fn play(&mut self,request:&Request,control:&Control,keys:&serde_json::Value)->Result<()> {
+        let mut r=request.clone();control.check()?;let bytes=snapshot(&r.esx)?;
         self.sh.set_realtime(false);
-        if self.bytes.as_ref()!=Some(&bytes) {
-            self.sh.shutdown();self.sh.reset_sd_nvram()?;self.sh.set_esx_path(Some(r.esx.clone()));
-            self.bytes=Some(bytes);self.booted=false;self.boots+=1;
-            send(r.id,"LOADING","Caricamento delle modifiche",&self.boots.to_string());self.sh.boot(BootMode::SdStock);
-        } else {send(r.id,"LOADING","Selezione nella sessione pronta",&self.boots.to_string());self.sh.set_paused(false);}
+        if self.bytes.is_none() {
+            self.sh.reset_sd_nvram()?;
+            // The async stock loader needs an immutable file until boot ends;
+            // the editor may retire an older numbered preview meanwhile.
+            let boot_file=self.directory.join("runtime/boot.esx");std::fs::write(&boot_file,&**bytes).map_err(|e|e.to_string())?;
+            self.sh.set_esx_path(Some(boot_file));self.bytes=Some(bytes.clone());self.booted=false;self.boots+=1;
+            send(r.id,"LOADING","Avvio firmware stock SD",&self.boots.to_string());self.sh.boot(BootMode::SdStock);
+        } else {send(r.id,"LOADING","Sincronizzazione nella sessione pronta",&self.boots.to_string());self.sh.set_paused(false);}
         if !self.booted {
             let start=Instant::now();loop {
                 control.check()?;let s=self.sh.snapshot();if let Some(e)=s.error {return Err(e);}
-                if s.dsp_boot==3 && slot(&s,false)==Some(0) {self.booted=true;break;}
+                if s.dsp_boot==3 && slot(&s,false)==Some(0) {self.booted=true;let _=std::fs::remove_file(self.directory.join("runtime/boot.esx"));break;}
                 if start.elapsed()>Duration::from_secs(45) {return Err("Firmware boot timeout".into());}control.wait(20)?;
             }
         }
         press(&self.sh,key(keys,"stop")?,control)?;
-        let selected=select(&self.sh,r,control,keys)?;send(r.id,"READY",&selected,&self.boots.to_string());
+        if self.bytes.as_ref()!=Some(&bytes) {
+            // Data replacement is atomic on the emulation thread. The firmware
+            // is then asked to reload its derived controls by selecting another
+            // slot and returning, without restarting CPU, DSP or audio device.
+            self.sh.set_paused(true);self.synchronize(bytes,control)?;self.sh.set_paused(false);
+            let mut neighbour=r.clone();neighbour.index=r.index^1;select(&self.sh,&neighbour,control,keys)?;
+        }
+        let offset=if r.song {0x130000+r.index*528}else{0x200+r.index*4280};
+        let expected=String::from_utf8_lossy(&self.bytes.as_ref().unwrap()[offset..offset+8]).trim().to_owned();
+        let mut selected=String::new();
+        for attempt in 0..3 {
+            selected=select(&self.sh,&r,control,keys)?;
+            let current=self.sh.snapshot();let title=String::from_utf8_lossy(&current.lcd[0][..8]).trim().to_owned();
+            if expected.is_empty() || !expected.is_ascii() || title==expected {break;}
+            if attempt==2 {return Err(format!("Firmware snapshot selection mismatch: expected {expected}, displayed {title}"));}
+            let mut neighbour=r.clone();neighbour.index=r.index^1;select(&self.sh,&neighbour,control,keys)?;
+        }
+        send(r.id,"READY",&selected,&self.boots.to_string());
         self.output.set_tube_gain(r.tube);self.sh.set_realtime(true);control.wait(100)?;self.output.clear();self.output.set_enabled(true);
         let mut start_frame=self.frames.load(Ordering::Relaxed);press(&self.sh,key(keys,"play")?,control)?;
         let mut last=Instant::now()-Duration::from_secs(1);let mut saw_play=false;let mut not_playing=0;let mut start=Instant::now();
         loop {
-            control.check()?;let s=self.sh.snapshot();if let Some(e)=s.error {return Err(e);}
+            if control.check().is_err() {
+                let line=control.pending.borrow_mut().take().unwrap();
+                if let Ok(Command::Sync(update))=parse_command(&line,&self.directory) {
+                    let updated=match snapshot(&update.esx) {Ok(bytes)=>bytes,Err(e)=>{send(update.id,"ERROR",&e,"");return Err(INTERRUPTED.into());}};
+                    if update.song==r.song && update.index==r.index && machine::live::can_continue(self.bytes.as_ref().unwrap(),&updated) {
+                        r=update;let report=match self.synchronize(updated,control) {Ok(report)=>report,Err(e)=>{if e!=INTERRUPTED {send(r.id,"ERROR",&e,"");}return Err(INTERRUPTED.into());}};self.output.set_tube_gain(r.tube);
+                        send(r.id,"SYNCED",&lcd(&self.sh.snapshot()),&format!("{}\t{}\t{}\t{}",report.bytes,report.frames,report.active_pattern,report.active_pointer));
+                        last=Instant::now()-Duration::from_secs(1);continue;
+                    }
+                }
+                *control.pending.borrow_mut()=Some(line);return Err(INTERRUPTED.into());
+            }
+            let s=self.sh.snapshot();if let Some(e)=s.error {return Err(e);}
             let play=s.leds[5]&(1<<3)!=0;if play {saw_play=true;not_playing=0;}else if saw_play {not_playing+=1;}
             if !saw_play && start.elapsed()>Duration::from_secs(3) {return Err("Il firmware non ha avviato il playback".into());}
             let count=self.frames.load(Ordering::Relaxed).saturating_sub(start_frame);
             let end_pattern=!r.song && !r.repeat && count as f64>=r.duration*44100.;
             if end_pattern || (r.song && not_playing>=5) {
                 if r.song && r.repeat {
-                    self.output.set_enabled(false);press(&self.sh,key(keys,"stop")?,control)?;select(&self.sh,r,control,keys)?;self.output.clear();self.output.set_enabled(true);press(&self.sh,key(keys,"play")?,control)?;
+                    self.output.set_enabled(false);press(&self.sh,key(keys,"stop")?,control)?;select(&self.sh,&r,control,keys)?;self.output.clear();self.output.set_enabled(true);press(&self.sh,key(keys,"play")?,control)?;
                     start_frame=self.frames.load(Ordering::Relaxed);saw_play=false;not_playing=0;start=Instant::now();
                 } else {send(r.id,"FINISHED",&lcd(&s),"");return Ok(());}
             }
             if last.elapsed()>=Duration::from_millis(100) {
-                let a=metrics::audio_stats();send(r.id,if saw_play {"PLAYING"}else{"READY"},&lcd(&s),&format!("{}\t{:.6}\t{}\t{}\t{}",count,self.output.level(),a.underruns.load(Ordering::Relaxed),a.active.load(Ordering::Relaxed),self.boots));last=Instant::now();
+                let a=metrics::audio_stats();send(r.id,if saw_play {"PLAYING"}else{"READY"},&lcd(&s),&format!("{}\t{:.6}\t{}\t{}\t{}\t{}\t{}",count,self.output.level(),a.underruns.load(Ordering::Relaxed),a.active.load(Ordering::Relaxed),self.boots,self.syncs,self.frames.load(Ordering::Relaxed)));last=Instant::now();
             }
-            control.wait(20)?;
+            let _=control.wait(20);
         }
     }
 }
 fn run(o:&Options,control:&Control)->Result<()> {
     runtime(o)?;
     let keys:serde_json::Value=serde_json::from_slice(&std::fs::read(o.root.join("emu-sx/keymap.json")).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-    let mut session=Session::new(o.volume)?;let mut next=Some(Command::Play(o.first.clone()));
+    let mut session=Session::new(o.volume,o.session.clone())?;let mut next=Some(Command::Play(o.first.clone()));
     loop {
         let cmd=if let Some(cmd)=next.take() {cmd}else {
             let line=control.next();match parse_command(&line,&o.session) {Ok(cmd)=>cmd,Err(e)=>{send(0,"ERROR",&e,"");continue;}}
@@ -174,7 +235,7 @@ fn run(o:&Options,control:&Control)->Result<()> {
         match cmd {
             Command::Quit=>{session.idle();session.sh.shutdown();return Ok(());},
             Command::Stop(id)=>{session.idle();send(id,"STOPPED","Ascolto fermato; sessione pronta","");},
-            Command::Play(r)=>{
+            Command::Play(r)|Command::Sync(r)=>{
                 let result=session.play(&r,control,&keys);session.idle();
                 if let Err(e)=result {if e!=INTERRUPTED {send(r.id,"ERROR",&e,"");}}
             }
@@ -193,6 +254,8 @@ mod tests {
         let root=Path::new("session");
         for bad in ["","STOP","STOP\t0","QUIT\textra","PLAY\t1\tpattern\t256\t1\t0\t0\tpreview-1.esx","PLAY\t1\tsong\t64\t1\t0\t0\tpreview-1.esx","PLAY\t1\tpattern\t0\t1\tNaN\t0\tpreview-1.esx","PLAY\t1\tpattern\t0\t1\t0\tinf\tpreview-1.esx","PLAY\t1\tpattern\t0\t0\t0\t0\tpreview-1.esx","PLAY\t1\tpattern\t0\t1\t0\t0\t../preview-1.esx","PLAY\t1\tpattern\t0\t1\t0\t0\t/preview-1.esx","PLAY\t1\tpattern\t0\t1\t0\t0\t..\\preview-1.esx"] {assert!(parse_command(bad,root).is_err(),"{bad}");}
         assert!(matches!(parse_command("STOP\t5",root),Ok(Command::Stop(5))));
+        assert!(matches!(parse_command("SYNC\t9\tpattern\t255\t1\t0\t0\tpreview-9.esx",root),Ok(Command::Sync(Request{id:9,index:255,..}))));
+        assert!(parse_command("SYNC\t9\tpattern\t0\t1\t0\t0\t../preview-9.esx",root).is_err());
         let Command::Play(r)=parse_command("PLAY\t8\tsong\t63\t1\t0\t0.5\tpreview-8.esx",root).unwrap() else {panic!()};assert_eq!(r.id,8);assert_eq!(r.esx,root.join("preview-8.esx"));assert_eq!(r.index,63);
     }
     #[test] fn latest_and_eof() {

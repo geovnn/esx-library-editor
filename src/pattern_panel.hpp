@@ -1082,7 +1082,7 @@ public:
     void externalPlaybackStatus(std::function<std::optional<std::string>()> status={}) {
         externalStatus_=std::move(status);
         backendNote_->SetLabel(externalStatus_?"Emulatore ESX-1":"Anteprima software");
-        auto tip=externalStatus_?wxString::FromUTF8("Modifiche ricaricate automaticamente; l’anteprima riparte dall’inizio. Posizione firmware non disponibile."):nativePlaybackTooltip_;
+        auto tip=externalStatus_?wxString::FromUTF8("Step aggiornati durante l’ascolto; altri cambiamenti riavviano il trasporto. Posizione firmware non disponibile."):nativePlaybackTooltip_;
         backendNote_->SetToolTip(tip);patternPlay_->SetToolTip(tip);
         backendNote_->GetParent()->Layout();
     }

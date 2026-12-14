@@ -33,7 +33,7 @@ struct EmulatorPlayer::Request {
     std::shared_ptr<const std::vector<std::uint8_t>> bytes;
     std::uint64_t id;
     int index;
-    bool song,loop;
+    bool song,loop,sync;
     double tube,duration;
 };
 EmulatorPlayer::Config EmulatorPlayer::defaults() {
@@ -61,7 +61,7 @@ void EmulatorPlayer::change(State state,const std::string& message) {
     if(notify && changed_) changed_(state,message);
 }
 std::optional<std::string> EmulatorPlayer::status() const {
-    if(state_==State::Loading) return "Aggiornamento anteprima…";
+    if(state_==State::Loading) return "Sincronizzazione anteprima…";
     if(state_==State::Playing) return "Emulatore · "+message_;
     return {};
 }
@@ -112,7 +112,7 @@ bool EmulatorPlayer::submit(const esx::Document& doc,int index,bool song,bool lo
             duration=60./pattern.tempo/divisions[pattern.beat]*pattern.bars*pattern.lastStep;
         }
         desiredBytes_=bytes;index_=index;song_=song;loop_=loop;tube_=tube;error_.clear();
-        queued_=std::make_unique<Request>(Request{bytes,++request_,index,song,loop,tube,duration});
+        queued_=std::make_unique<Request>(Request{bytes,++request_,index,song,loop,debounce,tube,duration});
         due_=Clock::now()+std::chrono::milliseconds(debounce?250:0);
         change(State::Loading,"Aggiornamento anteprima");timer_.Start(30);
         if(!debounce && !active_) dispatch();return true;
@@ -137,7 +137,7 @@ void EmulatorPlayer::dispatch() {
         // may fail to read an expired file; their status cannot affect the UI.
         while(run.snapshots.size()>2) {std::error_code ec;std::filesystem::remove(run.snapshots.front(),ec);run.snapshots.erase(run.snapshots.begin());}
         if(active_) {
-            command("PLAY\t"+std::to_string(request->id)+"\t"+(request->song?"song":"pattern")+"\t"+std::to_string(request->index)+"\t"+(request->loop?"1":"0")+"\t"+std::to_string(request->duration)+"\t"+std::to_string(request->tube)+"\t"+filename+"\n");
+            command(std::string(request->sync?"SYNC\t":"PLAY\t")+std::to_string(request->id)+"\t"+(request->song?"song":"pattern")+"\t"+std::to_string(request->index)+"\t"+(request->loop?"1":"0")+"\t"+std::to_string(request->duration)+"\t"+std::to_string(request->tube)+"\t"+filename+"\n");
         } else {
             const std::vector<wxString> args={utf8(config_.helper),"--root",utf8(config_.root),"--session",utf8(run.directory),"--esx",utf8(path),"--mode",request->song?"song":"pattern","--index",std::to_string(request->index),"--loop",request->loop?"1":"0","--duration",std::to_string(request->duration),"--tube",std::to_string(request->tube),"--volume",std::to_string(config_.volume),"--request",std::to_string(request->id)};
             std::vector<std::wstring> wide;for(const auto& arg:args) wide.push_back(arg.ToStdWstring());
@@ -152,12 +152,12 @@ void EmulatorPlayer::line(Run& run,const std::string& value) {
     if(active_!=&run || run.stopping) return;
     std::istringstream input(value);std::string magic,version,id,state,message;
     std::getline(input,magic,'\t');std::getline(input,version,'\t');std::getline(input,id,'\t');std::getline(input,state,'\t');std::getline(input,message,'\t');
-    if(magic!="ESXEMU" || version!="2") {fail("Risposta del bridge non valida o versione incompatibile.");return;}
+    if(magic!="ESXEMU" || version!="3") {fail("Risposta del bridge non valida o versione incompatibile.");return;}
     if(id==std::to_string(run.sent)) {run.waiting=false;if(state=="STOPPED") run.awaitingStop=false;}
     if(id!=std::to_string(request_)) return; // A late boot/finish cannot replace a newer audition.
     if(state=="ERROR") {fail(message.empty()?"Errore dell'emulatore.":message);return;}
     if(state=="LOADING" || state=="READY") change(State::Loading,message);
-    else if(state=="PLAYING") change(State::Playing,message);
+    else if(state=="PLAYING" || state=="SYNCED") change(State::Playing,message);
     else if(state=="FINISHED") {run.finished=true;change(State::Stopped,"");}
     else if(state=="STOPPED") {run.awaitingStop=false;if(state_!=State::Stopped) fail("L'emulatore si è fermato prima della fine del playback.");}
     else fail("Stato del bridge non riconosciuto.");

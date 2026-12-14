@@ -41,9 +41,11 @@ La GUI wx e `Document` restano centrali. Backend opzionale per Pattern/Song:
 `ESX_ENABLE_EMULATOR`, menu Ascolto → Emulatore ESX-1, helper GPL separato in
 `emulator/bridge`, asset fissati e verificati da `emulator/prepare.py`.
 Sessione calda fra Play/Stop, macchina in pausa da ferma, nuova copia ESX dopo
-250 ms di modifiche raggruppate; il contenuto diverso ricarica il firmware e
-riparte dall’inizio. Non è ancora editing continuo del suono attivo.
-Campioni singoli immediati e renderer C++ restano disponibili. Protocollo v2
+250 ms di modifiche raggruppate. Sincronizzazione RAM/NAND sul thread emulazione:
+step, note e gate senza fermare il trasporto; altri edit ripartono dall’inizio
+senza riavviare firmware o dispositivo audio. Adattatore generato in build da
+sorgenti upstream verificati; mappa stock SD 01.03, validazione prima delle scritture.
+Campioni singoli immediati e renderer C++ restano disponibili. Protocollo v3
 con richieste numerate, ultima richiesta prevalente, Stop/EOF e file privati
 limitati. Nessuna GUI hardware aggiunta, nessun accesso alla ESX fisica.
 
@@ -242,7 +244,7 @@ con salvataggio/riapertura passano anche con ASan/UBSan.
 ## Verifica integrazione interattiva
 
 Build backend ON/OFF, 14 suite CTest (5426), 423 UI, 55 controller/processo
-anche ASan/UBSan, 12 test Rust; stessa sessione su dispositivo per selezioni,
+anche ASan/UBSan, 15 test Rust; stessa sessione su dispositivo per selezioni,
 modifiche, fine e riavvio, Stop durante boot. App completa provata su nome/BPM
 non salvati, aggiornamento automatico, undo, Stop e chiusura. Per i sanitizzatori
 GUI leggere la nota sulle annotazioni dei contenitori e il confronto con lo
@@ -253,3 +255,18 @@ Song (SESSION → LIVEUI e ritorno), con trasporto attivo. Nella seconda session
 il pannello nativo Apri teneva il pulsante disabilitato: prova eseguita caricando
 l’ESX da argomento del programma. File picker non modificato; limite da investigare,
 annotato nella documentazione dell’integrazione.
+
+## Sincronizzazione senza nuovo boot — 14 dicembre 2026
+
+Nuovo `emulator/bridge/src/live_memory.rs`, incluso dal `machine.rs` generato
+in `build/` da `prepare.py`; upstream verificato e core C non modificati.
+Un solo boot per sessione anche per modifiche non salvate, undo/redo, import,
+delete e sostituzione PCM. Step, note e gate continui; parametri/FX/motion,
+struttura Song e sample/slice ripartono con breve pausa per ricaricare lo stato
+derivato. Protocollo v3 (`SYNC`/`SYNCED`); aggiornamento dello snapshot base solo
+dopo conferma, validazione completa prima delle scritture sul thread emulazione.
+Test audio digitale con componenti 440/880 Hz, contatore trasporto continuo,
+richieste ravvicinate e rifiuto PCM invalido; report `build/interactive-device.json`.
+Build Release ON/OFF, 14 suite CTest (5426), 423 UI, 55 controller/processo
+anche ASan/UBSan, 15 Rust, audio nativo Pattern/Song e copia slice indipendente.
+Tutto rimane su `feature/interactive-emulator`: **nessun merge in main/release**.

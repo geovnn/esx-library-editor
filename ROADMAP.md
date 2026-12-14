@@ -600,6 +600,31 @@ ASan della GUI con wx statico non strumentato riprodotto sullo spike precedente;
 controlli Song passati escludendo soltanto le annotazioni dei contenitori.
 Procedura e limiti precisi in [docs/emulator-integration.md](docs/emulator-integration.md).
 
-Prossimi interventi: sincronizzazione rapida senza boot, posizione/playhead
-confermati dal firmware, seek e loop Song continuo. La prima integrazione usa
-ricaricamenti con pausa; nessuna nuova conferma fisica o prova nelle VM.
+Il successivo intervento di sincronizzazione senza boot è descritto sotto.
+Restano posizione/playhead confermati dal firmware, seek e loop Song continuo;
+nessuna nuova conferma fisica o prova nelle VM.
+
+
+## Modifiche sincronizzate senza riavvio emulatore — 14 dicembre 2026
+
+Sempre su `feature/interactive-emulator`, senza interventi su main/release o
+sul worktree hardware. Protocollo v3 con `SYNC` distinto da Play. Nuovo adattatore
+sul thread emulazione: aggiorna soltanto le differenze di RAM, pattern di lavoro
+e NAND virtuale, attendendo prima il worker DSP. Mappe stock SD 01.03 e layout
+PCM/slice verificati prima di scrivere; il riferimento avanza dopo conferma.
+
+Step/Accent, note e gate si aggiornano senza Stop/Play. Nomi, parametri, FX/motion,
+struttura Song, sample/slice e PCM richiedono riselezione e ripartenza del
+trasporto: la macchina e il dispositivo audio restano avviati. Nessun patching
+al core o alle istruzioni firmware; `prepare.py` genera una variante locale
+dell’adattatore Rust a partire dai 54 file upstream verificati.
+
+Verifica Release backend ON/OFF: 5426 controlli/14 suite CTest, 423 UI, 55
+controller/processo anche ASan/UBSan e 15 Rust. Prova completa helper/dispositivo:
+un processo, un boot per selezioni Pattern/Song, modifiche, undo/redo simulati,
+PCM, import/delete, snapshot invalido rifiutato e richieste ravvicinate. Misura
+DSP a 440/880 Hz conferma step, ripristino PCM e ottava Keyboard; contatori
+continui per step/note/gate, ack circa 13–30 ms esclusi debounce/UI. Passati
+anche audio nativo Pattern/Song, confronto binario slice e startup in locale C;
+fixture originale invariata. Nessun ascolto soggettivo, prova ESX fisica o VM.
+Limiti e riproduzione in [docs/emulator-integration.md](docs/emulator-integration.md).

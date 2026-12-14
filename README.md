@@ -4,8 +4,9 @@ Editor C++ con interfaccia nativa wxWidgets per librerie Korg ESX-1.
 
 Il progetto resta una libreria interattiva con editor di campioni, Pattern e Song.
 È disponibile una prima integrazione opzionale di NewTribe-SX per l’anteprima
-Pattern/Song, con sessione riutilizzabile e ricaricamento automatico delle
-modifiche non salvate. Il renderer C++ resta selezionabile. Uso, compilazione
+Pattern/Song, con sincronizzazione delle modifiche non salvate senza nuovo
+boot. Step, note e gate si aggiornano durante il playback; gli altri edit fanno
+ripartire il trasporto. Il renderer C++ resta selezionabile. Uso, compilazione
 e limiti in [docs/emulator-integration.md](docs/emulator-integration.md).
 
 ## Funzioni disponibili

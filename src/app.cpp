@@ -197,7 +197,7 @@ public:
                 patternPanel_->externalPlaybackStatus([this]{return emulatorAudio_.status();});
                 songPanel_->externalPlaybackStatus([this]{return emulatorAudio_.status();});
             } else {patternPanel_->externalPlaybackStatus();songPanel_->externalPlaybackStatus();}
-            showActivity(external?"Emulatore ESX-1: Pattern e Song aggiornano automaticamente l’anteprima; il ricaricamento riparte dall’inizio.":"Renderer integrato selezionato.");
+            showActivity(external?"Emulatore ESX-1: Step aggiornati durante l’ascolto; altri cambiamenti riavviano il trasporto senza riavviare l’emulatore.":"Renderer integrato selezionato.");
         };
         Bind(wxEVT_MENU,[backend](wxCommandEvent&){backend(false);},idNativeBackend);
         Bind(wxEVT_MENU,[backend](wxCommandEvent&){backend(true);},idEmulatorBackend);
@@ -1094,7 +1094,7 @@ private:
 #ifdef ESX_ENABLE_EMULATOR
             if(useEmulator_) {
                 std::string error;if(!emulatorAudio_.play(*doc_,index,false,loop,patternPanel_->tubeGain(),error)) throw std::runtime_error(error);
-                showActivity("Ascolto emulato del pattern. Le modifiche ricaricano l’anteprima dall’inizio.");return;
+                showActivity("Ascolto emulato del pattern. Step aggiornati durante l’ascolto; altri cambiamenti riavviano il trasporto.");return;
             }
 #endif
             auto playback=esx::PatternPlayback::prepare(*doc_,std::size_t(index));
@@ -1132,7 +1132,7 @@ private:
 #ifdef ESX_ENABLE_EMULATOR
             if(useEmulator_) {
                 std::string error;if(!emulatorAudio_.play(*doc_,song,true,loop,patternPanel_->tubeGain(),error)) throw std::runtime_error(error);
-                showActivity("Ascolto emulato della Song. Le modifiche ricaricano l’anteprima dall’inizio.");return;
+                showActivity("Ascolto emulato della Song. Step aggiornati durante l’ascolto; altri cambiamenti riavviano il trasporto.");return;
             }
 #endif
             auto playback=esx::SongPlayback::prepare(*doc_,song,48000,patternPanel_->tubeGain());

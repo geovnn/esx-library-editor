@@ -290,7 +290,7 @@ public:
     }
     void externalPlaybackStatus(std::function<std::optional<std::string>()> status={}) {
         externalStatus_=std::move(status);
-        play_->SetToolTip(externalStatus_?wxString::FromUTF8("Riproduce la Song con le modifiche non salvate. Le modifiche ricaricano l’anteprima dall’inizio."):wxString::FromUTF8("Riproduce la Song selezionata dalla prima posizione, con gli eventi registrati e le Song successive. Le modifiche interrompono l'ascolto."));
+        play_->SetToolTip(externalStatus_?wxString::FromUTF8("Riproduce la Song con le modifiche non salvate. Step aggiornati durante l’ascolto; altri cambiamenti riavviano il trasporto."):wxString::FromUTF8("Riproduce la Song selezionata dalla prima posizione, con gli eventi registrati e le Song successive. Le modifiche interrompono l'ascolto."));
     }
     void resetSongPlayback() {
         playback_=false;playbackTimer_.Stop();play_->SetLabel("Play Song");loop_->Enable(doc_!=nullptr);playhead_->SetLabel(wxString::FromUTF8("—"));
