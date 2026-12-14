@@ -18,6 +18,15 @@ Il nostro codice è in C++17 con wxWidgets; su macOS usa anche Objective-C++/App
 
 Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e le istruzioni locali. Lavora su un branch dedicato; se altri agenti lavorano contemporaneamente, usa un checkout e una build separati. Non modificare o scartare il lavoro altrui.
 
+## Decisione sul motore audio — 14 dicembre 2026
+
+Mantenere il renderer C++ interno. Su istruzione esplicita dell’utente,
+**non integrare l’emulatore**, nemmeno come backend opzionale. Lo spike
+`spike/emulator-backend` resta un esperimento separato e non va portato in main.
+NewTribe-SX serve soltanto a documentare informazioni sconosciute su formato e
+comportamenti ESX-1. Distinguere osservazioni in emulazione, ipotesi e conferme
+hardware; procedura e domande aperte in [docs/emulator-research.md](docs/emulator-research.md).
+
 ## Funzionalità completate
 
 ### Campioni

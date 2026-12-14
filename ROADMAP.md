@@ -1,6 +1,13 @@
 # Stato e prossimi passi
 
-Aggiornato il 12 dicembre 2026.
+Aggiornato il 14 dicembre 2026.
+
+## Motore audio e ricerca sul formato
+
+Decisione dell’utente: mantenere il motore interno; nessuna integrazione
+dell’emulatore nell’editor. Lo spike rimane separato. Usare NewTribe-SX soltanto
+per documentare informazioni sconosciute, secondo [questa procedura](docs/emulator-research.md).
+Le osservazioni in emulazione non sostituiscono il collaudo hardware.
 
 ## Collaudo hardware da fare
 
