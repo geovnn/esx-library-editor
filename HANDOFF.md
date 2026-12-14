@@ -23,7 +23,7 @@ Repository originale sul Mac: `<repository>` (i percorsi reali dei segnaposto `<
 
 Il nostro codice è in C++17 con wxWidgets; su macOS usa anche Objective-C++/AppKit e AVFoundation. L’obiettivo è multipiattaforma con controlli nativi. Non migrare a Electron o a un’interfaccia web.
 
-Prima di intervenire leggi `README.md` e `ROADMAP.md`, controlla `git status` e le istruzioni locali. Lavora su un branch dedicato; se altri agenti lavorano contemporaneamente, usa un checkout e una build separati. Non modificare o scartare il lavoro altrui.
+Prima di intervenire leggi `README.md`, `docs/user-guide.md` (documentazione dettagliata) e `ROADMAP.md`, controlla `git status` e le istruzioni locali. Lavora su un branch dedicato; se altri agenti lavorano contemporaneamente, usa un checkout e una build separati. Non modificare o scartare il lavoro altrui.
 
 ## Decisione sul motore audio — 14 dicembre 2026
 
