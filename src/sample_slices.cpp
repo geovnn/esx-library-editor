@@ -1,5 +1,6 @@
 #include "esx.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace esx {
@@ -35,6 +36,41 @@ Document::SliceData Document::sliceData(int number) const {
     }
     return data;
 }
+void Document::recalculateSliceTail(const Sample& sample,SliceData& data,int slice) const {
+    const auto offset=std::size_t(slice)*16;
+    const auto start=read32(data.table,offset),length=read32(data.table,offset+8);
+    if(!length || std::uint64_t(start)+length>sample.frames)
+        throw std::runtime_error("Confini della slice fuori dal campione.");
+    std::uint32_t loop=length,gain=65536;
+    // Fixed-end editing policy: retain +0/+8 exactly. The documented stock
+    // loop search balances 88 frames on each side of 264 candidates. Its
+    // automatic end search is deliberately omitted for a user-chosen end.
+    if(length>=1320) {
+        constexpr std::uint32_t radius=88,candidates=264;
+        const auto first=length-std::clamp(length/2,std::uint32_t(528),std::uint32_t(8192));
+        auto pcm=[&](std::uint32_t frame)->std::int32_t {return amplitude(sample,std::size_t(start)+frame,0);};
+        std::int64_t balance=0;
+        for(std::uint32_t i=1;i<=radius;++i) balance+=std::int64_t(pcm(first-i))-pcm(first+i);
+        auto best=std::abs(balance);loop=first;
+        // At length >= 1320 all reads, including the 88-frame neighbourhood,
+        // lie strictly within the selected region. Ties choose the later point.
+        for(std::uint32_t i=first+1;i<first+candidates;++i) {
+            balance+=std::int64_t(pcm(i-1))+pcm(i)-pcm(i-radius-1)-pcm(i+radius);
+            const auto score=std::abs(balance);
+            if(score<=best) {best=score;loop=i;}
+        }
+        std::uint32_t tailPeak=0,loopPeak=0;
+        // With a fixed end the reference peak is the final 264 selected
+        // frames, rather than the stock automatic end-search window.
+        for(auto i=length-candidates;i<length;++i) tailPeak=std::max(tailPeak,std::uint32_t(std::abs(pcm(i))));
+        for(auto i=loop;i<length;++i) loopPeak=std::max(loopPeak,std::uint32_t(std::abs(pcm(i))));
+        const auto peak=std::max(tailPeak,loopPeak);
+        // Unity for complete silence avoids 0/0; unsigned 64-bit arithmetic
+        // handles -32768 and a full-scale Q16 ratio without overflow.
+        if(peak) gain=std::uint32_t((std::uint64_t(tailPeak)*65536)/peak);
+    }
+    write32(data.table,offset+4,loop);write32(data.table,offset+12,gain);
+}
 void Document::captureSliceChange(Edit& change,std::shared_ptr<const SliceData> after) {
     if(const auto it=slices_.find(change.number);it!=slices_.end()) change.beforeSlices=it->second;
     change.afterSlices=std::move(after);change.changesSlices=true;
@@ -68,8 +104,11 @@ bool Document::commitSlices(int number,SliceData data,const std::vector<SliceRef
 }
 bool Document::setSampleSliceRange(int number,int slice,std::uint32_t start,std::uint32_t end) {
     auto data=sliceData(number);requireSlice(slice,data.flags[0]);
-    if(start>end || end>=monoSample(*this,number).frames) throw std::runtime_error("Inizio e fine slice fuori intervallo.");
+    const auto& sample=monoSample(*this,number);
+    if(start>end || end>=sample.frames) throw std::runtime_error("Inizio e fine slice fuori intervallo.");
+    if(read32(data.table,slice*16)==start && read32(data.table,slice*16+8)==end-start+1) return false;
     write32(data.table,slice*16,start);write32(data.table,slice*16+8,end-start+1);
+    recalculateSliceTail(sample,data,slice);
     return commitSlices(number,std::move(data));
 }
 std::vector<Document::SliceReference> Document::previewSliceRemap(int number,int slice,bool split) const {
@@ -91,14 +130,15 @@ bool Document::splitSampleSlice(int number,int slice,std::uint32_t frame) {
     if(count==128) throw std::runtime_error("Il campione contiene già 128 slice.");
     const auto start=read32(data.table,slice*16),length=read32(data.table,slice*16+8);
     if(std::uint64_t(start)+length>monoSample(*this,number).frames || frame<=start || std::uint64_t(frame)>=std::uint64_t(start)+length) throw std::runtime_error("Il punto di divisione deve essere interno alla slice.");
-    // Shift complete records, retaining opaque fields. The new right-hand
-    // record inherits the selected slice's opaque metadata; existing records
-    // keep their bytes. The unused last record is the only one consumed.
+    // Shift untouched records byte for byte; only the two new halves get
+    // recalculated tail metadata. The unused last record is the only one consumed.
     std::move_backward(data.table.begin()+(slice+1)*16,data.table.begin()+count*16,data.table.begin()+(count+1)*16);
     std::copy_n(data.table.begin()+slice*16,16,data.table.begin()+(slice+1)*16);
     write32(data.table,slice*16+8,frame-start);
     write32(data.table,(slice+1)*16,frame);write32(data.table,(slice+1)*16+8,start+length-frame);
     data.flags[0]=static_cast<std::uint8_t>(count+1);
+    const auto& sample=monoSample(*this,number);
+    recalculateSliceTail(sample,data,slice);recalculateSliceTail(sample,data,slice+1);
     return commitSlices(number,std::move(data),previewSliceRemap(number,slice,true));
 }
 bool Document::mergeSampleSlices(int number,int left) {
@@ -111,6 +151,7 @@ bool Document::mergeSampleSlices(int number,int left) {
     std::move(data.table.begin()+(left+2)*16,data.table.begin()+count*16,data.table.begin()+(left+1)*16);
     // Retain the former last record as unused opaque data.
     data.flags[0]=static_cast<std::uint8_t>(count-1);
+    recalculateSliceTail(monoSample(*this,number),data,left);
     return commitSlices(number,std::move(data),remap);
 }
 bool Document::createSampleSlices(int number,int steps) {
@@ -118,8 +159,8 @@ bool Document::createSampleSlices(int number,int steps) {
     if(sample.slice) return false;
     if(steps<1 || steps>128) throw std::runtime_error("La durata Slice deve essere da 1 a 128 step.");
     auto data=sliceData(number);data.flags={1,0,static_cast<std::uint8_t>(steps)};
-    // There is no hardware-generated metadata to inherit on a new table.
     data.table.fill(0);write32(data.table,0,sample.start);write32(data.table,8,sample.end-sample.start+1);
+    recalculateSliceTail(sample,data,0);
     return commitSlices(number,std::move(data));
 }
 bool Document::setSampleSliceSteps(int number,int steps) {

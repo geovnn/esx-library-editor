@@ -534,3 +534,43 @@ Verifiche macOS: build Release e **5390 controlli in 14 suite CTest**, di cui 67
 Fixture factory: preparate tutte le 64 Song; renderizzato un giro della catena ciclica 01→02→03→04→01 (56 posizioni, 831 segmenti, 817,358 secondi), a 8 kHz e 48 kHz, con eventi e cambi di tempo. Solo campioni finiti, picco d’uscita 0,9366 a 8 kHz e 1,0 a 48 kHz (il renderer limita l’uscita; non è una prova di assenza di saturazione). SHA-256 dell’originale invariato: `754d7cc0cbe88becdaa8f3d5c353f20b104d0d525167bd43d781a0e8dd20a445`. Test core includono tutti i 64×256 posti, cache condivisa, timing con frazioni di frame, confini dei gate estesi, priorità e Smooth, gate tenuti attraverso cambi tempo, code FX anche attraverso una nuova catena, rendering indipendente dal blocco e zero allocazioni/deallocazioni durante transizioni e loop. Report e app nel `build/` del worktree. Nessun ascolto soggettivo, collaudo hardware o VM.
 
 Integrazione di `633e85c` in `main`: merge senza conflitti; build Release della directory principale completata, 14 suite CTest passate (5390 controlli), 57 controlli nativi Song e 160 Pattern, test del dispositivo audio per Song e Pattern, avvio completo in locale C. Fixture originale invariata. App e report in `build/` della directory principale.
+
+## Ricalcolo dei metadati delle slice — 14 dicembre 2026
+
+Sviluppo su `feature/slice-tail-metadata`, base `bdbd68d`, worktree
+`/Users/giovanni/orca/workspaces/open-electribe/slice-tail`; main e il worktree
+hardware `claude` non modificati.
+
+Split ricalcola +4 e +12 di entrambe le metà, merge quelli della regione
+risultante, modifica dei confini quelli della sola regione cambiata; anche la
+prima creazione inizializza valori calcolati dal PCM. I confini utente restano
+esatti. Sotto 1320 frame: L=N, G=65536. Per regioni lunghe: ricerca di 264
+candidati con bilanciamento di 88 frame per lato e pareggio all’ultimo candidato;
+rapporto Q16 fra picco degli ultimi 264 frame e picco della coda. Silenzio
+completo gestito con coefficiente unitario. Nessuna lettura oltre la regione,
+nessuna modifica del PCM o della memoria audio. Regioni non coinvolte e byte
+inutilizzati sono conservati. Una conferma degli stessi estremi non normalizza
+metadati originali. Ricalcolo e riferimenti Pattern condividono il passo di
+Annulla esistente.
+
+Questa è una regola per l’editor a confini fissi derivata dalla ricerca,
+**non** il produttore firmware completo: omette la ricerca che sposta la fine
+e adatta la finestra del picco finale. Rimane l’interpretazione legacy di +8
+come lunghezza. Nessuna integrazione dell’emulatore o modifica al renderer;
+la coda hardware non è ancora simulata. Dettagli, formula e limiti in
+[docs/slice-fields.md](docs/slice-fields.md#ricalcolo-nelleditor-con-confini-fissi).
+
+Verifiche macOS: build Release; **5426 controlli in 14 suite CTest**, di cui
+356 slice (36 nuovi). Prova factory: **1067 controlli**, 53 campioni slice / 638
+regioni lette, modifiche del primo record di ciascun campione, split/merge,
+riferimenti, serializzazione, tutti i 256 pattern preparati e salvataggio su
+copia con riapertura, undo/redo oltre il salvataggio. **412 controlli nativi UI**
+(50 slice, 160 Pattern, 57 Song, 85 blocchi, 20 Globali, 40 forma d’onda).
+`tests/check_slices.py` ora calcola indipendentemente i metadati dei due record
+divisi con somme dirette sul PCM e confronta l’intera copia UI: 27 byte cambiati,
+nessuna modifica inattesa. Passati anche i sette verificatori binari preesistenti,
+i test del dispositivo audio per Pattern/Song e l’avvio completo in locale C.
+Tutte le 14 suite e la prova factory con salvataggio/riapertura (1067 controlli)
+passano anche con AddressSanitizer/UndefinedBehaviorSanitizer.
+Originale factory con SHA-256 invariato. Report e app nel `build/` del worktree.
+Nessun ascolto soggettivo, nuova misura fisica o prova nelle VM.

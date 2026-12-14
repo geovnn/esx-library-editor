@@ -59,9 +59,10 @@ void editing() {
     const auto bytes=slicedFixture();auto doc=esx::Document::parse(bytes);
     const auto pcm=doc.wav(sample(doc,0));const auto memory=doc.audioBytes();
     check(doc.sampleSlices(sample(doc,0)).size()==3,"Read original table");
+    check(!doc.setSampleSliceRange(0,0,0,1) && doc.serialize()==bytes && doc.undoDepth()==0,"Unchanged legacy boundaries must not normalize metadata or create history");
     check(doc.setSampleSliceRange(0,0,1,2),"Edit slice endpoints");
-    auto expected=bytes;be32(expected,0x1b4200,1);
-    check(doc.serialize()==expected,"Boundary edit must change only the start/length words, retaining opaque fields and unused records");
+    auto expected=bytes;be32(expected,0x1b4200,1);be32(expected,0x1b4200+4,2);be32(expected,0x1b4200+12,65536);
+    check(doc.serialize()==expected,"Boundary edit recalculates its tail while retaining other records and unused bytes");
     check(doc.wav(sample(doc,0))==pcm && doc.audioBytes()==memory,"Slice edit must preserve PCM and memory use");
     check(!doc.setSampleSliceRange(0,0,1,2),"Same endpoints must not create history");
     const auto depth=doc.undoDepth();
@@ -94,6 +95,7 @@ void structure() {
     std::copy_n(bytes.begin()+0x1b4200+16,32,expected.begin()+0x1b4200+32);
     std::copy_n(bytes.begin()+0x1b4200,16,expected.begin()+0x1b4200+16);
     be32(expected,0x1b4200+8,1);be32(expected,0x1b4200+16,1);be32(expected,0x1b4200+24,1);
+    for(int at:{0x1b4200,0x1b4210}) {be32(expected,at+4,1);be32(expected,at+12,65536);}
     for(int row:{0,1,9}) ++expected[0x200+esx::patternPartOffset(row)+2];
     check(doc.serialize()==expected,"Split shifts complete records and remaps only affected references");
     check(doc.patternPartSlice(0,2)==-1 && doc.patternPartSlice(0,3)==127,"All and dangling references remain unchanged");
@@ -109,7 +111,11 @@ void structure() {
     check(slices.size()==2 && slices[0].start==0 && slices[0].length==5 && slices[1].start==6,"Merge includes the gap and keeps following positions");
     check(doc.patternPartSlice(0,0)==0 && doc.patternPartSlice(0,1)==1 && doc.patternPartSlice(0,9)==1,"References to merged and subsequent slices remapped");
     auto merged=doc.serialize();
-    check(std::equal(bytes.begin()+0x1b4200+4,bytes.begin()+0x1b4200+8,merged.begin()+0x1b4200+4),"Merge retains left opaque metadata");
+    auto expectedMerge=bytes;expectedMerge[0x1b0100+37]=2;
+    be32(expectedMerge,0x1b4200+4,5);be32(expectedMerge,0x1b4200+8,5);be32(expectedMerge,0x1b4200+12,65536);
+    std::copy_n(bytes.begin()+0x1b4220,16,expectedMerge.begin()+0x1b4210);
+    --expectedMerge[0x200+esx::patternPartOffset(0)+2];--expectedMerge[0x200+esx::patternPartOffset(1)+2];--expectedMerge[0x200+esx::patternPartOffset(9)+2];
+    check(merged==expectedMerge,"Merge recalculates only merged metadata and preserves unused records and remapped references");
     reject([&]{doc.mergeSampleSlices(0,1);},"Merge last rejected");
     check(doc.undo() && doc.serialize()==bytes,"Undo merge restores gap, opaque metadata and references");
 }
@@ -147,6 +153,87 @@ void swapAndReplacement() {
     const auto sameAudio=esx::WavAudio::parse(doc.wav(sample(doc,0)));
     check(!doc.replaceWav(0,sameAudio) && doc.serialize()==before,"Identical PCM replacement retains slices without a history entry");
 }
+std::uint32_t word(const std::vector<std::uint8_t>& b,std::size_t p) {
+    return std::uint32_t(b.at(p))<<24|std::uint32_t(b.at(p+1))<<16|std::uint32_t(b.at(p+2))<<8|b.at(p+3);
+}
+std::array<std::uint32_t,3> tail(const esx::Document& d,int n,int slice=0) {
+    const auto b=d.serialize();const auto at=0x1b4200+std::size_t(n)*2048+std::size_t(slice)*16;
+    return {word(b,at+4),word(b,at+8),word(b,at+12)};
+}
+esx::Document withPcm(const std::vector<std::int16_t>& pcm) {
+    // Reuse immutable initial bytes; each test still gets its own document.
+    static const auto empty=esx::Document::blank(esx::LibraryFormat::Esx1Sd).serialize();
+    auto d=esx::Document::parse(empty);d.importWav(esx::WavAudio{44100,1,pcm},"TAIL",0);return d;
+}
+void tailMetadata() {
+    for(int frames:{1,88,264,528,1319}) {
+        auto d=withPcm(std::vector<std::int16_t>(frames,1234));const auto before=d.serialize();
+        d.createSampleSlices(0);
+        check(tail(d,0)==std::array<std::uint32_t,3>{std::uint32_t(frames),std::uint32_t(frames),65536},"Short region has no tail interval and unity Q16");
+        check(d.undo() && d.serialize()==before,"Short metadata creation is a single undoable edit");
+    }
+    for(auto value:{0,5000,-32768,32767}) {
+        auto d=withPcm(std::vector<std::int16_t>(1320,std::int16_t(value)));d.createSampleSlices(0);
+        check(tail(d,0)==std::array<std::uint32_t,3>{923,1320,65536},"Threshold and flat/silent/full-scale tie select last candidate with unity gain");
+    }
+    auto pcm=std::vector<std::int16_t>(2048,2000);std::fill(pcm.end()-264,pcm.end(),500);
+    auto d=withPcm(pcm);d.createSampleSlices(0);
+    check(tail(d,0)==std::array<std::uint32_t,3>{1287,2048,16384},"Tail peak one quarter of loop peak gives exact Q16 quarter");
+    const auto complete=d.serialize(),audio=d.wav(sample(d,0));const auto depth=d.undoDepth();
+    check(!d.setSampleSliceRange(0,0,0,2047) && d.serialize()==complete && d.undoDepth()==depth,"Repeated endpoints do not recalculate or add undo");
+    d.setSampleSliceRange(0,0,1,2047);
+    check(tail(d,0)==std::array<std::uint32_t,3>{1287,2047,16384},"Tail coordinates are relative to changed start");
+    check(d.wav(sample(d,0))==audio,"Metadata calculations do not alter PCM");
+    d.undo();check(d.serialize()==complete,"Range undo restores every metadata byte");
+    d.splitSampleSlice(0,0,1024);
+    check(tail(d,0)==std::array<std::uint32_t,3>{1024,1024,65536} && tail(d,0,1)==std::array<std::uint32_t,3>{1024,1024,65536},"Both short split halves get recalculated metadata");
+    const auto split=d.serialize();d.mergeSampleSlices(0,0);
+    auto merged=complete;std::copy_n(split.begin()+0x1b4210,16,merged.begin()+0x1b4210);
+    check(d.serialize()==merged,"Merge regenerates the active record and preserves the former last unused record");
+    d.undo();check(d.serialize()==split,"Merged metadata and count undo together");d.undo();
+    auto clip=d.copySample(0);d.pasteSamples({clip},{1});const auto copied=d.serialize();
+    d.setSampleSliceRange(1,0,1,2047);
+    check(tail(d,1)==std::array<std::uint32_t,3>{1287,2047,16384} && tail(d,0)==std::array<std::uint32_t,3>{1287,2048,16384},"Recalculation reads copied imported PCM and isolates source");
+    d.undo();check(d.serialize()==copied,"Copied metadata undo exact");
+    auto moved=withPcm(pcm);moved.createSampleSlices(0);moved.transferSample(0,1,true);moved.setSampleSliceRange(1,0,1,2047);
+    check(tail(moved,1)==std::array<std::uint32_t,3>{1287,2047,16384},"Recalculation reads moved imported PCM");
+    // A single low sample balances the two sides at its position; later
+    // candidates see it on only one side. This fixes a non-flat search result.
+    pcm[1224]=1000;auto dip=withPcm(pcm);dip.createSampleSlices(0);
+    check(tail(dip,0)==std::array<std::uint32_t,3>{1224,2048,16384},"Loop search finds balanced neighbourhood, not simply half the duration");
+    std::transform(pcm.begin(),pcm.end(),pcm.begin(),[](auto v){return std::int16_t(-v);});
+    auto negative=withPcm(pcm);negative.createSampleSlices(0);
+    check(tail(negative,0)==tail(dip,0),"Loop and gain calculations are polarity invariant");
+    std::fill(pcm.begin(),pcm.end(),2000);std::fill(pcm.end()-264,pcm.end(),0);
+    auto silentTail=withPcm(pcm);silentTail.createSampleSlices(0);
+    check(tail(silentTail,0)==std::array<std::uint32_t,3>{1287,2048,0},"A zero tail with nonzero loop peak gives Q16 zero without division error");
+    std::fill(pcm.begin(),pcm.end(),500);std::fill(pcm.end()-264,pcm.end(),2000);
+    auto louder=withPcm(pcm);louder.createSampleSlices(0);
+    check(tail(louder,0)[2]==65536,"Tail gain never exceeds unity when the end is louder");
+    // Prefix/suffix outside markers must not influence loop or gain peaks.
+    pcm.assign(2248,32767);std::fill(pcm.begin()+100,pcm.begin()+2148,2000);std::fill(pcm.begin()+1884,pcm.begin()+2148,500);
+    auto marked=withPcm(pcm);marked.setSampleRange(0,100,2147);marked.createSampleSlices(0);
+    check(tail(marked,0)==std::array<std::uint32_t,3>{1287,2048,16384},"Only selected raw PCM contributes; outside loud samples are excluded");
+    marked.setSamplePlayLevel(0,12);check(!marked.setSampleSliceRange(0,0,100,2147) && tail(marked,0)[2]==16384,"Play level and unchanged boundaries preserve tail ratio");
+    // The loop search interval is bounded even for long regions.
+    for(int frames:{1321,16384,16385,200000}) {
+        auto large=withPcm(std::vector<std::int16_t>(frames,2000));large.createSampleSlices(0);const auto t=tail(large,0);
+        check(t[0]<t[1] && t[1]-t[0]<=8192 && t[2]==65536,"Long regions retain a bounded, nonempty loop interval");
+    }
+}
+void saveTailEdits(const std::filesystem::path& source,const std::filesystem::path& destination) {
+    auto doc=esx::Document::load(source);const auto original=doc.serialize();const auto region=doc.sampleSlices(sample(doc,102))[0];
+    doc.splitSampleSlice(102,0,region.start+region.length/2);const auto split=doc.serialize();
+    doc.setSampleSliceRange(102,1,region.start+region.length/2+1,region.start+region.length-1);
+    doc.mergeSampleSlices(102,0);const auto edited=doc.serialize();
+    doc.saveCopy(destination,true);auto reopened=esx::Document::load(destination);
+    check(reopened.serialize()==edited,"Saved metadata and remapped references reopen byte for byte");
+    check(std::equal(original.begin()+esx::audioBase,original.end(),edited.begin()+esx::audioBase),"Saved edits preserve all PCM blocks and audio headers");
+    check(doc.undo() && doc.undo() && doc.serialize()==split,"Undo across saved point restores split metadata");
+    check(doc.undo() && doc.serialize()==original,"One undo per operation restores untouched source table and references");
+    check(doc.redo() && doc.redo() && doc.redo() && doc.serialize()==edited,"Redo reproduces saved metadata exactly");
+    check(esx::Document::load(source).serialize()==original,"Source fixture remains unchanged on disk");
+}
 void realFile(const std::filesystem::path& path) {
     auto doc=esx::Document::load(path);const auto original=doc.serialize();const auto samples=doc.samples();int edited=0,total=0;
     for(const auto& sample:samples) {
@@ -154,9 +241,12 @@ void realFile(const std::filesystem::path& path) {
         if(regions.empty()) continue;
         const auto region=regions[0];
         if(region.length<2 || sample.slices>=128) continue;
-        auto expected=original;be32(expected,0x1b4200+sample.number*2048,region.start+1);be32(expected,0x1b4200+sample.number*2048+8,region.length-1);
+        auto expected=original;const auto table=std::size_t(0x1b4200+sample.number*2048);
         doc.setSampleSliceRange(sample.number,0,region.start+1,region.start+region.length-1);
-        check(doc.serialize()==expected,"Factory boundary edit must preserve every unrelated byte");
+        const auto changed=doc.serialize();std::copy_n(changed.begin()+table,16,expected.begin()+table);
+        check(changed==expected,"Factory boundary edit must preserve every byte outside the selected record");
+        const auto field=[&](std::size_t at){return std::uint32_t(changed[at])<<24|std::uint32_t(changed[at+1])<<16|std::uint32_t(changed[at+2])<<8|changed[at+3];};
+        check(field(table)==region.start+1 && field(table+8)==region.length-1 && field(table+4)<=field(table+8) && field(table+12)<=65536,"Factory edited record retains requested endpoints and bounded tail metadata");
         check(doc.undo() && doc.serialize()==original,"Factory boundary undo must restore the file exactly");
         const auto refs=doc.previewSliceRemap(sample.number,0,true);
         doc.splitSampleSlice(sample.number,0,region.start+region.length/2);
@@ -193,4 +283,4 @@ void creation() {
     doc.redo();doc.deleteSamples({n});doc.undo();check(sample(doc,n).slice,"Undo deletion of newly sliced import restores table");
 }
 }
-int main(int argc,char** argv) {try {editing();structure();composition();creation();swapAndReplacement();if(argc>1) realFile(std::filesystem::u8path(argv[1]));std::cout<<checks<<" slice checks passed\n";return 0;} catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(int argc,char** argv) {try {editing();structure();composition();creation();swapAndReplacement();tailMetadata();if(argc>1) realFile(std::filesystem::u8path(argv[1]));if(argc>2) saveTailEdits(std::filesystem::u8path(argv[1]),std::filesystem::u8path(argv[2]));std::cout<<checks<<" slice checks passed\n";return 0;} catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

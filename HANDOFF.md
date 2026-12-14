@@ -34,8 +34,8 @@ ripetuta, +12 rapporto di ampiezza Q16; +8 usato come fine relativa e anche +1
 come dimensione nel percorso Slice. Routine stock emulata: 637/638 record factory
 identici, un caso PercLP-3 discordante. Quaranta acquisizioni, 92 verifiche e
 controlli negativi All/Keyboard; nessuna modifica al codice del prodotto.
-Attenzione al mantenimento dei vecchi metadati durante split/merge/range e
-all'attuale interpretazione di +8 come lunghezza: interventi separati da valutare.
+Il successivo ricalcolo nell’editor è documentato sotto; l’interpretazione
+di +8 come lunghezza resta invariata e richiede una verifica separata.
 
 Il branch `claude`, a `6deed44`, contiene già misure sulla ESX-1 reale con MIDI e
 UMC204HD per accordatura, Gate/EG, filtri e mixer. Consultare quelle note prima
@@ -132,7 +132,7 @@ Appunti dei campioni implementati (Copia/Taglia/Incolla, anche fra librerie), in
 
 ## Verifiche
 
-Passati **5390 controlli in 14 suite CTest**, inclusi 3989 Pattern/Song/Globali, 255 playback, 122 blocchi di step, 320 slice, 67 playback Song e 33 nuova libreria; **412 controlli nativi UI** (160 Pattern, 85 blocchi di step, 50 slice, 57 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
+Passati **5426 controlli in 14 suite CTest**, inclusi 3989 Pattern/Song/Globali, 255 playback, 122 blocchi di step, 356 slice, 67 playback Song e 33 nuova libreria; **412 controlli nativi UI** (160 Pattern, 85 blocchi di step, 50 slice, 57 Song, 20 Globali, 40 forma d’onda). Nuovo test nativo del dispositivo audio per avvio/clock/loop/stop/fine/riavvio, sette verificatori binari su fixture, test ASan/UBSan del playback. Vedere l’ultima sezione di ROADMAP per gli esiti e i limiti delle prove.
 
 La copia ESX prodotta dal pannello e lo spostamento `C.01 → D.64` con aggiornamento delle Song su `ESX-Factory-Data.esx` sono stati confrontati integralmente byte per byte: sono cambiati soltanto i campi/slot previsti e le relative posizioni nelle Song attive. PCM, sequenze, effetti, motion sequence e dati riservati invariati.
 
@@ -184,8 +184,32 @@ Integrato in `main` insieme allo stretch di `06be303`. Sviluppato su `feature/st
 
 ## Editor slice integrato in main
 
-Prima versione sviluppata su `feature/slice-editor`, base `10aa420`, worktree `/Users/giovanni/orca/workspaces/open-electribe/slice-editor`, commit `afddd02`; integrata in `main`. `src/sample_slices.cpp` gestisce override di tabella/intestazione, confini, split/merge, creazione manuale, durata e rimappatura dei riferimenti Drum/Keyboard nella stessa cronologia. `src/slice_panel.hpp` integra lista, regioni di `WaveView`, ascolto singolo, dialogo riferimenti e undo/redo limitati all’apertura corrente; dopo la chiusura rimane la cronologia comune. Accesso da Modifica → Modifica slice o tasto destro su un campione mono. Build corrente di main in `/Users/giovanni/StudioProjects/open-electribe/build/`; report e build con sanitizzatori dello sviluppo restano nel worktree delle slice (`build/` e `build-sanitize/`). Dettagli e limiti del formato in README e nell’ultima sezione ROADMAP; i word opachi sono preservati sulle regioni esistenti, clonati nella metà destra nuova e azzerati per tabelle nuove, compatibilità fisica ancora da verificare. Test nuovi: `slice_tests.cpp`, `slice_panel_tests.cpp`, `check_slices.py` (quest’ultimo confronta la copia prodotta dal test nativo sulla fixture factory).
+Prima versione sviluppata su `feature/slice-editor`, base `10aa420`, worktree `/Users/giovanni/orca/workspaces/open-electribe/slice-editor`, commit `afddd02`; integrata in `main`. `src/sample_slices.cpp` gestisce override di tabella/intestazione, confini, split/merge, creazione manuale, durata e rimappatura dei riferimenti Drum/Keyboard nella stessa cronologia. `src/slice_panel.hpp` integra lista, regioni di `WaveView`, ascolto singolo, dialogo riferimenti e undo/redo limitati all’apertura corrente; dopo la chiusura rimane la cronologia comune. Accesso da Modifica → Modifica slice o tasto destro su un campione mono. Build corrente di main in `/Users/giovanni/StudioProjects/open-electribe/build/`; report e build con sanitizzatori dello sviluppo restano nel worktree delle slice (`build/` e `build-sanitize/`). Dettagli e limiti del formato in README e nell’ultima sezione ROADMAP; la gestione iniziale dei word opachi è stata sostituita dal ricalcolo documentato sotto; compatibilità fisica ancora da verificare. Test nuovi: `slice_tests.cpp`, `slice_panel_tests.cpp`, `check_slices.py` (quest’ultimo confronta la copia prodotta dal test nativo sulla fixture factory).
 
 ## Playback Song integrato in main
 
 Prima versione sviluppata su `feature/song-playback`, base `84e7fb9`, worktree `/Users/giovanni/orca/workspaces/open-electribe/song-playback`, commit `633e85c`; integrata in `main`. `src/song_playback.*` prepara posizioni, catene anche cicliche e istantanee ai confini degli eventi; `PatternPlayback::Options` applica tempo, mute, trasposizione, note e controlli senza modificare il documento. `PatternRenderer::transition` usa dati immutabili condivisi senza allocare nel callback, conserva voci e code FX e ridimensiona i gate al cambio tempo. Streaming in `song_audio_macos.mm`, fallback prerenderizzato in `song_audio_wx.cpp` (max 10 minuti). Play/Stop/Loop e cursore in SongPanel; modifiche e altri ascolti fermano la Song. Test aggiunti: `song_playback_tests.cpp` e `song_audio_tests.cpp`; estesi i test nativi Song e quelli del playback (EQ stabile sotto Nyquist). Dettagli, prove e limiti del formato nell’ultima sezione ROADMAP e in README. Build di main in `/Users/giovanni/StudioProjects/open-electribe/build/`; report e build di sviluppo con sanitizzatori restano nel worktree dedicato.
+
+## Ricalcolo metadati slice — 14 dicembre 2026
+
+Branch `feature/slice-tail-metadata`, base `bdbd68d`, worktree
+`/Users/giovanni/orca/workspaces/open-electribe/slice-tail`, build separata `build/`.
+`Document::recalculateSliceTail` ricalcola +4 e +12 su split (entrambe le metà),
+merge, modifica effettiva dei confini e prima creazione. Mantiene esattamente
+S/lunghezza dell’API; omette la ricerca stock della fine e usa il picco degli
+ultimi 264 frame selezionati come riferimento Q16. Sotto 1320 frame: L=N,
+G=65536; silenzio completo: G=65536. Nessuna normalizzazione delle regioni
+invariate o della sola durata in step. Dati non coinvolti, record inutilizzati,
+PCM, riferimenti All/pendenti e storia atomica sono conservati.
+
+Regole e limiti in [docs/slice-fields.md](docs/slice-fields.md#ricalcolo-nelleditor-con-confini-fissi).
+Non è un’implementazione dell’intero produttore firmware; nessun emulatore
+integrato e nessuna nuova conferma hardware. Il renderer resta one-shot.
+Worktree `claude` e strumento fisico non modificati.
+
+Verifiche Release: 5426 controlli / 14 suite CTest (356 slice), 1067 controlli
+slice con fixture e salvataggio/riapertura, 412 UI, confronto binario indipendente
+della copia slice aggiornato e sette verificatori preesistenti; test del dispositivo
+audio Pattern/Song e avvio completo in locale C. Fixture invariata. Esiti e
+limiti nell’ultima sezione di ROADMAP. Le 14 suite e la prova factory
+con salvataggio/riapertura passano anche con ASan/UBSan.
