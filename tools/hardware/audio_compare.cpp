@@ -200,21 +200,33 @@ Comparison compareRecording(const Signal& expectedIn, const Signal& recordedIn, 
         if (n > 0) threshold = std::max(1e-5f, float(6 * std::sqrt(sum / double(n))));
     }
 
-    // Coarse latency: best match of the 1 ms envelopes.
+    // Coarse latency: best match of the rises of the 1 ms envelopes, so
+    // that notes held for different lengths don't pull the alignment.
     const auto ms = std::size_t(rate / 1000);
     const auto fE = blocks(eE, ms), fR = blocks(eR, ms);
     const auto originMs = origin / std::ptrdiff_t(ms);
-    double bestScore = -1;
-    std::ptrdiff_t lagMs = 0;
     auto aligned = [&](std::ptrdiff_t lag, std::size_t k) {
         const auto j = originMs + lag + std::ptrdiff_t(k);
         return j >= 0 && std::size_t(j) < fR.size() ? double(fR[std::size_t(j)]) : 0.0;
     };
+    auto rises = [](const std::vector<float>& f) {
+        std::vector<float> out(f.size(), 0.f);
+        for (std::size_t k = 0; k < f.size(); ++k) {
+            float before = 0;
+            for (std::size_t j = k >= 6 ? k - 6 : 0; j < k; ++j) before = std::max(before, f[j]);
+            out[k] = std::max(0.f, f[k] - before);
+        }
+        return out;
+    };
+    const auto rE = rises(fE), rR = rises(fR);
+    double bestScore = -1;
+    std::ptrdiff_t lagMs = 0;
     for (std::ptrdiff_t lag = -20; lag <= std::ptrdiff_t(maxLatency * 1000); ++lag) {
         double xy = 0, yy = 0;
-        for (std::size_t k = 0; k < fE.size(); ++k) {
-            const double y = aligned(lag, k);
-            xy += fE[k] * y;
+        for (std::size_t k = 0; k < rE.size(); ++k) {
+            const auto j = originMs + lag + std::ptrdiff_t(k);
+            const double y = j >= 0 && std::size_t(j) < rR.size() ? double(rR[std::size_t(j)]) : 0.0;
+            xy += rE[k] * y;
             yy += y * y;
         }
         const double score = yy > 0 ? xy / std::sqrt(yy) : 0;

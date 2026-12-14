@@ -23,6 +23,14 @@ struct Sample {
     int channels = 1, stretch = 255, level = 0;
     bool slice = false;
     int slices = 0; // Mono header byte 37: slices used in the slice table.
+    // Tuning in cents (mono header bytes 32-33, stereo 36-37: bit 15 sign,
+    // bits 8-14 semitones, bits 0-7 cents). Measured on an ESX-1: notes are
+    // read at 44100 Hz x 2^(tune/1200) at the original pitch, so a sample
+    // whose tuning matches its rate (to the cent) plays at exactly that
+    // rate. Factory synth and instrument samples are tuned so their loops
+    // sound in tune.
+    int tune = 0;
+    double playbackRate() const;
     std::vector<int> patterns;
     double seconds() const { return double(frames) / rate; }
     double rangeSeconds() const { return start<=end && end<frames?double(end-start+1)/rate:0; }
@@ -40,6 +48,9 @@ struct Sample {
 // step: the step of the slice sample (0..slice steps-1) the slice sounds on in
 // the Slice part, nearest to its start (-1 without slice steps). Also
 // inferred: with it, 89.6% of the factory Slice part steps land on a slice.
+// The tuning stored for a sample of `rate` Hz by the importer: it plays at
+// its own rate.
+int tuneForRate(std::uint32_t rate);
 struct SampleSlice { std::uint32_t start = 0, length = 0; int step = -1; };
 struct Pattern {
     int number = 0, bars = 1;

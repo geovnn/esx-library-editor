@@ -21,9 +21,10 @@ struct TestPattern {
 };
 
 // Samples the patterns use, looked up by name among the mono samples of the
-// library: a click (Rim-3), a looped sine (SynSin) and a looped saw (Saw),
-// all in the factory library. Throws naming what is missing.
-struct TestSamples { int click = -1, sine = -1, saw = -1; };
+// library: a click (Rim-3), a looped sine (SynSin), a looped saw (Saw) and
+// a long tuned sample (Strings), all in the factory library. Throws naming
+// what is missing.
+struct TestSamples { int click = -1, sine = -1, saw = -1, strings = -1; };
 TestSamples findTestSamples(const Document& library);
 
 // Builds the patterns on a copy of the library (the library is not changed)

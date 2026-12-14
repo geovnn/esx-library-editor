@@ -639,9 +639,10 @@ struct TestFolder {
 TestFolder loadTests(const fs::path& dir) {
     TestFolder f{esxFile(dir / "pattern-di-prova.esx"), {}};
     f.tests = makeTestPatterns(esx::Document::parse(f.library));
+    const int first = 256 - int(f.tests.size());
     for (std::size_t i = 0; i < f.tests.size(); ++i)
-        if (patternFromFile(f.library, 244 + int(i)) != f.tests[i].pattern)
-            throw std::runtime_error("Il pattern " + patternName(244 + int(i)) + " della cartella non è quello di prova " + f.tests[i].code +
+        if (patternFromFile(f.library, first + int(i)) != f.tests[i].pattern)
+            throw std::runtime_error("Il pattern " + patternName(first + int(i)) + " della cartella non è quello di prova " + f.tests[i].code +
                                      ": rigenera la cartella con make-tests.");
     return f;
 }
@@ -740,11 +741,45 @@ int reanalyze(const fs::path& folder, const fs::path& recordings) {
         Signal recorded{{}, wav.channels, double(wav.rate)};
         recorded.samples.reserve(wav.pcm.size());
         for (auto v : wav.pcm) recorded.samples.push_back(float(v) / 32767.f);
-        std::cout << comparisonText(t, compareRecording(Signal{t.expected, 2, double(t.rate)}, recorded, start)) << '\n';
+        try {
+            std::cout << comparisonText(t, compareRecording(Signal{t.expected, 2, double(t.rate)}, recorded, start)) << '\n';
+        } catch (const std::exception& e) {
+            std::cout << t.code << ": confronto non riuscito: " << e.what() << "\n\n";
+        }
         ++compared;
     }
     if (!compared) throw std::runtime_error("Nessuna registrazione in " + recordings.string() + ".");
     return 0;
+}
+
+// Loudest sample (dBFS) of `seconds` of the input.
+double inputPeak(const std::string& audio, double seconds) {
+    AudioRecorder recorder(audio);
+    recorder.start();
+    std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+    recorder.stop();
+    float top = 0;
+    for (float v : recorder.samples()) top = std::max(top, std::fabs(v));
+    return 20 * std::log10(std::max(top, 1e-9f));
+}
+
+// Waits until the input is back to its resting level: with Amp EG on EG a
+// long EG Time keeps a note sounding after Stop and through the next test.
+void waitForSilence(const std::string& audio, double resting) {
+    const auto start = std::chrono::steady_clock::now();
+    for (;;) {
+        const double peak = inputPeak(audio, 0.25);
+        const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        if (peak <= resting + 6) {
+            if (waited > 1) std::cout << "  Atteso " << std::fixed << std::setprecision(1) << waited << " s che il suono precedente si spegnesse.\n";
+            return;
+        }
+        if (stopRequested) throw std::runtime_error("Interrotto.");
+        if (waited > 90) {
+            std::cout << "  Attenzione: dopo 90 s l'ingresso è ancora a " << std::fixed << std::setprecision(1) << peak << " dBFS; la prova parte lo stesso.\n";
+            return;
+        }
+    }
 }
 
 int playTests(Client& client, MidiLink& link, const Options& o) {
@@ -764,6 +799,10 @@ int playTests(Client& client, MidiLink& link, const Options& o) {
         if (!known) throw std::runtime_error("Pattern di prova sconosciuto: " + code + ".");
     }
     { AudioRecorder probe(audio); std::cout << "Audio: " << probe.device().name << ", " << probe.device().rate << " Hz, " << probe.channels() << " canali\n"; }
+    // Resting level: the quietest of four quarter seconds.
+    double resting = 0;
+    for (int i = 0; i < 4; ++i) resting = std::min(resting, inputPeak(audio, 0.25));
+    std::cout << "Livello a riposo dell'ingresso: picco " << std::fixed << std::setprecision(1) << resting << " dBFS\n";
     identify(client, channelOption(o));
     const auto global = client.dumpOf(Function::GlobalRequest, Function::Global, {}, "impostazioni globali");
     static const char* clocks[] = {"Interno", "Esterno", "Auto"};
@@ -777,7 +816,7 @@ int playTests(Client& client, MidiLink& link, const Options& o) {
     writeNewFile(out / "pattern-in-modifica-prima.bin", before.data);
     std::ostringstream report;
     report << "Confronto audio ESX-1 / app (esx-hw play-tests), " << now() << "\nPattern di prova: " << folder.string() << "\nAudio: " << audio
-           << "\nMIDI Clock: " << (clock < 3 ? clocks[clock] : "?") << "\n\n";
+           << "\nMIDI Clock: " << (clock < 3 ? clocks[clock] : "?") << "\nLivello a riposo dell'ingresso: picco " << std::fixed << std::setprecision(1) << resting << " dBFS\n\n";
     std::signal(SIGINT, onSignal);
     int failures = 0;
     try {
@@ -787,6 +826,7 @@ int playTests(Client& client, MidiLink& link, const Options& o) {
             std::snprintf(base, sizeof base, "%02d-%s", int(i + 1), t.code.c_str());
             std::cout << "\n== " << t.code << " ==\n";
             if (sendPattern(client, t.pattern, t.code)) throw std::runtime_error("Il pattern riletto è diverso da quello inviato.");
+            waitForSilence(audio, resting);
             double start = 0;
             const auto recorded = playAndRecord(link, audio, t, 2, start);
             writeWav(out / (std::string(base) + "-registrato.wav"), recorded.samples, recorded.channels, recorded.rate);
@@ -868,7 +908,7 @@ int main(int argc, char** argv) {
         if (command == "selftest") return selftest(o);
         if (command == "make-tests") {
             // Test patterns for the audio comparison, without the instrument:
-            // a copy of the library with them in D.53..D.64 (a source for
+            // a copy of the library with them in the last slots of bank D (a source for
             // send-pattern, never to load on the ESX-1), the audio the
             // application expects for each, and a description.
             if (o.words.size() != 3) { usage(); return 2; }
@@ -876,14 +916,15 @@ int main(int argc, char** argv) {
             if (fs::exists(dir)) throw std::runtime_error("La cartella esiste già: " + dir.string() + ".");
             auto bytes = esxFile(o.words[1]);
             const auto tests = makeTestPatterns(esx::Document::parse(bytes));
-            if (tests.size() > 12) throw std::runtime_error("Troppi pattern di prova per D.53-D.64.");
+            if (tests.size() > 16) throw std::runtime_error("Troppi pattern di prova per D.49-D.64.");
+            const int first = 256 - int(tests.size());
             fs::create_directories(dir);
             std::ostringstream text;
             text << "Pattern di prova per il confronto audio (esx-hw make-tests)\nLibreria: " << o.words[1]
                  << "\nAudio atteso: playback dell'app, 48 kHz stereo, due giri del pattern, senza Valve Force.\n\n";
             for (std::size_t i = 0; i < tests.size(); ++i) {
                 const auto& t = tests[i];
-                const int number = 244 + int(i);
+                const int number = first + int(i);
                 std::copy(t.pattern.begin(), t.pattern.end(), bytes.begin() + std::ptrdiff_t(filePatterns + std::size_t(number) * patternBytes));
                 esx::WavAudio wav{std::uint32_t(t.rate), 2, {}};
                 wav.pcm.reserve(t.expected.size());

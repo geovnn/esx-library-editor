@@ -21,12 +21,14 @@ int indexOf(const esx::Document& d, int number) {
 // A blank library with three samples named like the factory ones.
 esx::Document library() {
     auto d = esx::Document::blank(esx::LibraryFormat::Esx1);
-    std::vector<std::int16_t> click(960, 0), sine(4800), saw(4800);
+    std::vector<std::int16_t> click(960, 0), sine(4800), saw(4800), strings(24000);
     for (int i = 0; i < 96; ++i) click[std::size_t(i)] = std::int16_t(30000 * (96 - i) / 96);
     for (std::size_t i = 0; i < sine.size(); ++i) sine[i] = std::int16_t(std::lround(20000 * std::sin(2 * M_PI * double(i) / 48)));
     for (std::size_t i = 0; i < saw.size(); ++i) saw[i] = std::int16_t(-20000 + 40000 * int(i % 96) / 96);
     const int c = d.importWav({48000, 1, click}, "Rim-3", 5), s = d.importWav({48000, 1, sine}, "SynSin", 6), w = d.importWav({48000, 1, saw}, "Saw", 7);
-    if (c != 5 || s != 6 || w != 7) throw std::runtime_error("import failed");
+    for (std::size_t i = 0; i < strings.size(); ++i) strings[i] = std::int16_t(std::lround(12000 * std::sin(2 * M_PI * double(i) / 109)));
+    const int t = d.importWav({48000, 1, strings}, "Strings", 8);
+    if (c != 5 || s != 6 || w != 7 || t != 8) throw std::runtime_error("import failed");
     if (!d.setSampleLoop(std::size_t(indexOf(d, 6)), 0) || !d.setSampleLoop(std::size_t(indexOf(d, 7)), 0)) throw std::runtime_error("loop failed");
     return d;
 }
@@ -95,7 +97,7 @@ int main() {
             for (float v : t.expected) top = std::max(top, std::abs(v));
             check(top > 0.01f && top < 1.0f, t.code + ": expected audio is audible and not clipped");
         }
-        check(tests.size() == 12 && codes.size() == 12, "Twelve test patterns with distinct names");
+        check(tests.size() == 13 && codes.size() == 13, "Thirteen test patterns with distinct names");
 
         // TABLE5 tempo: bytes 8-9, integer in bits 15-7, tenths in bits 3-0.
         check(by["CLICK"]->pattern[8] == 0x3c && by["CLICK"]->pattern[9] == 0x00, "120.0 BPM stored as 3C 00");
@@ -174,9 +176,13 @@ int main() {
         const auto& rs = by["RISONAN"]->expected;
         check(std::abs(rms(rs, 4800, 30000) - rms(rs, 48000 + 4800, 48000 + 30000)) > 1e-3, "RISONAN: resonance changes the level");
 
+        // DRUMTUNE: the 0.5 s sample plays once, at its rate (imported: no tuning).
+        const auto& dt = by["DRUMTUNE"]->expected;
+        check(peak(dt, 0, 23000, 0) > 0.01 && peak(dt, 24100, 48000, 0) == 0, "DRUMTUNE: one shot of 0.5 s");
+
         bool missing = false;
         try { esx::hw::makeTestPatterns(esx::Document::blank(esx::LibraryFormat::Esx1)); } catch (const std::exception& e) {
-            missing = std::string(e.what()).find("Rim-3 SynSin Saw") != std::string::npos;
+            missing = std::string(e.what()).find("Rim-3 SynSin Saw Strings") != std::string::npos;
         }
         check(missing, "A library without the samples is refused, naming them");
         std::cout << checks << " test pattern checks passed\n";

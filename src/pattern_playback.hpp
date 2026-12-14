@@ -34,6 +34,9 @@ struct PatternPlayback {
         std::shared_ptr<const WavAudio> audio;
         Sample sample;
         double gain=0,pan=0,pitch=1;
+        // Reading speed from the sample's tuning (Sample::playbackRate over
+        // its rate): 1 when the tuning restates the rate.
+        double tuning=1;
         // Amp EG: frames of EG Time (infinite = none); decay = EG type,
         // otherwise Gate.
         double egFrames=std::numeric_limits<double>::infinity();

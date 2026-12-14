@@ -113,6 +113,21 @@ void pitchAndSpectrum() {
     check(std::isnan(esx::hw::fundamental(std::vector<float>(8192, 0.f), 48000)), "silence has no pitch");
 }
 
+void heldLonger() {
+    // The device holds each note four times longer than expected: the
+    // alignment follows the attacks, not the loudness.
+    auto expected = silence(2, 48000);
+    auto rec = silence(2.6, 48000);
+    for (double t : {0.0, 1.0}) {
+        burst(expected, t, 220, 0.4, 0.4, 10, 0.2);
+        burst(rec, 0.3 + 0.009 + t, 220, 0.4, 0.4, 10, 0.8);
+    }
+    const auto c = esx::hw::compareRecording(expected, rec, 0.3);
+    check(near(c.latencyMs, 9, 0.2), "latency with longer notes " + std::to_string(c.latencyMs));
+    check(c.events.size() == 2 && c.missing == 0, "both notes found");
+    check(c.events[0].recordedDecayMs > 700 && c.events[0].expectedDecayMs < 250, "the longer note is measured as longer");
+}
+
 void missingAndMute() {
     const std::vector<Event> events{{0, 1000, 0.5, 0.5, 0.01}, {0.5, 1000, 0.5, 0.5, 0.01}};
     const auto expected = expectedOf(events, 1);
@@ -133,6 +148,7 @@ int main() {
         timingAndGain();
         levelsAndPan();
         pitchAndSpectrum();
+        heldLonger();
         missingAndMute();
     } catch (const std::exception& e) {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << '\n';

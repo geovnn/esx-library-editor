@@ -33,6 +33,50 @@ std::vector<float> render(esx::PatternPlayback data,bool loop,std::size_t frames
     }
     return result;
 }
+// Sample tuning (header bytes 32-33 of a mono sample), measured on the
+// ESX-1: the reading rate is 44100 Hz x 2^(tune/1200); a tuning that only
+// restates the rate plays the sample at its rate.
+void tuning() {
+    auto d=document();
+    std::vector<std::int16_t> sine(3125);
+    for(std::size_t i=0;i<sine.size();++i) sine[i]=std::int16_t(std::lround(16000*std::sin(2*M_PI*double(i)/100)));
+    check(d.importWav({31250,1,sine},"TUNED",7)==7,"Import the tuned sample");
+    const auto imported=*std::find_if(d.samples().begin(),d.samples().end(),[](const auto& s){return s.number==7;});
+    check(imported.tune==esx::tuneForRate(31250) && imported.tune==-596 && imported.playbackRate()==31250,"An imported sample plays at its own rate");
+    auto bytes=d.serialize();
+    const std::size_t header=0x1b0100+7*40;
+    check(bytes[header+32]==0x85 && bytes[header+33]==0x60,"Import writes the tuning of its rate (-5.96 semitones)");
+    be16(bytes,header+32,0x0604);   // +6.04 semitones: twice 31250 Hz
+    auto tuned=esx::Document::parse(bytes);
+    const auto s=*std::find_if(tuned.samples().begin(),tuned.samples().end(),[](const auto& x){return x.number==7;});
+    check(s.tune==604 && std::fabs(s.playbackRate()/62500-1)<1e-3,"The stored tuning is read");
+    check(tuned.serialize()==bytes,"The tuning is kept when saving");
+    be16(bytes,header+32,0x8537);
+    {
+        const auto negative=esx::Document::parse(bytes);
+        check(std::find_if(negative.samples().begin(),negative.samples().end(),[](const auto& x){return x.number==7;})->tune==-555,"A negative tuning is read");
+    }
+    // Keyboard 1 at C4: the 312.5 Hz loop sounds an octave higher.
+    tuned.resetPattern(1);tuned.setPatternSample(1,9,7);tuned.setSampleLoop(std::size_t(std::find_if(tuned.samples().begin(),tuned.samples().end(),[](const auto& x){return x.number==7;})-tuned.samples().begin()),0);
+    tuned.editPatternSteps(1,9,{{0,true,60,15}});
+    auto p=esx::PatternPlayback::prepare(tuned,1);
+    check(std::fabs(p.parts[9].tuning-2)<1e-3,"Keyboard part reads at the tuned rate");
+    auto a=render(p,false,24000);
+    int crossings=0;
+    for(std::size_t i=960;i<9600;++i) crossings+=a[(i-1)*2]<0 && a[i*2]>=0;   // 0.02-0.2 s, inside the note
+    check(std::abs(crossings-112)<=2,"A tuned loop sounds at 625 Hz (112.5 cycles in 0.18 s)");
+    // Drum 1 one shot: 0.1 s of audio lasts 0.05 s.
+    tuned.resetPattern(2);tuned.setPatternSample(2,0,7);tuned.editPatternSteps(2,0,{{0,true}});
+    p=esx::PatternPlayback::prepare(tuned,2);
+    check(std::fabs(p.parts[0].tuning-2)<1e-3,"Drum part reads at the tuned rate");
+    a=render(p,false,9600);
+    std::size_t last=0;
+    for(std::size_t i=0;i<9600;++i) if(a[i*2]!=0) last=i;
+    check(last>2300 && last<2420,"A tuned one shot lasts half as long");
+    // The imported sample, untouched, plays at its rate.
+    d.resetPattern(1);d.setPatternSample(1,0,7);d.editPatternSteps(1,0,{{0,true}});
+    check(esx::PatternPlayback::prepare(d,1).parts[0].tuning==1,"Untuned import reads at its rate");
+}
 esx::PatternPlayback simple(int channels=1) {
     esx::PatternPlayback p;p.rate=48000;p.stepFrames=100;p.cycleFrames=400;p.lastStep=4;
     p.parts[0].audio=std::make_shared<esx::WavAudio>(esx::WavAudio{48000,channels,std::vector<std::int16_t>(100*channels,16000)});
@@ -713,7 +757,7 @@ void stretchParts() {
 }
 int main(int argc,char** argv) {
     try {
-        preparation();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();effects();moreEffects();valveForce();stretchParts();
+        preparation();tuning();mixing();slices();slicePart();liveUpdates();rollAndEnvelope();filters();modulationAndGlide();motionSequences();effects();moreEffects();valveForce();stretchParts();
         bool invalid=false;try {auto bad=simple();bad.events[0].part=esx::patternPlaybackParts;esx::PatternRenderer r(bad);}catch(const std::runtime_error&) {invalid=true;}
         check(invalid,"Invalid prepared events must be rejected before reaching the audio callback");
         if(argc==4) {

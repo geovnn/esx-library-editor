@@ -44,11 +44,13 @@ TestSamples findTestSamples(const Document& library) {
         if (s.name == "Rim-3") found.click = s.number;
         else if (s.name == "SynSin") found.sine = s.number;
         else if (s.name == "Saw") found.saw = s.number;
+        else if (s.name == "Strings") found.strings = s.number;
     }
     std::string missing;
     if (found.click < 0) missing += " Rim-3";
     if (found.sine < 0) missing += " SynSin";
     if (found.saw < 0) missing += " Saw";
+    if (found.strings < 0) missing += " Strings";
     if (!missing.empty()) throw std::runtime_error("Mancano nella libreria i campioni mono:" + missing + ".");
     return found;
 }
@@ -149,11 +151,13 @@ std::vector<TestPattern> makeTestPatterns(const Document& library, int rate, int
               note(keyboard1, samples.sine, 0, 60, gate7Steps, 32);
               note(keyboard2, samples.sine, 8, 60, gate7Steps, 96);
           });
-    build("AMPEG2", 600, "Come AMPEG1 con EG Time 64 e 127.",
+    // Not 127: on the ESX-1 a note with Amp EG on EG and EG Time 127 never
+    // decays, not even after Stop, and would sound into the next test.
+    build("AMPEG2", 600, "Come AMPEG1 con EG Time 64 e 126.",
           "Inviluppo di ampiezza: tempo per scendere di 20 e 40 dB.",
           [&] {
               note(keyboard1, samples.sine, 0, 60, gate7Steps, 64);
-              note(keyboard2, samples.sine, 8, 60, gate7Steps, 127);
+              note(keyboard2, samples.sine, 8, 60, gate7Steps, 126);
           });
     build("FILTRO", 1200, "Keyboard 1 Saw LPF Cutoff 40 sullo step 1, Keyboard 2 Saw LPF Cutoff 90 sullo step 9; C3, gate 7 step.",
           "Spettro della parte sostenuta: frequenza di taglio per i due valori.",
@@ -171,6 +175,10 @@ std::vector<TestPattern> makeTestPatterns(const Document& library, int rate, int
               for (int p : {keyboard1, keyboard2}) param(p, PartParameter::Cutoff, 64, "cutoff");
               param(keyboard2, PartParameter::Resonance, 110, "risonanza");
           });
+    build("DRUMTUNE", 600, "Drum 1 Strings livello 127 sullo step 1; 60 BPM.",
+          "Durata e altezza di un campione intonato suonato da una parte Drum: dice se l'intonazione del campione vale anche per le Drum "
+          "(Strings di fabbrica: 0,79 s alla sua frequenza di campionamento, circa 2 s e 16,6 semitoni sotto con l'intonazione).",
+          [&] { drum(drum1, samples.strings, {0}, 127); });
     return out;
 }
 

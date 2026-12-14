@@ -71,12 +71,20 @@ void be32(std::vector<std::uint8_t>& b,std::size_t p,std::uint32_t value) {
 void be16(std::vector<std::uint8_t>& b,std::size_t p,std::uint16_t value) {
     b.at(p)=value>>8; b.at(p+1)=value&255;
 }
+int decodeTune(std::uint16_t raw) {
+    const int cents=((raw>>8)&0x7f)*100+(raw&0xff);
+    return raw&0x8000?-cents:cents;
+}
 }
 static void decodePatternHeader(Pattern& pattern,const std::uint8_t* f) {
     pattern.bars=(f[11]&7)+1; pattern.swing=f[10]; pattern.beat=(f[11]>>4)&3; pattern.rollType=f[11]>>6;
     pattern.fxChain=f[12]; pattern.lastStep=f[13]+1; pattern.arpScale=f[14]&31; pattern.arpCenter=f[15];
     for(int i=0;i<4;++i) pattern.partStatus[i]=static_cast<std::uint16_t>((f[16+i*2]<<8)|f[17+i*2]);
 }
+int tuneForRate(std::uint32_t rate) { return static_cast<int>(std::lround(1200*std::log2(rate/44100.))); }
+// A tuning that only restates the rate (rounded to the cent) plays at the
+// exact rate: the difference is under half a cent.
+double Sample::playbackRate() const { return tune==tuneForRate(rate)?double(rate):44100*std::exp2(tune/1200.); }
 std::string Sample::slot() const { return digits(number < 256 ? number : number-256, 3) + (channels == 2 ? "S" : ""); }
 std::string Pattern::slot() const { return std::string(1, char('A' + number/64)) + "." + digits(number%64+1, 2); }
 
@@ -127,10 +135,12 @@ Document Document::parse(std::vector<std::uint8_t> bytes) {
             r.require(audioBase+a2, z2-a2); s.pcmOffset[1] = audioBase+a2+16;
             s.start = r.u32(p+24); s.end = r.u32(p+28); s.rate = r.u32(p+32);
             s.level = d.bytes_[p+38]; s.stretch = d.bytes_[p+40];
+            s.tune = decodeTune(r.u16(p+36));
         } else {
             s.pcmOffset[1] = s.pcmOffset[0];
             s.start = r.u32(p+16); s.end = r.u32(p+20); s.loop = r.u32(p+24); s.rate = r.u32(p+28);
             s.level = d.bytes_[p+34]; s.stretch = d.bytes_[p+36];
+            s.tune = decodeTune(r.u16(p+32));
             s.slice = d.bytes_[p+37] || d.bytes_[p+38] || d.bytes_[p+39];
             s.slices = d.bytes_[p+37];
         }
@@ -888,7 +898,7 @@ void Document::rebuildSamples() {
     }
     for(const auto& entry:imports_) {
         const auto& audio=*entry.second;
-        Sample s; s.number=entry.first; s.channels=audio.channels; s.rate=audio.rate;
+        Sample s; s.number=entry.first; s.channels=audio.channels; s.rate=audio.rate; s.tune=tuneForRate(audio.rate);
         s.frames=static_cast<std::uint32_t>(audio.frames()); s.end=s.frames-1;
         if(s.channels==1) s.loop=s.end;
         for(const auto& p:patterns_)
@@ -1106,9 +1116,9 @@ std::vector<std::uint8_t> Document::serialize() const {
             if(s.channels==1) be32(result,header+24,s.frames-1);
             auto rateOffset=header+(s.channels==1?28:32);
             be32(result,rateOffset,s.rate);
-            double tune=12*std::log2(s.rate/44100.);
-            auto cents=static_cast<unsigned>(std::round(std::abs(tune)*100));
-            be16(result,rateOffset+4,(tune<0?0x8000:0)|((cents/100)<<8)|(cents%100));
+            const int tune=tuneForRate(s.rate);
+            const auto cents=static_cast<unsigned>(std::abs(tune));
+            be16(result,rateOffset+4,static_cast<std::uint16_t>((tune<0?0x8000:0)|((cents/100)<<8)|(cents%100)));
             result[header+(s.channels==1?36:40)]=255;
             result[header+(s.channels==1?34:38)]=static_cast<std::uint8_t>(s.level);
             if(s.channels==1) std::fill(result.begin()+header+37,result.begin()+header+40,0);

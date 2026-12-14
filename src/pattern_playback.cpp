@@ -180,6 +180,9 @@ PatternPlayback PatternPlayback::prepare(const Document& doc,std::size_t index,i
             part.sample.start=region->start;part.sample.end=region->start+region->length-1;part.sample.loop.reset();
         } else if(found->start>found->end || found->end>=cache.at(number)->frames()) throw std::runtime_error("Marker del campione non validi.");
         part.audio=cache.at(number);
+        // The sample's tuning sets its reading rate (measured on the ESX-1);
+        // imported samples play at their own rate.
+        part.tuning=found->playbackRate()/found->rate;
         part.stereo=found->channels==2 && (row==0 || row==2 || row==11);
         // Stretch Step (stored as steps - 1) sixteenths at the pattern tempo
         // cover the sample from its start to its end marker.
@@ -322,7 +325,7 @@ void PatternRenderer::validate(const PatternPlayback& data) {
         if(p.modType<0 || p.modType>4 || p.modDest<0 || p.modDest>3 || !(p.modDepth>=-63 && p.modDepth<=63) || !(p.modFrames>=1) || !std::isfinite(p.modFrames) ||
             !(p.glideFrames>=0) || !std::isfinite(p.glideFrames))
             throw std::runtime_error("Modulazione del playback non valida.");
-        if(!(p.levelScale>=0) || !std::isfinite(p.levelScale) || !(p.wholeFrames>0) || !std::isfinite(p.wholeFrames) || p.fxSend<-1 || p.fxSend>2 || !(p.stretch>=0) || !std::isfinite(p.stretch))
+        if(!(p.levelScale>=0) || !std::isfinite(p.levelScale) || !(p.wholeFrames>0) || !std::isfinite(p.wholeFrames) || p.fxSend<-1 || p.fxSend>2 || !(p.stretch>=0) || !std::isfinite(p.stretch) || !(p.tuning>0) || !std::isfinite(p.tuning))
             throw std::runtime_error("Campione del playback non valido.");
     };
     for(const auto& p:data.parts) check(p);
@@ -396,7 +399,7 @@ void PatternRenderer::trigger(const PatternPlayback::Event& e) noexcept {
     if(e.part==5 || e.part==6) release(std::size_t(e.part==5?6:5));
     if(e.part==7 || e.part==8) release(std::size_t(e.part==7?8:7));
     const bool legato=(e.part==9 || e.part==10) && !e.retrigger && v.active && v.slot==current_ && double(frame_)<=v.gate;
-    const double increment=e.pitch*p.audio->rate/d.rate*(p.reverse?-1.:1.);
+    const double increment=e.pitch*p.audio->rate*p.tuning/d.rate*(p.reverse?-1.:1.);
     // Glide (manual p.48): a legato note slides from the sounding pitch
     // over the glide time; Glide Off changes pitch at once. Rolls always
     // retrigger, which disables it as on the ESX-1.
