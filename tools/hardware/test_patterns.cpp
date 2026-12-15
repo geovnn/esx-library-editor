@@ -336,6 +336,58 @@ std::vector<TestPattern> makeTestPatterns(const Document& library, int rate, int
                   for (int p = 0; p < 5; ++p) drum(drum1 + p, samples.click, {five[std::size_t(p)]}, 127, all[p]);
               });
     }
+    // Filter EG: Saw C2 through the LPF without resonance, Amp EG on Gate
+    // (a Keyboard note keeps its level for its whole gate whatever the EG
+    // Time), so only the cutoff moves. EG Int -63..63 (stored 1..127).
+    // Depth with EG Time 127, the slowest (the offset at its largest for
+    // the whole note if it holds), then the decay at several EG Times.
+    struct FilterEg { int cutoff, egInt, egTime; bool decay = false; int key = 36; };
+    auto filterEg = [&](int part, int step, const FilterEg& f) {
+        note(part, samples.saw, step, f.key, gate7Steps, f.egTime, f.decay);
+        param(part, PartParameter::FilterType, 0, "tipo di filtro");
+        param(part, PartParameter::Cutoff, f.cutoff, "cutoff");
+        param(part, PartParameter::Resonance, 0, "risonanza");
+        param(part, PartParameter::EgIntensity, f.egInt + 64, "EG Int");
+    };
+    auto describe = [](const char* part, const FilterEg& f) {
+        return std::string(part) + " Saw " + (f.key == 36 ? "C2" : "C4") + " LPF Cutoff " + std::to_string(f.cutoff) + " EG Int " + (f.egInt > 0 ? "+" : "") + std::to_string(f.egInt) +
+               " EG Time " + std::to_string(f.egTime) + " Amp EG " + (f.decay ? "EG" : "Gate");
+    };
+    struct FilterEgTest { const char* code; FilterEg first, second; const char* measure; };
+    auto filterEgTest = [&](const FilterEgTest& t) {
+        build(t.code, 600, describe("Keyboard 1", t.first) + " sullo step 1, " + describe("Keyboard 2", t.second) + " sullo step 9; gate 7 step; 60 BPM.", t.measure,
+              [&, t] {
+                  filterEg(keyboard1, 0, t.first);
+                  filterEg(keyboard2, 8, t.second);
+              });
+    };
+    const char* depth = "Taglio del filtro nel tempo (dallo spettro della Saw): di quanto l'EG Int lo sposta.";
+    const char* decay = "Taglio del filtro nel tempo (dallo spettro della Saw): forma e durata del ritorno al Cutoff.";
+    for (const auto& t : {FilterEgTest{"FEGD1", {16, 16, 127}, {16, 32, 127}, depth}, FilterEgTest{"FEGD2", {16, 48, 127}, {16, 63, 127}, depth},
+                          FilterEgTest{"FEGD3", {112, -16, 127}, {112, -32, 127}, depth}, FilterEgTest{"FEGD4", {112, -48, 127}, {112, -63, 127}, depth},
+                          FilterEgTest{"FEGD5", {64, 8, 127}, {64, -8, 127}, depth}, FilterEgTest{"FEGD6", {40, 32, 127}, {0, 32, 127}, depth},
+                          FilterEgTest{"FEGT1", {16, 48, 0}, {16, 48, 16}, decay}, FilterEgTest{"FEGT2", {16, 48, 32}, {16, 48, 48}, decay},
+                          FilterEgTest{"FEGT3", {16, 48, 64}, {16, 48, 80}, decay}, FilterEgTest{"FEGT4", {16, 48, 96}, {16, 48, 112}, decay},
+                          FilterEgTest{"FEGT5", {16, 48, 24}, {16, 48, 56}, decay}, FilterEgTest{"FEGNEG", {112, -48, 32}, {112, -48, 64}, decay},
+                          FilterEgTest{"FEGAMP", {16, 48, 64, true}, {16, 48, 64}, "Taglio del filtro nel tempo con Amp EG su EG e su Gate: se l'Amp EG cambia il filter EG."}}) {
+        filterEgTest(t);
+    }
+    // Second round: the EG Int curve where the cutoff is easy to read
+    // (Cutoff 40, or 0 and 127 for the large values), and the fast EG
+    // Times at C4, whose harmonics allow shorter analysis windows (FLTREF4
+    // is the open filter at C4).
+    const int c4 = 60;
+    for (const auto& t : {FilterEgTest{"FEGD7", {40, 8, 127}, {40, 12, 127}, depth}, FilterEgTest{"FEGD8", {40, 20, 127}, {40, 24, 127}, depth},
+                          FilterEgTest{"FEGD9", {40, 28, 127}, {40, 36, 127}, depth}, FilterEgTest{"FEGD10", {40, 40, 127}, {40, 44, 127}, depth},
+                          FilterEgTest{"FEGD11", {0, 48, 127}, {0, 52, 127}, depth}, FilterEgTest{"FEGD12", {0, 56, 127}, {0, 60, 127}, depth},
+                          FilterEgTest{"FEGD13", {0, 63, 127}, {127, -63, 127}, depth}, FilterEgTest{"FEGD14", {127, -56, 127}, {127, -48, 127}, depth},
+                          FilterEgTest{"FLTREF4", {127, 0, 64, false, c4}, {127, 0, 64, false, c4}, "Spettro della Saw C4 a filtro aperto: riferimento per le prove FEGQ."},
+                          FilterEgTest{"FEGQ1", {40, 48, 0, false, c4}, {40, 48, 8, false, c4}, decay}, FilterEgTest{"FEGQ2", {40, 48, 16, false, c4}, {40, 48, 24, false, c4}, decay},
+                          FilterEgTest{"FEGQ3", {40, 48, 32, false, c4}, {40, 48, 40, false, c4}, decay}, FilterEgTest{"FEGQ4", {40, 48, 72, false, c4}, {40, 48, 88, false, c4}, decay},
+                          FilterEgTest{"FEGQ5", {40, 48, 104, false, c4}, {40, 48, 120, false, c4}, decay}, FilterEgTest{"FEGQ6", {40, 48, 124, false, c4}, {40, 48, 126, false, c4}, decay},
+                          FilterEgTest{"FEGAB", {40, 24, 64, false, c4}, {40, 63, 64, false, c4}, "Taglio del filtro nel tempo con EG Int +24 e +63 allo stesso EG Time: se la velocità del ritorno dipende dall'EG Int."}}) {
+        filterEgTest(t);
+    }
     return out;
 }
 

@@ -460,14 +460,28 @@ void filters() {
     auto mix=render(stereo,false,4800);
     check(rms(mix,1000,2000,0)>dry*0.98 && rms(mix,1000,2000,1)<1e-3,"Each stereo channel must be filtered on its own");
     // Filter EG: a closed LPF opened by EG Int +63 closes over EG Time.
-    auto eg=low;eg.parts[0].cutoff=0;eg.parts[0].filterEg=63;eg.parts[0].egFrames=4000;
+    auto eg=low;eg.parts[0].cutoff=0;eg.parts[0].filterEg=63;eg.parts[0].filterEgFrames=4000;
     mix=render(eg,false,4800);
     check(rms(mix,0,150)>dry*0.5 && rms(mix,400,800)<rms(mix,0,400) && rms(mix,3000,3500)<dry*0.01,"The filter EG must open the filter at the trigger and close over EG Time");
-    eg.parts[0].filterEg=-63;eg.parts[0].cutoff=127;eg.parts[0].egFrames=INFINITY;
-    check(rms(render(eg,false,4800),1000,2000)<dry*0.01,"EG Time 127 must hold the EG offset");
+    eg.parts[0].filterEg=-63;eg.parts[0].cutoff=127;eg.parts[0].filterEgFrames=esx::filterEgSeconds(127)*48000;
+    check(rms(render(eg,false,4800),1000,2000)<dry*0.01,"EG Time 127 must keep the EG offset for a long time");
+    // Measured filter EG: a cubic EG Int offset in Cutoff units, falling at
+    // the Amp EG's rate; EG Time 127 still falls slowly.
+    check(std::abs(esx::filterEgOffset(48)-47.6)<0.5 && std::abs(esx::filterEgOffset(-32)+14.1)<0.3 && std::abs(esx::filterEgOffset(63)-107.8)<1e-9 &&
+          esx::filterEgOffset(99)==esx::filterEgOffset(63),"EG Int moves the cutoff by about 107.8 x (EG Int/63)^3");
+    check(esx::filterEgSeconds(64)==esx::ampEgSeconds(64) && std::abs(esx::filterEgSeconds(127)-49.34)<0.01,"The filter EG falls at the Amp EG's rate, and slowly at EG Time 127");
+    check(std::abs(esx::filterEgSeconds(8)-60./673)<1e-9 && std::abs(esx::filterEgSeconds(31)-esx::ampEgSeconds(32))<0.01 && esx::filterEgSeconds(0)==esx::ampEgSeconds(0) &&
+          esx::filterEgSeconds(16)>esx::filterEgSeconds(8),"Below EG Time 32 the filter EG uses its own measured rates");
+    {
+        auto d=document();
+        d.setPatternPartParameter(0,0,esx::PartParameter::EgIntensity,112);
+        d.setPatternPartParameter(0,0,esx::PartParameter::EgTime,127);
+        const auto p=esx::PatternPlayback::prepare(d,0);
+        check(p.parts[0].filterEg==48 && std::abs(p.parts[0].filterEgFrames-esx::filterEgSeconds(127)*48000)<1e-6,"EG Int and EG Time set the part's filter EG");
+    }
     // Legato keyboard notes don't restart the filter EG (manual p.49).
     auto keys=tone(8,9600);keys.parts[9]=keys.parts[0];keys.parts[0].audio.reset();
-    keys.parts[9].filter=0;keys.parts[9].cutoff=0;keys.parts[9].filterEg=63;keys.parts[9].egFrames=4000;
+    keys.parts[9].filter=0;keys.parts[9].cutoff=0;keys.parts[9].filterEg=63;keys.parts[9].filterEgFrames=4000;
     // EG Time is shared with the Amp EG (Gate here), so the notes fall within it.
     keys.events={{0,9,1,3000,1},{2000,9,1,1000,1}};
     check(rms(render(keys,false,9600),2000,2150)<dry*0.05,"A legato note must not restart the filter EG");

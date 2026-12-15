@@ -36,6 +36,22 @@ double gateEgSeconds(int raw) {
     if(raw>=127) return std::numeric_limits<double>::infinity();
     return 0.016*(std::max(raw,0)+1);
 }
+double filterEgOffset(double egInt) {
+    const double x=std::clamp(egInt,-63.,63.)/63.;
+    return 107.8*x*x*x;
+}
+double filterEgSeconds(int raw) {
+    // 127: 0.14 per second (Cutoff 0 and 40 with EG Int +36 to +63). Below
+    // 32 the filter falls slower than the Amp EG: rates in dB/s measured at
+    // 8, 16 and 24 (0 falls within a few ms, kept at the Amp EG's rate),
+    // interpolated on a log scale; from 32 the Amp EG's table.
+    if(raw>=127) return 6.907755/0.14;
+    if(raw>=32) return ampEgSeconds(raw);
+    static constexpr double rates[]={1500,673,494,368,276};
+    const int r=std::max(raw,0),k=std::min(r/8,3);
+    const double rate=std::exp(std::log(rates[k])+(std::log(rates[k+1])-std::log(rates[k]))*(r-8*k)/8.);
+    return 60./rate;
+}
 double partLevelGain(double level) {
     const double x=std::clamp(level,0.,127.)/127.;
     return x*x;
@@ -147,6 +163,7 @@ PatternPlayback::Part makePart(const PatternPlayback::Part& shell,const Raw& raw
     part.holdFrames=keyboard?std::numeric_limits<double>::infinity():gateEgSeconds(value(P::EgTime))*rate;
     const int filterType=value(P::FilterType),cutoff=std::clamp(value(P::Cutoff),0,127);
     part.filterEg=std::clamp(value(P::EgIntensity),1,127)-64;
+    part.filterEgFrames=filterEgSeconds(value(P::EgTime))*rate;
     part.cutoff=cutoff;part.resonance=std::clamp(value(P::Resonance),0,127);
     // Modulation; Mod Type 5..7 and Mod Dest 4..7 aren't defined.
     part.modType=value(P::ModType);part.modDest=value(P::ModDest);
@@ -368,7 +385,7 @@ void PatternRenderer::validate(const PatternPlayback& data) {
         if(p.sample.start>p.sample.end || p.sample.end>=p.audio->frames() || !std::isfinite(p.gain) || !std::isfinite(p.pan) || !(p.egFrames>0) || !(p.holdFrames>0) || (p.stereo && p.audio->channels!=2) ||
             (p.sample.loop && (*p.sample.loop<p.sample.start || *p.sample.loop>=p.sample.end)))
             throw std::runtime_error("Campione del playback non valido.");
-        if(p.filter<-1 || p.filter>3 || !(p.cutoff>=0 && p.cutoff<=127) || !(p.resonance>=0 && p.resonance<=127) || !(p.filterEg>=-63 && p.filterEg<=63))
+        if(p.filter<-1 || p.filter>3 || !(p.cutoff>=0 && p.cutoff<=127) || !(p.resonance>=0 && p.resonance<=127) || !(p.filterEg>=-63 && p.filterEg<=63) || !(p.filterEgFrames>0))
             throw std::runtime_error("Filtro del playback non valido.");
         if(p.modType<0 || p.modType>4 || p.modDest<0 || p.modDest>3 || !(p.modDepth>=-63 && p.modDepth<=63) || !(p.modFrames>=1) || !std::isfinite(p.modFrames) ||
             !(p.glideFrames>=0) || !std::isfinite(p.glideFrames))
@@ -480,7 +497,7 @@ double curveAt(const std::array<float,patternStepCount>& values,const PatternPla
 }
 }
 PatternRenderer::Live PatternRenderer::live(const PatternPlayback& data,const PatternPlayback::Part& p,std::size_t part,double local) const noexcept {
-    Live live{p.gain,p.pan,p.pitch,p.cutoff,p.resonance,p.filterEg,p.egFrames,p.modDepth,p.modFrames,p.holdFrames};
+    Live live{p.gain,p.pan,p.pitch,p.cutoff,p.resonance,p.filterEg,p.filterEgFrames,p.egFrames,p.modDepth,p.modFrames,p.holdFrames};
     using P=PartParameter;
     for(const auto& c:data.curves) {
         if(std::size_t(c.part)!=part) continue;
@@ -494,6 +511,7 @@ PatternRenderer::Live PatternRenderer::live(const PatternPlayback& data,const Pa
             case P::EgIntensity: live.filterEg=std::max(1.,value)-64.;break;
             case P::EgTime:
                 live.egFrames=ampEgSeconds(int(std::lround(value)))*data.rate;
+                live.filterEgFrames=filterEgSeconds(int(std::lround(value)))*data.rate;
                 if(part!=9 && part!=10) live.holdFrames=gateEgSeconds(int(std::lround(value)))*data.rate;
                 break;
             case P::ModSpeed: {
@@ -675,12 +693,12 @@ double PatternRenderer::modulation(Voice& v,const PatternPlayback::Part& p,doubl
     return w;
 }
 void PatternRenderer::filter(Voice& v,const PatternPlayback::Part& p,const Live& L,double& l,double& r,double offset) const noexcept {
-    // Filter EG: from the trigger (legato notes don't restart it, manual
-    // p.49) the cutoff moves by EG Int and returns over EG Time, decaying
-    // exponentially to 1%. EG Int ±63 spans the whole cutoff range; EG Time
-    // 127 holds the offset. Curve and range are estimates.
+    // Filter EG (filterEgOffset()): from the trigger (legato notes don't
+    // restart it, manual p.49) the cutoff moves by the EG Int offset, which
+    // holds for 6 ms, then falls exponentially to 1/1000 over
+    // filterEgSeconds(EG Time).
     double knob=L.cutoff+offset;
-    if(L.filterEg!=0) knob+=L.filterEg*2.*(std::isfinite(L.egFrames)?std::exp(-4.60517*double(v.age)/L.egFrames):1.);
+    if(L.filterEg!=0) knob+=filterEgOffset(L.filterEg)*std::exp(-6.907755*std::max(0.,double(v.age)-0.006*current().rate)/L.filterEgFrames);
     // Chamberlin state variable filter, as on the ESX-1 (at 44.1 kHz); at
     // other rates f is moved to the same frequency. s1 = band, s2 = low.
     const auto k=filterCoefficients(knob,L.resonance);

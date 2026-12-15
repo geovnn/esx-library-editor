@@ -651,3 +651,37 @@ Verifiche:
 - 283 controlli del playback (curve misurate, potenza costante del pan, Accent letto dal pattern solo sulle parti con Accent acceso), puliti anche con ASan/UBSan;
 - 227 dei pattern di prova (66 prove);
 - 5668 controlli in tutto, in 16 suite.
+
+### EG del filtro misurato sulla ESX-1 (14 dicembre 2026)
+
+Nuovi pattern di prova, tutti con la Saw attraverso l'LPF senza risonanza. Amp EG su Gate: una Keyboard tiene il livello per tutto il gate, quindi si muove solo il taglio.
+- FEGD1–FEGD14: EG Int da ±8 a ±63 con EG Time 127, partendo da Cutoff 0, 16, 40, 64, 112 e 127 (C2).
+- FEGT1–FEGT5 e FEGNEG: EG Time da 0 a 112 con EG Int +48 da Cutoff 16, e −48 da Cutoff 112 (C2).
+- FLTREF4 e FEGQ1–FEGQ6: EG Time da 0 a 126 a C4, con finestre di analisi più corte.
+- FEGAB: EG Int +24 e +63 allo stesso EG Time.
+- FEGAMP: stessa nota con Amp EG su EG e su Gate.
+
+Con 95 prove `make-tests` occupa C.34–D.64. Inviati solo pattern in modifica e clock MIDI; il pattern in modifica di prima è stato rimandato e riletto identico. La prima volta la ESX-1 aveva il MIDI Clock su Interno e `play-tests` si è fermato prima di inviare nulla; dopo il cambio su Auto (fatto dall'utente) le registrazioni sono andate a buon fine.
+
+Metodo: per ogni finestra (43 ms a C2, 11 ms a C4) il livello di ogni armonica è confrontato con il filtro aperto (FLTREF e FLTREF4). Il cutoff è il valore del modello del filtro già misurato che spiega meglio lo spettro, con un guadagno libero. La stessa analisi è applicata all'audio atteso dell'app, così i suoi errori sistematici (circa −8% sulle velocità più rapide) si compensano nel confronto. Sotto un cutoff di circa 25 a C2 restano poche armoniche e la lettura non è affidabile. Gli script di analisi sono nello scratchpad, non nel repository.
+
+Risultati:
+- **Escursione**: lo spostamento si somma al knob di Cutoff, uguale partendo da 0, 16, 40 o 112, e in modo simmetrico per i valori negativi. Segue la curva 107,8 × (EG Int/63)³: misurati 5,1 a +24, 13,3 a +32, 27,4 a +40, 47,8 a +48, 60,8 a +52, 76 a +56, 92,4 a +60, 106,8 a +63, con 0,8 di scarto quadratico medio da +24 a +63. A ±8 e ±12 l'effetto non si misura. Prima l'app usava 2 × EG Int, quindi +63 apriva tutta la scala e +16 spostava di 32.
+- **Ritorno**: lo spostamento scende esponenzialmente; la velocità non dipende da EG Int (+24, +48 e +63 a EG Time 64). È la stessa dell'Amp EG allo stesso EG Time, per esempio 6,35/s a 72 contro 6,55/s, 1,63 a 104 contro 1,74, 0,51 a 120 contro 0,53, 0,19 a 126 contro 0,20, anche con l'Amp EG su EG (FEGAMP). A 8 e 16 il filtro è più lento: circa 673 e 494 dB/s contro 965 e 624 della tabella dell'Amp EG. A EG Time 0 lo spostamento sparisce in pochi millisecondi. Prima l'app scendeva all'1% entro l'EG Time, cioè circa 1,5 volte più lentamente.
+- **EG Time 127**: lo spostamento non resta fermo come pensavamo, ma scende di circa 0,14 al secondo.
+- **Avvio**: le traiettorie veloci coincidono meglio se lo spostamento resta pieno per circa 6 ms (fra 5 e 7) prima di scendere. È una stima indiretta: dipende dalla latenza assunta per la registrazione (12,5 ms).
+
+Confronto app/ESX-1 sul cutoff letto nel tempo, 28 prove (56 note) su 600 punti: mediana 0,8 unità di Cutoff, 1,37 rms escludendo 13 punti oltre 10. Questi sono letture non valide:
+- FEGAMP Keyboard 1 dopo che l'Amp EG ha spento la nota;
+- FEGD4 con il filtro tutto chiuso;
+- letture isolate con cutoff basso a C2;
+- la prima finestra a EG Time 0 e 8.
+
+Pattern di fabbrica, 8 s ciascuno: a 48 kHz picco mediano 0,26, massimo 0,71, nessuno al limite. A 22,05, 44,1, 96 e 192 kHz nessun valore non finito; restano solo i 2 campioni del pattern 18 a 22,05 kHz.
+
+Non misurati: l'EG del filtro sulle Drum, Stretch e Slice (l'app usa la stessa curva), con risonanza, su HPF/BPF, e cosa fa una nota legata.
+
+Verifiche:
+- 287 controlli del playback, puliti anche con ASan/UBSan;
+- 314 dei pattern di prova (95 prove);
+- 5759 controlli in tutto, in 16 suite (17 con lo strumento hardware).

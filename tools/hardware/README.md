@@ -24,7 +24,7 @@ cmake --build build-hw --target esx-hw
 
 - `esx-hw reanalyze CARTELLA-PROVE CARTELLA-REGISTRAZIONI` ripete il confronto sulle registrazioni già fatte.
 - `esx-hw filter-response CARTELLA-PROVE CARTELLA-REGISTRAZIONI` misura la risposta del filtro nelle prove FLT, RES e FTYPE: per ciascuna nota il livello di ogni armonica della Saw (C2, 65,4 Hz) rispetto alla prima nota di FLTREF (LPF 127), nell'audio dell'app e nella registrazione; stampa taglio a −3 dB, picco e pendenza e scrive tutte le armoniche in `risposta-filtro.csv` nella cartella delle registrazioni.
-- `esx-hw make-tests LIBRERIA.esx CARTELLA` crea i pattern di prova per il confronto audio: una copia della libreria con i pattern negli ultimi posti dei banchi C e D (C.63–D.64 con le attuali 66 prove; solo come sorgente per `send-pattern`, da non caricare sulla ESX), l'audio atteso dall'app per ciascuno e `prove.txt` con cosa misurare.
+- `esx-hw make-tests LIBRERIA.esx CARTELLA` crea i pattern di prova per il confronto audio: una copia della libreria con i pattern negli ultimi posti dei banchi C e D (C.34–D.64 con le attuali 95 prove; solo come sorgente per `send-pattern`, da non caricare sulla ESX), l'audio atteso dall'app per ciascuno e `prove.txt` con cosa misurare.
 
 - `esx-hw selftest` prova client ed emulatore collegati in memoria (test CTest `esx_hw_selftest`).
 - `esx-hw selftest --midi` usa porte MIDI virtuali e un emulatore in un altro processo. Su macOS queste porte a volte perdono messaggi lunghi: un fallimento lì non riguarda la ESX.

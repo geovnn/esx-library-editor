@@ -20,6 +20,18 @@ double ampEgSeconds(int raw);
 // without a gate hold full level for a quarter of this time, then fall
 // linearly to zero at it (measured on Drums at EG Time 48 and 80).
 double gateEgSeconds(int raw);
+// Filter EG, measured on the ESX-1 (Saw through the LPF, cutoff read from
+// its spectrum over time): at the trigger the cutoff jumps by
+// filterEgOffset(EG Int -63..63, fractions allowed for motion), about
+// 107.8 x (EG Int/63)^3 in Cutoff units (+16 = 1.7, +32 = 14, +48 = 48,
+// +63 = 108; within 0.8 rms from 24 to 63, negative alike), added to the
+// Cutoff knob. The offset holds for about 6 ms (best match of the fast
+// EG Times, 5 to 7 ms), then falls exponentially at the Amp EG's rate:
+// to 1/1000 in filterEgSeconds(EG Time), the same as ampEgSeconds from 24
+// to 126 (within 10%), slower at 8 and 16 (673 and 494 dB/s against 965
+// and 624); EG Time 127 still falls, at 0.14 per second.
+double filterEgOffset(double egInt);
+double filterEgSeconds(int raw);
 // Mixer, measured on the ESX-1 (clicks on Drum parts):
 // - partLevelGain: Level 0..127 (fractions allowed, for motion) as an
 //   amplitude, (Level/127)^2 (measured from 50 to 127 within 0.2 dB);
@@ -67,9 +79,10 @@ struct PatternPlayback {
         double holdFrames=std::numeric_limits<double>::infinity();
         // Filter (TABLE6/7): 0..3 = LPF/HPF/BPF/BPF+, -1 = none (an open
         // LPF or HPF without resonance or EG). cutoff and resonance
-        // 0..127 (filterCoefficients()); filterEg = EG Int -63..63.
+        // 0..127 (filterCoefficients()); filterEg = EG Int -63..63;
+        // filterEgFrames: frames of filterEgSeconds(EG Time).
         int filter=-1;
-        double cutoff=127,resonance=0,filterEg=0;
+        double cutoff=127,resonance=0,filterEg=0,filterEgFrames=std::numeric_limits<double>::infinity();
         // Modulation (TABLE6/7): type 0..4 = Saw/Square/Triangle/S&H/EG,
         // dest 0..3 = Pitch/Cutoff/Amp/Pan, depth -63..63 (0 = none),
         // modFrames = one cycle (the EG's length). glideFrames: Keyboard
@@ -139,7 +152,7 @@ class PatternRenderer {
     // speed, half a grain apart (grain is the first one's window phase).
     struct Voice {double position=0,increment=1,gate=0,gain=0,s1[2]{},s2[2]{},phase=0,held=0,glide=0,glideStep=0,anchor=0,grains[2]{},grain=0;std::uint64_t age=0;std::uint32_t start=0,end=0,loop=0,random=1;int fade=-1,slot=0,sound=-1;bool active=false,looping=false;};
     // Parameters of a sounding voice after the Smooth motion curves.
-    struct Live {double gain,pan,pitch,cutoff,resonance,filterEg,egFrames,modDepth,modFrames,holdFrames;};
+    struct Live {double gain,pan,pitch,cutoff,resonance,filterEg,filterEgFrames,egFrames,modDepth,modFrames,holdFrames;};
     // The current data and the previous one, which tails cut by replace()
     // may still be fading on.
     std::array<PatternPlayback,2> slots_{};
